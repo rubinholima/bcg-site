@@ -74,7 +74,6 @@ import {
   seedCategoryHistoryIfEmpty,
   type PlayerRegistrationProfile,
 } from "@/lib/player-registration-profile";
-import { useScrollCompactChrome } from "@/hooks/useScrollCompactChrome";
 import {
   type PlayerRegSectionId,
   parsePlayerRegSectionId,
@@ -252,7 +251,6 @@ export default function EditJogadorPage() {
     const fromUrl = parsePlayerRegSectionId(searchParams.get("regTab"));
     return fromUrl ?? "identificacao";
   });
-  const chromeCompact = useScrollCompactChrome();
   const pathname = usePathname();
 
   const navigatePlayerFicha = useCallback(
@@ -499,7 +497,7 @@ export default function EditJogadorPage() {
       <div
         className={cn(
           "overflow-hidden rounded-full border-2 border-violet-500/35 bg-muted transition-all duration-200",
-          chromeCompact ? "h-10 w-10" : "h-[4.5rem] w-[4.5rem] sm:h-20 sm:w-20",
+          "h-24 w-24 sm:h-32 sm:w-32",
         )}
       >
         {(pendingPreviewUrl || player.photoUrl) ? (
@@ -514,81 +512,45 @@ export default function EditJogadorPage() {
           </div>
         )}
       </div>
-      {!chromeCompact ? (
-        <div className="absolute -bottom-0.5 -right-0.5 sm:-bottom-1 sm:-right-1">
-          <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
-        </div>
-      ) : null}
+      <div className="absolute -bottom-0.5 -right-0.5 sm:-bottom-1 sm:-right-1">
+        <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
+      </div>
     </div>
   );
 
-  const shortPlayerTitle = `${player.jerseyNumber ? `${player.jerseyNumber} · ` : ""}${player.name}`;
-
   return (
     <div className="space-y-4">
-      <div
-        className={cn(
-          "sticky top-0 z-30 bg-background/98 transition-[padding] duration-200 supports-[backdrop-filter]:bg-background/92 supports-[backdrop-filter]:backdrop-blur-sm",
-          chromeCompact ? "pb-1.5 pt-1" : "pb-3 pt-0",
-        )}
-      >
-        {chromeCompact ? (
-          <div className="mb-1 flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
-              <Link href={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}>
-                <ArrowLeft className="h-4 w-4" />
-                <span className="sr-only">Voltar</span>
-              </Link>
-            </Button>
-            <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
-            <p className="min-w-0 flex-1 truncate text-sm font-semibold uppercase tracking-tight">
-              {shortPlayerTitle}
-            </p>
-            <Button
-              onClick={handleSave}
-              disabled={loading}
-              size="sm"
-              className="h-8 shrink-0 px-3 text-xs"
-            >
-              {loading ? "…" : "Salvar"}
-            </Button>
-          </div>
-        ) : (
-          <>
-            <DashboardDeptHeader
-              section="Depto Futebol"
-              sectionIcon={Shirt}
-              title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
-              description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
-              backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
-              backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
-              leading={playerPhotoLeading}
-              titleClassName="text-lg uppercase sm:text-xl"
-              compact
-              className="!border-0 !bg-transparent !p-0 !shadow-none"
-              footerAside={
-                <Button onClick={handleSave} disabled={loading} size="sm" className="min-h-10 min-w-[108px] shrink-0">
-                  {loading ? "Salvando..." : "Salvar"}
-                </Button>
-              }
-            />
-            <div className="mt-2 rounded-lg bg-muted/25 px-3 py-2">
-              <PlayerMatchAvailabilityHeader availability={matchAvailability} />
-            </div>
-          </>
-        )}
+      <DashboardDeptHeader
+        section="Depto Futebol"
+        sectionIcon={Shirt}
+        title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
+        description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
+        backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
+        backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
+        leading={playerPhotoLeading}
+        titleClassName="uppercase"
+        compact
+        className="border border-violet-500/25 !bg-background bg-none p-3.5 shadow-none sm:p-4"
+        footerAside={
+          <Button onClick={handleSave} disabled={loading} className="min-h-[44px] min-w-[120px] shrink-0">
+            {loading ? "Salvando..." : "Salvar"}
+          </Button>
+        }
+      />
 
-        <div className={cn(chromeCompact ? "mt-0" : "mt-3")}>
-          <PlayerRecordGroupedNav
-            tabs={PLAYER_TABS}
-            activeTab={activeTab}
-            onChange={handleMainTabChange}
-            canAccessTab={canAccessPlayerTab}
-            dossierPlayerId={player.id}
-            dossierPlayerName={player.name}
-            ultraCompact={chromeCompact}
-          />
-        </div>
+      <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 sm:px-4">
+        <PlayerMatchAvailabilityHeader availability={matchAvailability} />
+      </div>
+
+      <div className="sticky top-0 z-30 -mx-3 border-y border-border/50 bg-background px-3 py-2.5 sm:-mx-6 sm:px-6">
+        <PlayerRecordGroupedNav
+          tabs={PLAYER_TABS}
+          activeTab={activeTab}
+          onChange={handleMainTabChange}
+          canAccessTab={canAccessPlayerTab}
+          dossierPlayerId={player.id}
+          dossierPlayerName={player.name}
+        />
       </div>
 
       {error && (
@@ -674,7 +636,6 @@ export default function EditJogadorPage() {
               tenantName={player.tenant?.name}
               activeRegSection={activeRegSection}
               onRegSectionChange={handleRegSectionChange}
-              chromeCompact={chromeCompact}
             />
           </CardContent>
         </Card>
