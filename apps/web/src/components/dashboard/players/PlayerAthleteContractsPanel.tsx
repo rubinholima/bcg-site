@@ -481,7 +481,7 @@ export function PlayerAthleteContractsPanel({
           className="athlete-contract-dialog w-[min(40rem,calc(100vw-1.25rem))] max-w-[40rem] sm:max-w-[40rem]"
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
-          <DialogHeader className="shrink-0 space-y-0 border-b border-zinc-200 bg-violet-50 px-5 py-4 text-left dark:border-border/60 dark:bg-muted/10 sm:px-6">
+          <DialogHeader className="shrink-0 space-y-0 border-b border-zinc-200 bg-white px-5 py-4 text-left dark:border-border/60 dark:bg-muted/10 sm:px-6">
             <div className="flex items-center gap-3">
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-violet-500/35 bg-muted">
                 {playerPhotoUrl ? (
@@ -507,7 +507,7 @@ export function PlayerAthleteContractsPanel({
             </div>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-100 px-5 py-4 dark:bg-transparent sm:px-6">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 dark:bg-transparent sm:px-6">
             <div className="flex w-full flex-col gap-4">
             <DialogSection title="Dados do contrato">
               <div className="flex flex-col gap-4">
