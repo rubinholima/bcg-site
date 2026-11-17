@@ -75,6 +75,10 @@ import {
   type PlayerRegistrationProfile,
 } from "@/lib/player-registration-profile";
 import { useScrollPinnedChrome } from "@/hooks/useScrollCompactChrome";
+import {
+  type PlayerRegSectionId,
+  parsePlayerRegSectionId,
+} from "@/lib/player-registration-nav";
 
 const STATUS_OPTIONS = [
   { value: "available", label: "Apto" },
