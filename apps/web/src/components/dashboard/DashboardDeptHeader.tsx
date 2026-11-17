@@ -36,6 +36,8 @@ type DashboardDeptHeaderProps = {
   descriptionAside?: React.ReactNode;
   footerAside?: React.ReactNode;
   compact?: boolean;
+  /** Ficha do atleta — esconde descrição e reduz título após rolagem */
+  scrollCollapsed?: boolean;
   /** standard = listas/formulários (Relatórios, Patrimônio); hero = hub com card gradiente */
   variant?: "standard" | "hero";
   accent?: DashboardAccent;
@@ -61,6 +63,7 @@ export function DashboardDeptHeader({
   descriptionAside,
   footerAside,
   compact = false,
+  scrollCollapsed = false,
   variant = "standard",
   accent = "violet",
 }: DashboardDeptHeaderProps) {
@@ -118,8 +121,13 @@ export function DashboardDeptHeader({
       className={cn(styles.heroCard, "p-7 sm:p-9", className)}
     >
       {backHref ? (
-        <div className={compact ? "mb-2" : "mb-4"}>
-          <Button variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5 px-2" asChild>
+        <div className={scrollCollapsed ? "mb-0.5" : compact ? "mb-2" : "mb-4"}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn("-ml-2 gap-1.5 px-2", scrollCollapsed ? "h-7 text-xs" : "h-8")}
+            asChild
+          >
             <Link href={backHref}>
               <ArrowLeft className="h-4 w-4" />
               {backLabel}
@@ -128,17 +136,30 @@ export function DashboardDeptHeader({
         </div>
       ) : null}
       {leading && compact ? (
-        <div className="flex items-start gap-3 sm:gap-4">
+        <div className={cn("flex items-start", scrollCollapsed ? "gap-2" : "gap-3 sm:gap-4")}>
           <div className="shrink-0">{leading}</div>
           <div className="min-w-0 flex-1">
-            <p className={cn("flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em]", styles.sectionLabel)}>
-              <SectionIcon className="h-3.5 w-3.5 shrink-0" />
-              {section}
-            </p>
-            <h1 className={cn("mt-0.5 text-xl font-bold leading-snug tracking-tight sm:text-2xl", titleClassName)}>
+            {!scrollCollapsed ? (
+              <p
+                className={cn(
+                  "flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em]",
+                  styles.sectionLabel,
+                )}
+              >
+                <SectionIcon className="h-3.5 w-3.5 shrink-0" />
+                {section}
+              </p>
+            ) : null}
+            <h1
+              className={cn(
+                "font-bold leading-snug tracking-tight",
+                scrollCollapsed ? "text-base sm:text-lg" : "mt-0.5 text-xl sm:text-2xl",
+                titleClassName,
+              )}
+            >
               {title}
             </h1>
-            {description || descriptionAside ? (
+            {!scrollCollapsed && (description || descriptionAside) ? (
               <div className="mt-0.5 flex items-center justify-between gap-3">
                 {description ? (
                   <p className="min-w-0 truncate text-sm leading-none text-muted-foreground">{description}</p>

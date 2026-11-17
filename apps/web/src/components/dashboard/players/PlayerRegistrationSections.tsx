@@ -50,6 +50,7 @@ import { PlayerCategoryHistorySection } from "./PlayerCategoryHistorySection";
 import { PlayerLoanSection } from "./PlayerLoanSection";
 import { PlayerTravelTab } from "./PlayerTravelTab";
 import { PlayerAgendaTab } from "./PlayerAgendaTab";
+import { cn } from "@/lib/utils";
 
 interface CategoryOption {
   value: string;
@@ -89,6 +90,8 @@ interface PlayerRegistrationSectionsProps {
   tenantId?: string;
   tenantName?: string | null;
   responsibleUserName?: string;
+  /** Cabeçalho da ficha compacto — abas internas menores e sticky. */
+  chromeCompact?: boolean;
 }
 
 function patchProfile(
@@ -150,6 +153,7 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
     tenantId,
     tenantName,
     responsibleUserName = "Sistema",
+    chromeCompact = false,
   } = props;
 
   const handleCategoryChange = (v: string | null) => {
@@ -200,15 +204,23 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
 
   return (
     <div className="space-y-5">
-      <BostonTvDashboardTabs
-        tabs={REG_TABS}
-        active={activeRegTab}
-        onChange={setActiveRegTab}
-        ariaLabel="Seções do cadastro do atleta"
-        uppercase
-        compact
-        stretch
-      />
+      <div
+        className={cn(
+          chromeCompact &&
+            "sticky top-[7.25rem] z-30 -mx-4 border-b border-border/50 bg-background/95 px-4 py-1.5 backdrop-blur sm:-mx-5 sm:px-5 md:top-[7.75rem]",
+        )}
+      >
+        <BostonTvDashboardTabs
+          tabs={REG_TABS}
+          active={activeRegTab}
+          onChange={setActiveRegTab}
+          ariaLabel="Seções do cadastro do atleta"
+          uppercase
+          compact
+          dense={chromeCompact}
+          stretch
+        />
+      </div>
 
       {activeRegTab === "identificacao" && (
         <div className="space-y-4 rounded-xl border border-border/60 bg-card/30 p-4 sm:p-5">

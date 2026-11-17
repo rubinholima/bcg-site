@@ -212,7 +212,7 @@ export function PlayerAthleteContractHub({
         />
       </div>
       {s?.pendingItems?.length ? (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+        <p className="rounded-lg border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-950 dark:text-amber-100">
           {s.pendingItems.join(" · ")}
         </p>
       ) : null}

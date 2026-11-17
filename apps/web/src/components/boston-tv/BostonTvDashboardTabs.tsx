@@ -67,8 +67,8 @@ export function BostonTvDashboardTabs<T extends string>({
                   ? "min-h-[34px] gap-1 px-2 py-1 text-xs sm:px-2"
                   : "min-h-[48px] gap-2.5 rounded-xl px-3.5 py-2.5 text-sm sm:px-4",
               isActive
-                ? "border-violet-500/55 bg-gradient-to-br from-violet-950/90 via-violet-900/35 to-zinc-900/80 font-semibold text-white shadow-[0_4px_24px_-6px_rgba(139,92,246,0.55)] ring-1 ring-violet-400/35"
-                : "border-border/80 bg-zinc-900/50 font-medium text-zinc-400 hover:border-violet-500/30 hover:bg-zinc-800/70 hover:text-zinc-100",
+                ? "border-violet-500/50 bg-gradient-to-br from-violet-100 via-violet-50 to-background font-semibold text-violet-950 shadow-sm ring-1 ring-violet-400/30 dark:from-violet-950/90 dark:via-violet-900/35 dark:to-zinc-900/80 dark:text-white dark:shadow-[0_4px_24px_-6px_rgba(139,92,246,0.45)] dark:ring-violet-400/35"
+                : "border-border/80 bg-muted/35 font-medium text-muted-foreground hover:border-violet-500/30 hover:bg-muted/60 hover:text-foreground dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100",
             )}
           >
             {Icon ? (
@@ -76,7 +76,9 @@ export function BostonTvDashboardTabs<T extends string>({
                 <Icon
                   className={cn(
                     "h-3 w-3 shrink-0",
-                    isActive ? "text-violet-200" : "text-zinc-500 group-hover:text-violet-200",
+                    isActive
+                      ? "text-violet-700 dark:text-violet-200"
+                      : "text-muted-foreground group-hover:text-violet-700 dark:group-hover:text-violet-200",
                   )}
                 />
               ) : (
@@ -85,8 +87,8 @@ export function BostonTvDashboardTabs<T extends string>({
                     "flex shrink-0 items-center justify-center rounded-md border transition-colors",
                     compact ? "h-5 w-5" : "h-8 w-8 rounded-lg",
                     isActive
-                      ? "border-violet-400/40 bg-violet-500/25 text-violet-100"
-                      : "border-border/60 bg-zinc-800/80 text-zinc-500 group-hover:border-violet-500/25 group-hover:bg-violet-500/10 group-hover:text-violet-200",
+                      ? "border-violet-400/40 bg-violet-500/15 text-violet-800 dark:bg-violet-500/25 dark:text-violet-100"
+                      : "border-border/60 bg-muted/50 text-muted-foreground group-hover:border-violet-500/25 group-hover:bg-violet-500/10 group-hover:text-violet-800 dark:bg-zinc-800/80 dark:text-zinc-500 dark:group-hover:text-violet-200",
                   )}
                 >
                   <Icon className={compact ? "h-3 w-3" : "h-4 w-4"} />

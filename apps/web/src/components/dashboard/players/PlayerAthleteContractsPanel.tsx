@@ -105,10 +105,10 @@ function statusLabel(code: string) {
 function statusBadgeClass(code: string) {
   switch (code) {
     case "ACTIVE":
-      return "border-emerald-500/35 bg-emerald-500/10 text-emerald-200";
+      return "border-emerald-600/35 bg-emerald-500/12 text-emerald-900 dark:text-emerald-200";
     case "EXPIRING":
     case "PENDING_SIGNATURE":
-      return "border-amber-500/35 bg-amber-500/10 text-amber-100";
+      return "border-amber-600/35 bg-amber-500/12 text-amber-950 dark:text-amber-100";
     case "TERMINATED":
     case "ARCHIVED":
       return "border-border/60 bg-muted/40 text-muted-foreground";

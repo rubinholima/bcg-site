@@ -12,12 +12,12 @@ type PlayerMatchAvailabilityBadgeProps = {
 
 function badgeClasses(label: PlayerMatchAvailability["label"]): string {
   if (label === "Apto") {
-    return "bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30";
+    return "bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-600/35 dark:text-emerald-300";
   }
   if (label === "No BID") {
-    return "bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30";
+    return "bg-amber-500/15 text-amber-900 ring-1 ring-amber-600/35 dark:text-amber-300";
   }
-  return "bg-red-500/15 text-red-400 ring-1 ring-red-500/30";
+  return "bg-red-500/15 text-red-800 ring-1 ring-red-600/35 dark:text-red-300";
 }
 
 export function PlayerMatchAvailabilityBadge({
@@ -100,9 +100,9 @@ type PlayerMatchAvailabilityHeaderProps = {
 };
 
 function headerTextClasses(label: PlayerMatchAvailability["label"]): string {
-  if (label === "Apto") return "text-emerald-400";
-  if (label === "No BID") return "text-amber-400";
-  return "text-red-400";
+  if (label === "Apto") return "text-emerald-800 dark:text-emerald-400";
+  if (label === "No BID") return "text-amber-900 dark:text-amber-400";
+  return "text-red-800 dark:text-red-400";
 }
 
 function headerTitle(label: PlayerMatchAvailability["label"]): string {

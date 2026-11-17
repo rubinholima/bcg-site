@@ -74,6 +74,7 @@ import {
   seedCategoryHistoryIfEmpty,
   type PlayerRegistrationProfile,
 } from "@/lib/player-registration-profile";
+import { useScrollCompactChrome } from "@/hooks/useScrollCompactChrome";
 
 const STATUS_OPTIONS = [
   { value: "available", label: "Apto" },
@@ -243,6 +244,7 @@ export default function EditJogadorPage() {
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => searchParams.get("tab") || "dados");
+  const chromeCompact = useScrollCompactChrome();
 
   const canAccessPlayerTab = useCallback(
     (tab: (typeof PLAYER_TABS)[number]) => !tab.moduleSlug || canAccessModule(tab.moduleSlug),
@@ -435,8 +437,13 @@ export default function EditJogadorPage() {
   const matchAvailability = getPlayerMatchAvailability(buildPlayerMatchAvailabilityInput(player));
 
   const playerPhotoLeading = (
-    <div className="relative shrink-0">
-      <div className="h-24 w-24 overflow-hidden rounded-full border-2 border-violet-500/35 bg-muted sm:h-32 sm:w-32">
+    <div className="relative shrink-0 transition-all duration-200">
+      <div
+        className={cn(
+          "overflow-hidden rounded-full border-2 border-violet-500/35 bg-muted transition-all duration-200",
+          chromeCompact ? "h-12 w-12 sm:h-14 sm:w-14" : "h-24 w-24 sm:h-32 sm:w-32",
+        )}
+      >
         {(pendingPreviewUrl || player.photoUrl) ? (
           <img
             src={pendingPreviewUrl ?? getPublicImageUrl(player.photoUrl!)}
@@ -449,45 +456,70 @@ export default function EditJogadorPage() {
           </div>
         )}
       </div>
-      <div className="absolute -bottom-0.5 -right-0.5 sm:-bottom-1 sm:-right-1">
-        <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
-      </div>
+      {!chromeCompact ? (
+        <div className="absolute -bottom-0.5 -right-0.5 sm:-bottom-1 sm:-right-1">
+          <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
+        </div>
+      ) : null}
     </div>
   );
 
   return (
     <div className="space-y-5">
-      <DashboardDeptHeader
-        section="Depto Futebol"
-        sectionIcon={Shirt}
-        title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
-        description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
-        backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
-        backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
-        leading={playerPhotoLeading}
-        titleClassName="uppercase"
-        compact
-        className="sticky top-0 z-40 !p-3.5 sm:!p-4 border border-violet-500/25 !bg-background bg-none shadow-[0_12px_32px_-12px_rgba(0,0,0,0.85)]"
-        footerAside={
-          <Button onClick={handleSave} disabled={loading} className="min-h-[44px] min-w-[120px] shrink-0">
-            {loading ? "Salvando..." : "Salvar"}
-          </Button>
-        }
-      />
-
-      <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2.5 sm:px-4">
-        <PlayerMatchAvailabilityHeader availability={matchAvailability} />
-      </div>
-
-      <div className="relative z-0 rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-950/25 via-zinc-950/40 to-background p-3 sm:p-4">
-        <PlayerRecordGroupedNav
-          tabs={PLAYER_TABS}
-          activeTab={activeTab}
-          onChange={setActiveTab}
-          canAccessTab={canAccessPlayerTab}
-          dossierPlayerId={player.id}
-          dossierPlayerName={player.name}
+      <div
+        className={cn(
+          "sticky top-0 z-40 -mx-1 space-y-2 border-b border-border/60 bg-background/95 px-1 pb-2 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/85 transition-[padding] duration-200 sm:-mx-2 sm:px-2",
+          chromeCompact ? "pt-1.5" : "pt-2",
+        )}
+      >
+        <DashboardDeptHeader
+          section="Depto Futebol"
+          sectionIcon={Shirt}
+          title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
+          description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
+          backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
+          backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
+          leading={playerPhotoLeading}
+          titleClassName="uppercase"
+          compact
+          scrollCollapsed={chromeCompact}
+          className={cn(
+            "!border-0 !bg-transparent bg-none !p-0 shadow-none",
+            !chromeCompact && "border border-violet-500/20 !p-3 sm:!p-3.5",
+          )}
+          footerAside={
+            <Button
+              onClick={handleSave}
+              disabled={loading}
+              size={chromeCompact ? "sm" : "default"}
+              className={cn("shrink-0", chromeCompact ? "min-h-9 min-w-[96px]" : "min-h-[44px] min-w-[120px]")}
+            >
+              {loading ? "Salvando..." : "Salvar"}
+            </Button>
+          }
         />
+
+        {!chromeCompact ? (
+          <div className="rounded-lg border border-border/60 bg-card/50 px-3 py-2 sm:px-3.5">
+            <PlayerMatchAvailabilityHeader availability={matchAvailability} />
+          </div>
+        ) : (
+          <div className="flex justify-end px-0.5">
+            <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
+          </div>
+        )}
+
+        <div className="rounded-xl border border-violet-500/15 bg-gradient-to-br from-violet-500/5 via-muted/20 to-background p-2 dark:from-violet-950/20 dark:via-zinc-950/30 sm:p-2.5">
+          <PlayerRecordGroupedNav
+            tabs={PLAYER_TABS}
+            activeTab={activeTab}
+            onChange={setActiveTab}
+            canAccessTab={canAccessPlayerTab}
+            dossierPlayerId={player.id}
+            dossierPlayerName={player.name}
+            compact={chromeCompact}
+          />
+        </div>
       </div>
 
       {error && (
@@ -569,6 +601,7 @@ export default function EditJogadorPage() {
               canAccessJuridico={canAccessModule("juridico")}
               canAccessRh={canAccessModule("adm_rh")}
               tenantName={player.tenant?.name}
+              chromeCompact={chromeCompact}
             />
           </CardContent>
         </Card>
