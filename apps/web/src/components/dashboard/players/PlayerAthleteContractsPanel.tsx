@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect, nativeSelectClassName } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
+import { cup360 } from "@/lib/cup360-design-tokens";
 import {
   Dialog,
   DialogContent,
@@ -101,6 +102,21 @@ function statusLabel(code: string) {
   return STATUS_OPTS.find((o) => o.value === code)?.label ?? code;
 }
 
+function statusBadgeClass(code: string) {
+  switch (code) {
+    case "ACTIVE":
+      return "border-emerald-500/35 bg-emerald-500/10 text-emerald-200";
+    case "EXPIRING":
+    case "PENDING_SIGNATURE":
+      return "border-amber-500/35 bg-amber-500/10 text-amber-100";
+    case "TERMINATED":
+    case "ARCHIVED":
+      return "border-border/60 bg-muted/40 text-muted-foreground";
+    default:
+      return "border-border/60 bg-muted/30 text-foreground";
+  }
+}
+
 function emptyParty(): PartyRow {
   return { partyType: "club", partyName: "", roleLabel: "", percentage: "" };
 }
@@ -147,9 +163,9 @@ function DialogSection({
   trailing?: ReactNode;
 }) {
   return (
-    <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4 sm:p-5">
+    <section className={cn("space-y-4", cup360.surface2, cup360.pad.card)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        <h3 className={cup360.type.sectionTitle}>{title}</h3>
         {trailing}
       </div>
       {children}
@@ -365,9 +381,9 @@ export function PlayerAthleteContractsPanel({
 
   return (
     <>
-      <Card className="overflow-hidden rounded-xl border border-border/80 bg-card/60 shadow-sm">
-        <CardHeader className="flex flex-col gap-3 border-b border-border/50 bg-muted/10 pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle className="text-base font-semibold tracking-tight">Contratos do atleta</CardTitle>
+      <Card className={cn("overflow-hidden", cup360.surface1)}>
+        <CardHeader className="flex flex-col gap-3 border-b border-border/50 bg-muted/10 px-4 pb-3 pt-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <CardTitle className={cup360.type.sectionTitle}>Contratos do atleta</CardTitle>
           {canManage ? (
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" onClick={() => openCreate(false)}>
@@ -383,12 +399,22 @@ export function PlayerAthleteContractsPanel({
         <CardContent className="overflow-x-auto p-0 sm:p-0">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>Tipo</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Início</TableHead>
-                <TableHead>Fim</TableHead>
-                <TableHead>Parceiro / destino</TableHead>
+              <TableRow className="h-10 hover:bg-transparent">
+                <TableHead className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Tipo
+                </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Status
+                </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Início
+                </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Fim
+                </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Parceiro / destino
+                </TableHead>
                 <TableHead className="w-16" />
               </TableRow>
             </TableHeader>
@@ -407,12 +433,17 @@ export function PlayerAthleteContractsPanel({
                 </TableRow>
               ) : (
                 contracts.map((c) => (
-                  <TableRow key={c.id} id={`athlete-contract-${c.id}`}>
-                    <TableCell>
+                  <TableRow key={c.id} id={`athlete-contract-${c.id}`} className="h-11">
+                    <TableCell className="text-sm font-medium">
                       {c.contractType?.name ?? (c.isLegacyImport ? "Histórico" : "—")}
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 text-xs font-medium">
+                      <span
+                        className={cn(
+                          "inline-flex rounded-md border px-2 py-0.5 text-xs font-medium",
+                          statusBadgeClass(c.status),
+                        )}
+                      >
                         {statusLabel(c.status)}
                       </span>
                     </TableCell>
@@ -436,17 +467,17 @@ export function PlayerAthleteContractsPanel({
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
         <DialogContent
-          className="w-[min(40rem,calc(100vw-1.25rem))] sm:max-w-3xl"
+          className="w-[min(40rem,calc(100vw-1.25rem))] max-w-[40rem] sm:max-w-[40rem]"
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
-          <DialogHeader className="space-y-1 border-b border-border/60 bg-muted/10 px-5 pb-4 pt-5 text-left sm:px-6">
-            <DialogTitle className="text-xl">
+          <DialogHeader className="shrink-0 space-y-0 border-b border-border/60 bg-muted/10 px-5 py-4 text-left sm:px-6">
+            <DialogTitle className="text-lg font-semibold tracking-tight">
               {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
             </DialogTitle>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
+            <div className="flex w-full flex-col gap-4">
             <DialogSection title="Dados do contrato">
               <div className="flex flex-col gap-4">
                 <DialogField label="Tipo de contratação">
@@ -542,12 +573,9 @@ export function PlayerAthleteContractsPanel({
                 </Button>
               }
             >
-              <div className="space-y-3">
+              <div className="divide-y divide-border/50">
                 {parties.map((p, i) => (
-                  <div
-                    key={i}
-                    className="space-y-3 rounded-lg border border-border/50 bg-background/30 p-3"
-                  >
+                  <div key={i} className={cn("space-y-3 py-3 first:pt-0 last:pb-0")}>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                     <DialogField label="Tipo">
                       <NativeSelect
@@ -625,12 +653,9 @@ export function PlayerAthleteContractsPanel({
                 </Button>
               }
             >
-              <div className="space-y-3">
+              <div className="divide-y divide-border/50">
                 {participations.map((p, i) => (
-                  <div
-                    key={i}
-                    className="space-y-3 rounded-lg border border-border/50 bg-background/30 p-3"
-                  >
+                  <div key={i} className={cn("space-y-3 py-3 first:pt-0 last:pb-0")}>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                     <DialogField label="Tipo">
                       <NativeSelect
@@ -731,11 +756,16 @@ export function PlayerAthleteContractsPanel({
             </div>
           </div>
 
-          <DialogFooter className="gap-2 border-t border-border/60 bg-muted/10 px-5 py-4 sm:px-6">
-            <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setOpen(false)}>
+          <DialogFooter className="shrink-0 gap-2 border-t border-border/60 bg-muted/10 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+            <Button type="button" variant="outline" className="min-h-[44px] w-full sm:w-auto" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
-            <Button type="button" className="min-h-[44px] min-w-[7rem]" disabled={saving} onClick={() => void submitContract()}>
+            <Button
+              type="button"
+              className="min-h-[44px] w-full min-w-[7rem] sm:w-auto"
+              disabled={saving}
+              onClick={() => void submitContract()}
+            >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}
             </Button>
           </DialogFooter>
