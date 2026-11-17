@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -36,7 +36,7 @@ import { getPhotoDisplayName, PHOTO_DEPARTMENT_BY_SIZE_KEY } from "@/lib/utils";
 import { useCategoriesForTenant } from "@/hooks/useFixtureCategories";
 import { PLAYER_TABS } from "@/lib/dashboard-menu.config";
 import { resolvePlayerTabInGroups, buildPlayerTabGroups } from "@/lib/player-record-nav.config";
-import { PlayerRecordGroupedNav } from "@/components/dashboard/players/PlayerRecordGroupedNav";
+import { PlayerRecordUnifiedNav } from "@/components/dashboard/players/PlayerRecordUnifiedNav";
 import { PlayerRegistrationSections } from "@/components/dashboard/players/PlayerRegistrationSections";
 import { PlayerTrainingHistoryTab } from "@/components/dashboard/players/PlayerTrainingHistoryTab";
 import { PlayerGoalkeeperHistoryTab } from "@/components/dashboard/players/PlayerGoalkeeperHistoryTab";
@@ -75,6 +75,10 @@ import {
   type PlayerRegistrationProfile,
 } from "@/lib/player-registration-profile";
 import { useScrollCompactChrome } from "@/hooks/useScrollCompactChrome";
+import {
+  type PlayerRegSectionId,
+  parsePlayerRegSectionId,
+} from "@/lib/player-registration-nav";
 
 const STATUS_OPTIONS = [
   { value: "available", label: "Apto" },
@@ -244,7 +248,49 @@ export default function EditJogadorPage() {
   const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => searchParams.get("tab") || "dados");
+  const [activeRegSection, setActiveRegSection] = useState<PlayerRegSectionId>(() => {
+    const fromUrl = parsePlayerRegSectionId(searchParams.get("regTab"));
+    return fromUrl ?? "identificacao";
+  });
   const chromeCompact = useScrollCompactChrome();
+  const pathname = usePathname();
+
+  const navigatePlayerFicha = useCallback(
+    (tabId: string, regSection?: string) => {
+      setActiveTab(tabId);
+      if (tabId === "dados") {
+        const reg =
+          (regSection && parsePlayerRegSectionId(regSection)) ??
+          activeRegSection;
+        setActiveRegSection(reg);
+      }
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", tabId);
+      if (tabId === "dados") {
+        const reg =
+          (regSection && parsePlayerRegSectionId(regSection)) ?? activeRegSection;
+        params.set("regTab", reg);
+      } else {
+        params.delete("regTab");
+      }
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [activeRegSection, pathname, router, searchParams],
+  );
+
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    if (tab) setActiveTab(tab);
+    const reg = parsePlayerRegSectionId(searchParams.get("regTab"));
+    if (reg) setActiveRegSection(reg);
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash === "#ficha-contratos-atleta") {
+      navigatePlayerFicha("dados", "contratos");
+    }
+  }, [navigatePlayerFicha]);
 
   const canAccessPlayerTab = useCallback(
     (tab: (typeof PLAYER_TABS)[number]) => !tab.moduleSlug || canAccessModule(tab.moduleSlug),
@@ -509,17 +555,17 @@ export default function EditJogadorPage() {
           </div>
         )}
 
-        <div className="rounded-xl border border-violet-500/15 bg-gradient-to-br from-violet-500/5 via-muted/20 to-background p-2 dark:from-violet-950/20 dark:via-zinc-950/30 sm:p-2.5">
-          <PlayerRecordGroupedNav
-            tabs={PLAYER_TABS}
-            activeTab={activeTab}
-            onChange={setActiveTab}
-            canAccessTab={canAccessPlayerTab}
-            dossierPlayerId={player.id}
-            dossierPlayerName={player.name}
-            compact={chromeCompact}
-          />
-        </div>
+        <PlayerRecordUnifiedNav
+          tabs={PLAYER_TABS}
+          activeTab={activeTab}
+          activeRegSection={activeRegSection}
+          onNavigate={(tabId, regSection) => navigatePlayerFicha(tabId, regSection)}
+          canAccessTab={canAccessPlayerTab}
+          dossierPlayerId={player.id}
+          dossierPlayerName={player.name}
+          compact={chromeCompact}
+          className="rounded-lg border border-border/60 bg-card/40 p-2 sm:p-2.5"
+        />
       </div>
 
       {error && (
@@ -531,10 +577,8 @@ export default function EditJogadorPage() {
       {/* Tab: Dados base */}
       {activeTab === "dados" && (
         <Card className="rounded-2xl border-border/80">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle>Cadastro do atleta</CardTitle>
-              <Button
+          <CardHeader className="flex flex-row items-center justify-end space-y-0 py-2">
+            <Button
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -551,7 +595,6 @@ export default function EditJogadorPage() {
                   <EyeOff className="h-4 w-4 text-muted-foreground" />
                 )}
               </Button>
-            </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <PlayerRegistrationSections
@@ -601,7 +644,9 @@ export default function EditJogadorPage() {
               canAccessJuridico={canAccessModule("juridico")}
               canAccessRh={canAccessModule("adm_rh")}
               tenantName={player.tenant?.name}
-              chromeCompact={chromeCompact}
+              unifiedNav
+              activeRegSection={activeRegSection}
+              onRegSectionChange={setActiveRegSection}
             />
           </CardContent>
         </Card>

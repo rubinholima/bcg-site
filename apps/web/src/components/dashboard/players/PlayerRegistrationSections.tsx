@@ -1,14 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import {
-  User,
-  Contact,
-  Trophy,
-  Scale,
-  Plane,
-} from "lucide-react";
-import { BostonTvDashboardTabs } from "@/components/boston-tv/BostonTvDashboardTabs";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -50,7 +42,10 @@ import { PlayerCategoryHistorySection } from "./PlayerCategoryHistorySection";
 import { PlayerLoanSection } from "./PlayerLoanSection";
 import { PlayerTravelTab } from "./PlayerTravelTab";
 import { PlayerAgendaTab } from "./PlayerAgendaTab";
-import { cn } from "@/lib/utils";
+import {
+  type PlayerRegSectionId,
+  parsePlayerRegSectionId,
+} from "@/lib/player-registration-nav";
 
 interface CategoryOption {
   value: string;
@@ -90,8 +85,10 @@ interface PlayerRegistrationSectionsProps {
   tenantId?: string;
   tenantName?: string | null;
   responsibleUserName?: string;
-  /** Cabeçalho da ficha compacto — abas internas menores e sticky. */
-  chromeCompact?: boolean;
+  /** Navegação unificada (opção 2) — sem faixa de abas internas. */
+  unifiedNav?: boolean;
+  activeRegSection?: PlayerRegSectionId;
+  onRegSectionChange?: (id: PlayerRegSectionId) => void;
 }
 
 function patchProfile(
@@ -153,7 +150,9 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
     tenantId,
     tenantName,
     responsibleUserName = "Sistema",
-    chromeCompact = false,
+    unifiedNav = false,
+    activeRegSection: activeRegSectionProp,
+    onRegSectionChange,
   } = props;
 
   const handleCategoryChange = (v: string | null) => {
@@ -181,47 +180,21 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
   const agent = profile.agent ?? {};
   const clothing = profile.clothing ?? {};
 
-  type RegTabId = "identificacao" | "pessoal" | "esportivo" | "contratos" | "logistica";
-  const REG_TABS: Array<{ id: RegTabId; label: string; icon: typeof User }> = [
-    { id: "identificacao", label: "Identificação", icon: User },
-    { id: "pessoal", label: "Pessoal e contato", icon: Contact },
-    { id: "esportivo", label: "Esportivo", icon: Trophy },
-    { id: "contratos", label: "Contratos e documentos", icon: Scale },
-    { id: "logistica", label: "Logística", icon: Plane },
-  ];
-  const [activeRegTab, setActiveRegTab] = useState<RegTabId>("identificacao");
+  const [internalRegSection, setInternalRegSection] = useState<PlayerRegSectionId>("identificacao");
+  const activeRegTab = activeRegSectionProp ?? internalRegSection;
+  const setActiveRegTab = onRegSectionChange ?? setInternalRegSection;
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const reg = new URLSearchParams(window.location.search).get("regTab")?.trim().toLowerCase();
-    if (reg === "contratos" || reg === "juridico" || reg === "documentos") {
-      setActiveRegTab("contratos");
-    }
+    if (unifiedNav || typeof window === "undefined") return;
+    const reg = parsePlayerRegSectionId(new URLSearchParams(window.location.search).get("regTab"));
+    if (reg) setInternalRegSection(reg);
     if (window.location.hash === "#ficha-contratos-atleta") {
-      setActiveRegTab("contratos");
+      setInternalRegSection("contratos");
     }
-  }, []);
+  }, [unifiedNav]);
 
   return (
     <div className="space-y-5">
-      <div
-        className={cn(
-          chromeCompact &&
-            "sticky top-[7.25rem] z-30 -mx-4 border-b border-border/50 bg-background/95 px-4 py-1.5 backdrop-blur sm:-mx-5 sm:px-5 md:top-[7.75rem]",
-        )}
-      >
-        <BostonTvDashboardTabs
-          tabs={REG_TABS}
-          active={activeRegTab}
-          onChange={setActiveRegTab}
-          ariaLabel="Seções do cadastro do atleta"
-          uppercase
-          compact
-          dense={chromeCompact}
-          stretch
-        />
-      </div>
-
       {activeRegTab === "identificacao" && (
         <div className="space-y-4 rounded-xl border border-border/60 bg-card/30 p-4 sm:p-5">
       <ExpandableSection title="Identificação e foto" description="Nome, categoria e avatar" defaultOpen>

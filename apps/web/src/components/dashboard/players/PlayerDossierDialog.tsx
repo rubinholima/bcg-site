@@ -720,7 +720,7 @@ export function PlayerDossierTrigger({
           onClick={() => setOpen(true)}
           className={cn(
             playerRecordGroupButtonClass(open),
-            "inline-flex items-center gap-2",
+            "inline-flex min-h-[44px] items-center gap-2 self-stretch sm:shrink-0",
           )}
         >
           <FileText className="h-4 w-4 shrink-0 opacity-80" aria-hidden />
