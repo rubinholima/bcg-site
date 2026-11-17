@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { NativeSelect } from "@/components/ui/native-select";
+import { NativeSelect, nativeSelectClassName } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -103,6 +105,48 @@ function emptyPart(): ParticipationRow {
   return { participationType: "economic_rights", partyName: "", percentage: "" };
 }
 
+const FIELD_SELECT = cn(nativeSelectClassName(), "min-h-[44px] w-full");
+const FIELD_INPUT = "min-h-[44px] text-foreground";
+const FILE_INPUT_CLASS =
+  "min-h-[44px] w-full text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-2 file:text-xs file:font-medium file:text-primary-foreground";
+
+function DialogField({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("space-y-1.5", className)}>
+      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
+      {children}
+    </div>
+  );
+}
+
+function DialogSection({
+  title,
+  children,
+  trailing,
+}: {
+  title: string;
+  children: ReactNode;
+  trailing?: ReactNode;
+}) {
+  return (
+    <section className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        {trailing}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 type Props = {
   playerId: string;
   tenantId: string;
@@ -146,6 +190,7 @@ export function PlayerAthleteContractsPanel({
   const [notes, setNotes] = useState("");
   const [parties, setParties] = useState<PartyRow[]>([emptyParty()]);
   const [participations, setParticipations] = useState<ParticipationRow[]>([emptyPart()]);
+  const [contractFileName, setContractFileName] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const activeTypes = useMemo(() => types.filter((t) => t.active), [types]);
@@ -162,6 +207,7 @@ export function PlayerAthleteContractsPanel({
     setNotes("");
     setParties([emptyParty()]);
     setParticipations([emptyPart()]);
+    setContractFileName("");
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -375,191 +421,293 @@ export function PlayerAthleteContractsPanel({
       </Card>
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent
+          className="w-[min(42rem,calc(100vw-1.5rem))] sm:max-w-2xl"
+          contentClassName="flex max-h-[min(90vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
+        >
+          <DialogHeader className="space-y-1 border-b border-border/60 px-5 pb-4 pt-5 text-left sm:px-6">
             <DialogTitle>
               {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
             </DialogTitle>
+            {historic ? (
+              <p className="text-xs text-muted-foreground">Inclua o PDF ou registro de um acordo já vigente.</p>
+            ) : null}
           </DialogHeader>
-          <div className="grid gap-3">
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-end">
-              <NativeSelect
-                value={contractTypeId}
-                onChange={(e) => setContractTypeId(e.target.value)}
-                className="flex-1"
-              >
-                <option value="">Tipo de contratação…</option>
-                {activeTypes.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </NativeSelect>
-              {canManageTypes ? (
-                <Button type="button" size="sm" variant="outline" onClick={() => setTypeDialog(true)}>
-                  Novo tipo
+
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
+            <DialogSection title="Dados do contrato">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <DialogField label="Tipo de contratação" className="sm:col-span-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+                    <NativeSelect
+                      value={contractTypeId}
+                      onChange={(e) => setContractTypeId(e.target.value)}
+                      className={cn(FIELD_SELECT, "sm:flex-1")}
+                    >
+                      <option value="">Selecione…</option>
+                      {activeTypes.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                    {canManageTypes ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-[44px] shrink-0 sm:px-4"
+                        onClick={() => setTypeDialog(true)}
+                      >
+                        Novo tipo
+                      </Button>
+                    ) : null}
+                  </div>
+                </DialogField>
+                <DialogField label="Status">
+                  <NativeSelect
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                    className={FIELD_SELECT}
+                  >
+                    {STATUS_OPTS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </DialogField>
+                <div className="hidden sm:block" aria-hidden />
+                <DialogField label="Início da vigência">
+                  <Input
+                    type="date"
+                    className={FIELD_INPUT}
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                  />
+                </DialogField>
+                <DialogField label="Fim da vigência">
+                  <Input
+                    type="date"
+                    className={FIELD_INPUT}
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                  />
+                </DialogField>
+                <DialogField label="Clube de origem" className="sm:col-span-2">
+                  <Input
+                    value={originClub}
+                    onChange={(e) => setOriginClub(e.target.value)}
+                    className={FIELD_INPUT}
+                    placeholder="Empréstimo ou transferência"
+                  />
+                </DialogField>
+                <DialogField label="Clube parceiro / destino" className="sm:col-span-2">
+                  <Input
+                    value={destinationClub}
+                    onChange={(e) => setDestinationClub(e.target.value)}
+                    className={FIELD_INPUT}
+                    placeholder="Opcional"
+                  />
+                </DialogField>
+              </div>
+            </DialogSection>
+
+            <DialogSection
+              title="Partes"
+              trailing={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => setParties([...parties, emptyParty()])}
+                >
+                  <Plus className="mr-1 h-4 w-4" />
+                  Adicionar
                 </Button>
-              ) : null}
-            </div>
-            <NativeSelect value={status} onChange={(e) => setStatus(e.target.value)}>
-              {STATUS_OPTS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </NativeSelect>
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                type="date"
-                className="text-foreground"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                aria-label="Início da vigência"
-              />
-              <Input
-                type="date"
-                className="text-foreground"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                aria-label="Fim da vigência"
-              />
-            </div>
-            <Input
-              value={originClub}
-              onChange={(e) => setOriginClub(e.target.value)}
-              placeholder="Clube de origem (empréstimo / transferência)"
-            />
-            <Input
-              value={destinationClub}
-              onChange={(e) => setDestinationClub(e.target.value)}
-              placeholder="Clube parceiro / destino"
-            />
-
-            <p className="text-sm font-medium text-foreground">Partes (parceria, clubes envolvidos)</p>
-            {parties.map((p, i) => (
-              <div key={i} className="grid gap-2 rounded-md border border-border/50 p-2">
-                <NativeSelect
-                  value={p.partyType}
-                  onChange={(e) => {
-                    const next = [...parties];
-                    next[i] = { ...next[i], partyType: e.target.value };
-                    setParties(next);
-                  }}
-                >
-                  {PARTY_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <Input
-                  value={p.partyName}
-                  onChange={(e) => {
-                    const next = [...parties];
-                    next[i] = { ...next[i], partyName: e.target.value };
-                    setParties(next);
-                  }}
-                  placeholder="Nome da parte"
-                />
-                <Input
-                  value={p.roleLabel}
-                  onChange={(e) => {
-                    const next = [...parties];
-                    next[i] = { ...next[i], roleLabel: e.target.value };
-                    setParties(next);
-                  }}
-                  placeholder="Papel (opcional)"
-                />
-                {parties.length > 1 ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="w-fit"
-                    onClick={() => setParties(parties.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 className="mr-1 h-4 w-4" />
-                    Remover parte
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-            <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setParties([...parties, emptyParty()])}>
-              <Plus className="mr-1 h-4 w-4" />
-              Adicionar parte
-            </Button>
-
-            <p className="text-sm font-medium text-foreground">Direitos econômicos e percentuais</p>
-            {participations.map((p, i) => (
-              <div key={i} className="grid gap-2 rounded-md border border-border/50 p-2">
-                <NativeSelect
-                  value={p.participationType}
-                  onChange={(e) => {
-                    const next = [...participations];
-                    next[i] = { ...next[i], participationType: e.target.value };
-                    setParticipations(next);
-                  }}
-                >
-                  {PART_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <Input
-                  value={p.partyName}
-                  onChange={(e) => {
-                    const next = [...participations];
-                    next[i] = { ...next[i], partyName: e.target.value };
-                    setParticipations(next);
-                  }}
-                  placeholder="Clube / titular do direito"
-                />
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={p.percentage}
-                  onChange={(e) => {
-                    const next = [...participations];
-                    next[i] = { ...next[i], percentage: e.target.value };
-                    setParticipations(next);
-                  }}
-                  placeholder="Percentual"
-                />
-                {participations.length > 1 ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="w-fit"
-                    onClick={() => setParticipations(participations.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 className="mr-1 h-4 w-4" />
-                    Remover linha
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-fit"
-              onClick={() => setParticipations([...participations, emptyPart()])}
+              }
             >
-              <Plus className="mr-1 h-4 w-4" />
-              Adicionar participação
-            </Button>
+              <div className="space-y-3">
+                {parties.map((p, i) => (
+                  <div
+                    key={i}
+                    className="relative grid gap-3 rounded-md border border-border/50 bg-background/40 p-3 sm:grid-cols-12"
+                  >
+                    <DialogField label="Tipo" className="sm:col-span-3">
+                      <NativeSelect
+                        value={p.partyType}
+                        onChange={(e) => {
+                          const next = [...parties];
+                          next[i] = { ...next[i], partyType: e.target.value };
+                          setParties(next);
+                        }}
+                        className={FIELD_SELECT}
+                      >
+                        {PARTY_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </DialogField>
+                    <DialogField label="Nome" className="sm:col-span-5">
+                      <Input
+                        value={p.partyName}
+                        onChange={(e) => {
+                          const next = [...parties];
+                          next[i] = { ...next[i], partyName: e.target.value };
+                          setParties(next);
+                        }}
+                        className={FIELD_INPUT}
+                        placeholder="Nome da parte"
+                      />
+                    </DialogField>
+                    <DialogField label="Papel" className="sm:col-span-4">
+                      <Input
+                        value={p.roleLabel}
+                        onChange={(e) => {
+                          const next = [...parties];
+                          next[i] = { ...next[i], roleLabel: e.target.value };
+                          setParties(next);
+                        }}
+                        className={FIELD_INPUT}
+                        placeholder="Opcional"
+                      />
+                    </DialogField>
+                    {parties.length > 1 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-2 top-2 h-8 w-8 text-muted-foreground hover:text-destructive"
+                        aria-label="Remover parte"
+                        onClick={() => setParties(parties.filter((_, j) => j !== i))}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </DialogSection>
 
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Observações" />
-            <Input ref={fileRef} type="file" accept=".pdf,image/*" className="text-foreground" />
+            <DialogSection
+              title="Direitos econômicos"
+              trailing={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => setParticipations([...participations, emptyPart()])}
+                >
+                  <Plus className="mr-1 h-4 w-4" />
+                  Adicionar
+                </Button>
+              }
+            >
+              <div className="space-y-3">
+                {participations.map((p, i) => (
+                  <div
+                    key={i}
+                    className="relative grid gap-3 rounded-md border border-border/50 bg-background/40 p-3 sm:grid-cols-12"
+                  >
+                    <DialogField label="Tipo" className="sm:col-span-4">
+                      <NativeSelect
+                        value={p.participationType}
+                        onChange={(e) => {
+                          const next = [...participations];
+                          next[i] = { ...next[i], participationType: e.target.value };
+                          setParticipations(next);
+                        }}
+                        className={FIELD_SELECT}
+                      >
+                        {PART_TYPES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </DialogField>
+                    <DialogField label="Titular" className="sm:col-span-5">
+                      <Input
+                        value={p.partyName}
+                        onChange={(e) => {
+                          const next = [...participations];
+                          next[i] = { ...next[i], partyName: e.target.value };
+                          setParticipations(next);
+                        }}
+                        className={FIELD_INPUT}
+                        placeholder="Clube ou titular"
+                      />
+                    </DialogField>
+                    <DialogField label="%" className="sm:col-span-3">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={p.percentage}
+                        onChange={(e) => {
+                          const next = [...participations];
+                          next[i] = { ...next[i], percentage: e.target.value };
+                          setParticipations(next);
+                        }}
+                        className={FIELD_INPUT}
+                        placeholder="0–100"
+                      />
+                    </DialogField>
+                    {participations.length > 1 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-2 top-2 h-8 w-8 text-muted-foreground hover:text-destructive"
+                        aria-label="Remover participação"
+                        onClick={() => setParticipations(participations.filter((_, j) => j !== i))}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </DialogSection>
+
+            <DialogSection title="Observações e anexo">
+              <DialogField label="Observações">
+                <Textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  className="min-h-[88px] resize-y text-foreground"
+                  placeholder="Notas internas sobre este contrato"
+                />
+              </DialogField>
+              <DialogField label={historic ? "PDF do contrato" : "Anexo (PDF ou imagem)"}>
+                <Input
+                  ref={fileRef}
+                  type="file"
+                  accept=".pdf,image/*"
+                  className={FILE_INPUT_CLASS}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    setContractFileName(f?.name ?? "");
+                  }}
+                />
+                {contractFileName ? (
+                  <p className="text-xs text-muted-foreground">Arquivo: {contractFileName}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Opcional para rascunho; recomendado para contrato assinado.</p>
+                )}
+              </DialogField>
+            </DialogSection>
           </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+
+          <DialogFooter className="gap-2 border-t border-border/60 bg-muted/10 px-5 py-4 sm:px-6">
+            <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
-            <Button type="button" disabled={saving} onClick={() => void submitContract()}>
+            <Button type="button" className="min-h-[44px] min-w-[7rem]" disabled={saving} onClick={() => void submitContract()}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}
             </Button>
           </DialogFooter>
@@ -567,30 +715,36 @@ export function PlayerAthleteContractsPanel({
       </Dialog>
 
       <Dialog open={typeDialog} onOpenChange={setTypeDialog}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="w-[min(28rem,calc(100vw-1.5rem))] sm:max-w-md" fitContent>
+          <DialogHeader className="text-left">
             <DialogTitle>Novo tipo de contrato</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3">
-            <Input
-              value={typeName}
-              onChange={(e) => {
-                setTypeName(e.target.value);
-                if (!typeCode.trim()) setTypeCode(slugCode(e.target.value));
-              }}
-              placeholder="Ex.: Formação, Parceria, Trabalho desportivo"
-            />
-            <Input
-              value={typeCode}
-              onChange={(e) => setTypeCode(e.target.value)}
-              placeholder="Código interno"
-            />
+            <DialogField label="Nome exibido">
+              <Input
+                value={typeName}
+                onChange={(e) => {
+                  setTypeName(e.target.value);
+                  if (!typeCode.trim()) setTypeCode(slugCode(e.target.value));
+                }}
+                className={FIELD_INPUT}
+                placeholder="Ex.: Formação, Parceria"
+              />
+            </DialogField>
+            <DialogField label="Código interno">
+              <Input
+                value={typeCode}
+                onChange={(e) => setTypeCode(e.target.value)}
+                className={FIELD_INPUT}
+                placeholder="Gerado automaticamente"
+              />
+            </DialogField>
           </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setTypeDialog(false)}>
+          <DialogFooter className="pt-1">
+            <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setTypeDialog(false)}>
               Cancelar
             </Button>
-            <Button type="button" onClick={() => void saveNewType()}>
+            <Button type="button" className="min-h-[44px]" onClick={() => void saveNewType()}>
               Salvar tipo
             </Button>
           </DialogFooter>
