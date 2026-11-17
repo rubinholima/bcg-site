@@ -1,5 +1,5 @@
-import { FinanceiroTenantShell } from "./financeiro-tenant-shell";
+import { FinanceiroLayoutShell } from "./financeiro-layout-shell";
 
 export default function FinanceiroLayout({ children }: { children: React.ReactNode }) {
-  return <FinanceiroTenantShell>{children}</FinanceiroTenantShell>;
+  return <FinanceiroLayoutShell>{children}</FinanceiroLayoutShell>;
 }

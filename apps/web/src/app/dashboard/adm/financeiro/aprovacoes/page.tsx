@@ -33,7 +33,7 @@ export default function FinanceiroAprovacoesComprasPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/dashboard/adm/financeiro">
+        <Link href="/dashboard/adm/compras">
           <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
         </Link>
         <div>
@@ -41,7 +41,6 @@ export default function FinanceiroAprovacoesComprasPage() {
             <CheckCircle className="h-7 w-7" />
             Aprovações de compras
           </h1>
-          <p className="text-muted-foreground text-sm">Financeiro — autorizar ou reprovar requisições cotadas.</p>
         </div>
       </div>
       <WorkflowInboxBanner variant="financeiro" />
