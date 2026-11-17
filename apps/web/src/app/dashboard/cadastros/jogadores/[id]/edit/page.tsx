@@ -525,10 +525,15 @@ export default function EditJogadorPage() {
   const shortPlayerTitle = `${player.jerseyNumber ? `${player.jerseyNumber} · ` : ""}${player.name}`;
 
   return (
-    <div className="space-y-3">
-      {chromeCompact ? (
-        <>
-          <div className="sticky top-0 z-50 flex items-center gap-2 border-b border-border/60 bg-background/95 px-2 py-1.5 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
+    <div className="space-y-4">
+      <div
+        className={cn(
+          "sticky top-0 z-30 bg-background/98 transition-[padding] duration-200 supports-[backdrop-filter]:bg-background/92 supports-[backdrop-filter]:backdrop-blur-sm",
+          chromeCompact ? "pb-1.5 pt-1" : "pb-3 pt-0",
+        )}
+      >
+        {chromeCompact ? (
+          <div className="mb-1 flex items-center gap-2">
             <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
               <Link href={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}>
                 <ArrowLeft className="h-4 w-4" />
@@ -548,52 +553,43 @@ export default function EditJogadorPage() {
               {loading ? "…" : "Salvar"}
             </Button>
           </div>
-          <div className="sticky top-[2.65rem] z-40 border-b border-border/50 bg-background/95 px-2 py-1 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
-            <PlayerRecordGroupedNav
-              tabs={PLAYER_TABS}
-              activeTab={activeTab}
-              onChange={handleMainTabChange}
-              canAccessTab={canAccessPlayerTab}
-              dossierPlayerId={player.id}
-              dossierPlayerName={player.name}
-              ultraCompact
+        ) : (
+          <>
+            <DashboardDeptHeader
+              section="Depto Futebol"
+              sectionIcon={Shirt}
+              title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
+              description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
+              backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
+              backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
+              leading={playerPhotoLeading}
+              titleClassName="text-lg uppercase sm:text-xl"
+              compact
+              className="!border-0 !bg-transparent !p-0 !shadow-none"
+              footerAside={
+                <Button onClick={handleSave} disabled={loading} size="sm" className="min-h-10 min-w-[108px] shrink-0">
+                  {loading ? "Salvando..." : "Salvar"}
+                </Button>
+              }
             />
-          </div>
-        </>
-      ) : (
-        <>
-          <DashboardDeptHeader
-            section="Depto Futebol"
-            sectionIcon={Shirt}
-            title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
-            description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
-            backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
-            backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
-            leading={playerPhotoLeading}
-            titleClassName="text-lg uppercase sm:text-xl"
-            compact
-            className="!border border-border/60 !bg-card/40 !p-3 !shadow-none sm:!p-3.5"
-            footerAside={
-              <Button onClick={handleSave} disabled={loading} size="sm" className="min-h-10 min-w-[108px] shrink-0">
-                {loading ? "Salvando..." : "Salvar"}
-              </Button>
-            }
+            <div className="mt-2 rounded-lg bg-muted/25 px-3 py-2">
+              <PlayerMatchAvailabilityHeader availability={matchAvailability} />
+            </div>
+          </>
+        )}
+
+        <div className={cn(chromeCompact ? "mt-0" : "mt-3")}>
+          <PlayerRecordGroupedNav
+            tabs={PLAYER_TABS}
+            activeTab={activeTab}
+            onChange={handleMainTabChange}
+            canAccessTab={canAccessPlayerTab}
+            dossierPlayerId={player.id}
+            dossierPlayerName={player.name}
+            ultraCompact={chromeCompact}
           />
-          <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-2">
-            <PlayerMatchAvailabilityHeader availability={matchAvailability} />
-          </div>
-          <div className="rounded-xl border border-border/60 bg-card/30 p-3 sm:p-4">
-            <PlayerRecordGroupedNav
-              tabs={PLAYER_TABS}
-              activeTab={activeTab}
-              onChange={handleMainTabChange}
-              canAccessTab={canAccessPlayerTab}
-              dossierPlayerId={player.id}
-              dossierPlayerName={player.name}
-            />
-          </div>
-        </>
-      )}
+        </div>
+      </div>
 
       {error && (
         <div className="rounded-md bg-destructive/15 p-3 text-sm text-destructive">

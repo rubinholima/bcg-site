@@ -2,17 +2,29 @@
 
 import { useEffect, useState } from "react";
 
-const DEFAULT_THRESHOLD = 20;
+const DEFAULT_THRESHOLD = 24;
 
-/** Compacta cabeçalhos sticky da ficha do atleta após rolar a página. */
+function getDashboardScrollTop(): number {
+  if (typeof document === "undefined") return 0;
+  const el = document.querySelector(".dashboard-scroll");
+  if (el instanceof HTMLElement) return el.scrollTop;
+  return window.scrollY;
+}
+
+/** Compacta chrome da ficha ao rolar o painel principal do dashboard (`.dashboard-scroll`). */
 export function useScrollCompactChrome(threshold = DEFAULT_THRESHOLD) {
   const [compact, setCompact] = useState(false);
 
   useEffect(() => {
-    const update = () => setCompact(window.scrollY > threshold);
+    const update = () => setCompact(getDashboardScrollTop() > threshold);
+
     update();
-    window.addEventListener("scroll", update, { passive: true });
-    return () => window.removeEventListener("scroll", update);
+
+    const scrollEl = document.querySelector(".dashboard-scroll");
+    const target: HTMLElement | Window = scrollEl instanceof HTMLElement ? scrollEl : window;
+
+    target.addEventListener("scroll", update, { passive: true });
+    return () => target.removeEventListener("scroll", update);
   }, [threshold]);
 
   return compact;
