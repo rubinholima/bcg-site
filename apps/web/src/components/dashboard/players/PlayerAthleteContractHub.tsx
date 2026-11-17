@@ -355,14 +355,14 @@ export function PlayerAthleteContractHub({
       </Card>
 
       <Card className="rounded-xl border border-border/80">
-        <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:items-end sm:gap-6">
-          <div className="min-w-0 space-y-2">
+        <CardContent className="grid grid-cols-2 items-end gap-4 p-4 max-[420px]:grid-cols-1 md:gap-8">
+          <div className="min-w-0 space-y-2 border-border/50 pr-0 md:border-r md:pr-6 max-[420px]:border-0 max-[420px]:pr-0">
             <CardTitle className="text-base">Avaliação</CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-stretch gap-2">
               <NativeSelect
                 value={evalStatus}
                 onChange={(e) => setEvalStatus(e.target.value)}
-                className="min-h-[44px] min-w-[10rem] flex-1"
+                className="min-h-[44px] min-w-0 flex-1"
               >
                 {EVAL_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -370,18 +370,18 @@ export function PlayerAthleteContractHub({
                   </option>
                 ))}
               </NativeSelect>
-              <Button type="button" className="min-h-[44px]" onClick={() => void saveEvaluation()} disabled={!canManage}>
+              <Button type="button" className="min-h-[44px] shrink-0 px-4" onClick={() => void saveEvaluation()} disabled={!canManage}>
                 Salvar
               </Button>
             </div>
           </div>
-          <div className="min-w-0 space-y-2">
+          <div className="min-w-0 space-y-2 md:pl-2">
             <CardTitle className="text-base">Federação</CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-stretch gap-2">
               <NativeSelect
                 value={fedStatus}
                 onChange={(e) => setFedStatus(e.target.value)}
-                className="min-h-[44px] min-w-[10rem] flex-1"
+                className="min-h-[44px] min-w-0 flex-1"
               >
                 {FED_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -389,7 +389,7 @@ export function PlayerAthleteContractHub({
                   </option>
                 ))}
               </NativeSelect>
-              <Button type="button" className="min-h-[44px]" onClick={() => void saveFederative()} disabled={!canManage}>
+              <Button type="button" className="min-h-[44px] shrink-0 px-4" onClick={() => void saveFederative()} disabled={!canManage}>
                 Salvar
               </Button>
             </div>
@@ -398,7 +398,7 @@ export function PlayerAthleteContractHub({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="w-full sm:w-auto"
+                className="w-full max-[420px]:w-full md:w-auto"
                 onClick={() => {
                   setFedStatus("PENDENTE");
                   void saveFederative();
