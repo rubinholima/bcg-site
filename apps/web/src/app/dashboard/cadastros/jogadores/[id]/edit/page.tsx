@@ -548,7 +548,7 @@ export default function EditJogadorPage() {
               {loading ? "…" : "Salvar"}
             </Button>
           </div>
-          <div className="sticky top-[2.65rem] z-40 border-b border-border/50 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/90">
+          <div className="sticky top-[2.65rem] z-40 border-b border-border/50 bg-background/95 px-2 py-1 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
             <PlayerRecordGroupedNav
               tabs={PLAYER_TABS}
               activeTab={activeTab}
@@ -582,15 +582,16 @@ export default function EditJogadorPage() {
           <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-2">
             <PlayerMatchAvailabilityHeader availability={matchAvailability} />
           </div>
-          <PlayerRecordGroupedNav
-            tabs={PLAYER_TABS}
-            activeTab={activeTab}
-            onChange={handleMainTabChange}
-            canAccessTab={canAccessPlayerTab}
-            dossierPlayerId={player.id}
-            dossierPlayerName={player.name}
-            compact
-          />
+          <div className="rounded-xl border border-border/60 bg-card/30 p-3 sm:p-4">
+            <PlayerRecordGroupedNav
+              tabs={PLAYER_TABS}
+              activeTab={activeTab}
+              onChange={handleMainTabChange}
+              canAccessTab={canAccessPlayerTab}
+              dossierPlayerId={player.id}
+              dossierPlayerName={player.name}
+            />
+          </div>
         </>
       )}
 

@@ -119,16 +119,54 @@ export function PlayerRecordGroupedNav({
 
   const showSubsections = (activeGroup?.tabs.length ?? 0) > 1;
 
+  if (ultraCompact && showSubsections && activeGroup) {
+    return (
+      <nav aria-label="Navegação da ficha do atleta" className="transition-all duration-200">
+        <div
+          role="tablist"
+          aria-label={`Seções — ${activeGroup.label}`}
+          className={cn(
+            "flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5",
+            "[scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.35)_transparent]",
+          )}
+        >
+          {activeGroup.tabs.map((tab) => (
+            <SubsectionButton
+              key={tab.id}
+              tab={tab}
+              active={activeTab === tab.id}
+              onClick={() => onChange(tab.id)}
+              compact
+              ultraCompact
+            />
+          ))}
+          {dossierPlayerId && dossierPlayerName ? (
+            <PlayerDossierTrigger
+              playerId={dossierPlayerId}
+              playerName={dossierPlayerName}
+              navStyle
+              ultraCompact
+            />
+          ) : null}
+        </div>
+      </nav>
+    );
+  }
+
   return (
     <nav
       aria-label="Navegação da ficha do atleta"
-      className={cn("transition-[gap]", ultraCompact ? "space-y-1" : compact ? "space-y-1.5" : "space-y-2.5")}
+      className={cn(
+        "transition-all duration-200",
+        ultraCompact ? "space-y-1" : compact ? "space-y-2" : "space-y-3",
+      )}
     >
       <div
         role="tablist"
         aria-label="Grupos da ficha"
         className={cn(
-          "flex gap-2 overflow-x-auto pb-0.5",
+          "flex gap-2 overflow-x-auto pb-0.5 sm:gap-2.5",
+          !compact && !ultraCompact && "gap-2.5",
           "[scrollbar-width:thin] [scrollbar-color:rgba(139,92,246,0.35)_transparent]",
           "[&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-violet-500/35",
         )}

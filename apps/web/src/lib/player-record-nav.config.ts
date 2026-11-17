@@ -6,7 +6,7 @@ export const PLAYER_TAB_GROUPS: {
   label: string;
   tabIds: string[];
 }[] = [
-  { id: "visao_geral", label: "Visão Geral", tabIds: ["mapa", "status"] },
+  { id: "visao_geral", label: "Visão Geral", tabIds: ["status", "mapa"] },
   { id: "cadastro", label: "Cadastro", tabIds: ["dados", "imagens", "negociacoes"] },
   {
     id: "saude",
