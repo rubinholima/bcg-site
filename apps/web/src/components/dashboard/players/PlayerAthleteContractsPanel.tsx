@@ -164,7 +164,13 @@ function DialogSection({
   trailing?: ReactNode;
 }) {
   return (
-    <section className={cn("space-y-4", cup360.surface2, cup360.pad.card)}>
+    <section
+      className={cn(
+        "space-y-4 rounded-lg border p-4 sm:p-5",
+        "border-zinc-200 bg-white shadow-sm",
+        "dark:border-border/60 dark:bg-muted/20 dark:shadow-none",
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className={cup360.type.sectionTitle}>{title}</h3>
         {trailing}
@@ -475,7 +481,7 @@ export function PlayerAthleteContractsPanel({
           className="w-[min(40rem,calc(100vw-1.25rem))] max-w-[40rem] sm:max-w-[40rem]"
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
-          <DialogHeader className="shrink-0 space-y-0 border-b border-border/60 bg-muted/10 px-5 py-4 text-left sm:px-6">
+          <DialogHeader className="shrink-0 space-y-0 border-b border-zinc-200 bg-violet-50 px-5 py-4 text-left dark:border-border/60 dark:bg-muted/10 sm:px-6">
             <div className="flex items-center gap-3">
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-violet-500/35 bg-muted">
                 {playerPhotoUrl ? (
@@ -501,7 +507,7 @@ export function PlayerAthleteContractsPanel({
             </div>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-100 px-5 py-4 dark:bg-transparent sm:px-6">
             <div className="flex w-full flex-col gap-4">
             <DialogSection title="Dados do contrato">
               <div className="flex flex-col gap-4">
@@ -781,7 +787,7 @@ export function PlayerAthleteContractsPanel({
             </div>
           </div>
 
-          <DialogFooter className="shrink-0 gap-2 border-t border-border/60 bg-muted/10 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+          <DialogFooter className="shrink-0 gap-2 border-t border-zinc-200 bg-zinc-50 px-5 py-4 dark:border-border/60 dark:bg-muted/10 sm:flex-row sm:justify-end sm:px-6">
             <Button type="button" variant="outline" className="min-h-[44px] w-full sm:w-auto" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
