@@ -34,6 +34,8 @@ type Props = {
   playerId: string;
   tenantId: string;
   tenantName?: string | null;
+  playerName?: string | null;
+  playerPhotoUrl?: string | null;
   profile: PlayerRegistrationProfile;
   onProfileChange: (next: PlayerRegistrationProfile) => void;
   canAccessJuridico: boolean;
@@ -64,6 +66,8 @@ export function PlayerAthleteContractHub({
   playerId,
   tenantId,
   tenantName,
+  playerName,
+  playerPhotoUrl,
   profile,
   onProfileChange,
   canAccessJuridico,
@@ -221,6 +225,8 @@ export function PlayerAthleteContractHub({
         playerId={playerId}
         tenantId={tenantId}
         tenantName={tenantName}
+        playerName={playerName}
+        playerPhotoUrl={playerPhotoUrl}
         contracts={(hub?.contracts ?? []) as AthleteContractDto[]}
         types={types}
         canManage={canManage}

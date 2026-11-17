@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { Loader2, Pencil, Plus, Trash2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect, nativeSelectClassName } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { cup360 } from "@/lib/cup360-design-tokens";
+import { getPublicImageUrl } from "@/lib/media-url";
 import {
   Dialog,
   DialogContent,
@@ -177,6 +178,8 @@ type Props = {
   playerId: string;
   tenantId: string;
   tenantName?: string | null;
+  playerName?: string | null;
+  playerPhotoUrl?: string | null;
   contracts: AthleteContractDto[];
   types: ContractTypeRow[];
   canManage: boolean;
@@ -190,6 +193,8 @@ export function PlayerAthleteContractsPanel({
   playerId,
   tenantId,
   tenantName,
+  playerName,
+  playerPhotoUrl,
   contracts,
   types,
   canManage,
@@ -471,9 +476,29 @@ export function PlayerAthleteContractsPanel({
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
           <DialogHeader className="shrink-0 space-y-0 border-b border-border/60 bg-muted/10 px-5 py-4 text-left sm:px-6">
-            <DialogTitle className="text-lg font-semibold tracking-tight">
-              {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
-            </DialogTitle>
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-violet-500/35 bg-muted">
+                {playerPhotoUrl ? (
+                  <img
+                    src={getPublicImageUrl(playerPhotoUrl)}
+                    alt=""
+                    className="h-full w-full object-cover object-[center_20%]"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                    <User className="h-4 w-4" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0">
+                <DialogTitle className="truncate text-base font-semibold tracking-tight">
+                  {playerName?.trim() || "Atleta"}
+                </DialogTitle>
+                <p className="text-xs text-muted-foreground">
+                  {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
+                </p>
+              </div>
+            </div>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">

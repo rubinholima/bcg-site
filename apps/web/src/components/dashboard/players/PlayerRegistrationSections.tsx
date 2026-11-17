@@ -1251,6 +1251,8 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
         playerId={playerId}
         tenantId={tenantId ?? ""}
         tenantName={tenantName}
+        playerName={name}
+        playerPhotoUrl={photoUrl}
         profile={profile}
         onProfileChange={onProfileChange}
         canAccessJuridico={canAccessJuridico ?? false}
