@@ -109,8 +109,14 @@ function emptyPart(): ParticipationRow {
   return { participationType: "economic_rights", partyName: "", percentage: "" };
 }
 
-const FIELD_SELECT = cn(nativeSelectClassName(), "min-h-[44px] w-full");
-const FIELD_INPUT = "min-h-[44px] text-foreground";
+const FIELD_SELECT = cn(nativeSelectClassName(), "min-h-[44px] w-full min-w-0");
+const FIELD_INPUT = "min-h-[44px] w-full min-w-0 text-foreground";
+const FIELD_DATE = cn(
+  FIELD_INPUT,
+  "block [&::-webkit-calendar-picker-indicator]:ml-1 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-90",
+  "[&::-webkit-datetime-edit]:min-w-0 [&::-webkit-datetime-edit]:text-foreground",
+  "[&::-webkit-datetime-edit-fields-wrapper]:text-foreground",
+);
 const FILE_INPUT_CLASS =
   "min-h-[44px] w-full text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-2 file:text-xs file:font-medium file:text-primary-foreground";
 
@@ -141,7 +147,7 @@ function DialogSection({
   trailing?: ReactNode;
 }) {
   return (
-    <section className="space-y-3 rounded-lg border border-border/70 bg-muted/10 p-4">
+    <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-foreground">{title}</h3>
         {trailing}
@@ -430,31 +436,25 @@ export function PlayerAthleteContractsPanel({
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
         <DialogContent
-          className="w-[min(56rem,calc(100vw-1.5rem))] sm:max-w-4xl"
+          className="w-[min(40rem,calc(100vw-1.25rem))] sm:max-w-3xl"
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
           <DialogHeader className="space-y-1 border-b border-border/60 bg-muted/10 px-5 pb-4 pt-5 text-left sm:px-6">
             <DialogTitle className="text-xl">
               {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
             </DialogTitle>
-            <p className="text-xs text-muted-foreground">
-              {historic
-                ? "Registro na ficha do atleta — anexe o PDF quando possível."
-                : "Tudo fica neste cadastro; não é necessário abrir o módulo Jurídico."}
-            </p>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-            <div className="grid gap-5 md:grid-cols-2 md:items-start">
-              <div className="space-y-4">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
             <DialogSection title="Dados do contrato">
-              <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-                <DialogField label="Tipo de contratação" className="sm:col-span-2 md:col-span-3">
+              <div className="flex flex-col gap-4">
+                <DialogField label="Tipo de contratação">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
                     <NativeSelect
                       value={contractTypeId}
                       onChange={(e) => setContractTypeId(e.target.value)}
-                      className={cn(FIELD_SELECT, "sm:flex-1")}
+                      className={cn(FIELD_SELECT, "sm:min-w-0 sm:flex-1")}
                     >
                       <option value="">Selecione…</option>
                       {activeTypes.map((t) => (
@@ -475,87 +475,58 @@ export function PlayerAthleteContractsPanel({
                     ) : null}
                   </div>
                 </DialogField>
-                <DialogField label="Status">
-                  <NativeSelect
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
-                    className={FIELD_SELECT}
-                  >
-                    {STATUS_OPTS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </DialogField>
-                <DialogField label="Início da vigência">
-                  <Input
-                    type="date"
-                    className={FIELD_INPUT}
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                  />
-                </DialogField>
-                <DialogField label="Fim da vigência">
-                  <Input
-                    type="date"
-                    className={FIELD_INPUT}
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                  />
-                </DialogField>
-                <DialogField label="Clube de origem">
-                  <Input
-                    value={originClub}
-                    onChange={(e) => setOriginClub(e.target.value)}
-                    className={FIELD_INPUT}
-                    placeholder="Empréstimo ou transferência"
-                  />
-                </DialogField>
-                <DialogField label="Clube parceiro / destino">
-                  <Input
-                    value={destinationClub}
-                    onChange={(e) => setDestinationClub(e.target.value)}
-                    className={FIELD_INPUT}
-                    placeholder="Opcional"
-                  />
-                </DialogField>
+                <div className="grid grid-cols-1 gap-3 min-[520px]:grid-cols-3 min-[520px]:items-end">
+                  <DialogField label="Status">
+                    <NativeSelect
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value)}
+                      className={FIELD_SELECT}
+                    >
+                      {STATUS_OPTS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </DialogField>
+                  <DialogField label="Início da vigência">
+                    <Input
+                      type="date"
+                      className={FIELD_DATE}
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                    />
+                  </DialogField>
+                  <DialogField label="Fim da vigência">
+                    <Input
+                      type="date"
+                      className={FIELD_DATE}
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                    />
+                  </DialogField>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                  <DialogField label="Clube de origem">
+                    <Input
+                      value={originClub}
+                      onChange={(e) => setOriginClub(e.target.value)}
+                      className={FIELD_INPUT}
+                      placeholder="Empréstimo ou transferência"
+                    />
+                  </DialogField>
+                  <DialogField label="Clube parceiro / destino">
+                    <Input
+                      value={destinationClub}
+                      onChange={(e) => setDestinationClub(e.target.value)}
+                      className={FIELD_INPUT}
+                      placeholder="Opcional"
+                    />
+                  </DialogField>
+                </div>
               </div>
             </DialogSection>
 
-            <DialogSection title="Observações e anexo">
-              <DialogField label="Observações">
-                <Textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={4}
-                  className="min-h-[100px] resize-y text-foreground"
-                  placeholder="Notas internas sobre este contrato"
-                />
-              </DialogField>
-              <DialogField label={historic ? "PDF do contrato" : "Anexo (PDF ou imagem)"}>
-                <Input
-                  ref={fileRef}
-                  type="file"
-                  accept=".pdf,image/*"
-                  className={FILE_INPUT_CLASS}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    setContractFileName(f?.name ?? "");
-                  }}
-                />
-                {contractFileName ? (
-                  <p className="text-xs text-muted-foreground">Arquivo: {contractFileName}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    Opcional em rascunho; recomendado quando já assinado.
-                  </p>
-                )}
-              </DialogField>
-            </DialogSection>
-              </div>
-
-              <div className="space-y-4">
             <DialogSection
               title="Partes"
               trailing={
@@ -575,9 +546,10 @@ export function PlayerAthleteContractsPanel({
                 {parties.map((p, i) => (
                   <div
                     key={i}
-                    className="relative grid gap-3 rounded-md border border-border/50 bg-background/40 p-3 sm:grid-cols-12"
+                    className="space-y-3 rounded-lg border border-border/50 bg-background/30 p-3"
                   >
-                    <DialogField label="Tipo" className="sm:col-span-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+                    <DialogField label="Tipo">
                       <NativeSelect
                         value={p.partyType}
                         onChange={(e) => {
@@ -594,7 +566,7 @@ export function PlayerAthleteContractsPanel({
                         ))}
                       </NativeSelect>
                     </DialogField>
-                    <DialogField label="Nome" className="sm:col-span-5">
+                    <DialogField label="Nome">
                       <Input
                         value={p.partyName}
                         onChange={(e) => {
@@ -606,7 +578,7 @@ export function PlayerAthleteContractsPanel({
                         placeholder="Nome da parte"
                       />
                     </DialogField>
-                    <DialogField label="Papel" className="sm:col-span-4">
+                    <DialogField label="Papel">
                       <Input
                         value={p.roleLabel}
                         onChange={(e) => {
@@ -618,17 +590,20 @@ export function PlayerAthleteContractsPanel({
                         placeholder="Opcional"
                       />
                     </DialogField>
+                    </div>
                     {parties.length > 1 ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="absolute right-2 top-2 h-8 w-8 text-muted-foreground hover:text-destructive"
-                        aria-label="Remover parte"
-                        onClick={() => setParties(parties.filter((_, j) => j !== i))}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <div className="flex justify-end border-t border-border/40 pt-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => setParties(parties.filter((_, j) => j !== i))}
+                        >
+                          <Trash2 className="mr-1 h-4 w-4" />
+                          Remover parte
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
                 ))}
@@ -654,9 +629,10 @@ export function PlayerAthleteContractsPanel({
                 {participations.map((p, i) => (
                   <div
                     key={i}
-                    className="relative grid gap-3 rounded-md border border-border/50 bg-background/40 p-3 sm:grid-cols-12"
+                    className="space-y-3 rounded-lg border border-border/50 bg-background/30 p-3"
                   >
-                    <DialogField label="Tipo" className="sm:col-span-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+                    <DialogField label="Tipo">
                       <NativeSelect
                         value={p.participationType}
                         onChange={(e) => {
@@ -673,7 +649,7 @@ export function PlayerAthleteContractsPanel({
                         ))}
                       </NativeSelect>
                     </DialogField>
-                    <DialogField label="Titular" className="sm:col-span-5">
+                    <DialogField label="Titular">
                       <Input
                         value={p.partyName}
                         onChange={(e) => {
@@ -685,7 +661,7 @@ export function PlayerAthleteContractsPanel({
                         placeholder="Clube ou titular"
                       />
                     </DialogField>
-                    <DialogField label="%" className="sm:col-span-3">
+                    <DialogField label="Percentual (%)">
                       <Input
                         type="number"
                         min={0}
@@ -700,23 +676,58 @@ export function PlayerAthleteContractsPanel({
                         placeholder="0–100"
                       />
                     </DialogField>
+                    </div>
                     {participations.length > 1 ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="absolute right-2 top-2 h-8 w-8 text-muted-foreground hover:text-destructive"
-                        aria-label="Remover participação"
-                        onClick={() => setParticipations(participations.filter((_, j) => j !== i))}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <div className="flex justify-end border-t border-border/40 pt-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => setParticipations(participations.filter((_, j) => j !== i))}
+                        >
+                          <Trash2 className="mr-1 h-4 w-4" />
+                          Remover linha
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
                 ))}
               </div>
             </DialogSection>
+
+            <DialogSection title="Observações e anexo">
+              <div className="grid gap-4">
+                <DialogField label="Observações">
+                  <Textarea
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    rows={3}
+                    className="min-h-[88px] w-full resize-y text-foreground"
+                    placeholder="Notas internas sobre este contrato"
+                  />
+                </DialogField>
+                <DialogField label={historic ? "PDF do contrato" : "Anexo (PDF ou imagem)"}>
+                  <Input
+                    ref={fileRef}
+                    type="file"
+                    accept=".pdf,image/*"
+                    className={FILE_INPUT_CLASS}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      setContractFileName(f?.name ?? "");
+                    }}
+                  />
+                  {contractFileName ? (
+                    <p className="text-xs text-muted-foreground">Arquivo: {contractFileName}</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Opcional em rascunho; recomendado quando já assinado.
+                    </p>
+                  )}
+                </DialogField>
               </div>
+            </DialogSection>
             </div>
           </div>
 
