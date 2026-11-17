@@ -167,7 +167,7 @@ function DialogSection({
     <section
       className={cn(
         "space-y-4 rounded-lg border p-4 sm:p-5",
-        "border-zinc-200 bg-white shadow-sm",
+        "border-zinc-200 bg-white shadow-sm athlete-contract-section",
         "dark:border-border/60 dark:bg-muted/20 dark:shadow-none",
       )}
     >
@@ -478,7 +478,7 @@ export function PlayerAthleteContractsPanel({
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
         <DialogContent
-          className="w-[min(40rem,calc(100vw-1.25rem))] max-w-[40rem] sm:max-w-[40rem]"
+          className="athlete-contract-dialog w-[min(40rem,calc(100vw-1.25rem))] max-w-[40rem] sm:max-w-[40rem]"
           contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
           <DialogHeader className="shrink-0 space-y-0 border-b border-zinc-200 bg-violet-50 px-5 py-4 text-left dark:border-border/60 dark:bg-muted/10 sm:px-6">
