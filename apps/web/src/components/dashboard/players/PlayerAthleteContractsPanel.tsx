@@ -445,11 +445,11 @@ export function PlayerAthleteContractsPanel({
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid gap-5 md:grid-cols-2 md:items-start">
               <div className="space-y-4">
             <DialogSection title="Dados do contrato">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <DialogField label="Tipo de contratação" className="sm:col-span-2">
+              <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                <DialogField label="Tipo de contratação" className="sm:col-span-2 md:col-span-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
                     <NativeSelect
                       value={contractTypeId}
@@ -488,7 +488,6 @@ export function PlayerAthleteContractsPanel({
                     ))}
                   </NativeSelect>
                 </DialogField>
-                <div className="hidden sm:block" aria-hidden />
                 <DialogField label="Início da vigência">
                   <Input
                     type="date"
@@ -505,7 +504,7 @@ export function PlayerAthleteContractsPanel({
                     onChange={(e) => setEndDate(e.target.value)}
                   />
                 </DialogField>
-                <DialogField label="Clube de origem" className="sm:col-span-2">
+                <DialogField label="Clube de origem">
                   <Input
                     value={originClub}
                     onChange={(e) => setOriginClub(e.target.value)}
@@ -513,7 +512,7 @@ export function PlayerAthleteContractsPanel({
                     placeholder="Empréstimo ou transferência"
                   />
                 </DialogField>
-                <DialogField label="Clube parceiro / destino" className="sm:col-span-2">
+                <DialogField label="Clube parceiro / destino">
                   <Input
                     value={destinationClub}
                     onChange={(e) => setDestinationClub(e.target.value)}
