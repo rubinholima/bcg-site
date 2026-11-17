@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-const DEFAULT_THRESHOLD = 72;
+const DEFAULT_THRESHOLD = 20;
 
 /** Compacta cabeçalhos sticky da ficha do atleta após rolar a página. */
 export function useScrollCompactChrome(threshold = DEFAULT_THRESHOLD) {

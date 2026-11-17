@@ -36,7 +36,7 @@ import { getPhotoDisplayName, PHOTO_DEPARTMENT_BY_SIZE_KEY } from "@/lib/utils";
 import { useCategoriesForTenant } from "@/hooks/useFixtureCategories";
 import { PLAYER_TABS } from "@/lib/dashboard-menu.config";
 import { resolvePlayerTabInGroups, buildPlayerTabGroups } from "@/lib/player-record-nav.config";
-import { PlayerRecordUnifiedNav } from "@/components/dashboard/players/PlayerRecordUnifiedNav";
+import { PlayerRecordGroupedNav } from "@/components/dashboard/players/PlayerRecordGroupedNav";
 import { PlayerRegistrationSections } from "@/components/dashboard/players/PlayerRegistrationSections";
 import { PlayerTrainingHistoryTab } from "@/components/dashboard/players/PlayerTrainingHistoryTab";
 import { PlayerGoalkeeperHistoryTab } from "@/components/dashboard/players/PlayerGoalkeeperHistoryTab";
@@ -278,6 +278,21 @@ export default function EditJogadorPage() {
     [activeRegSection, pathname, router, searchParams],
   );
 
+  const handleMainTabChange = useCallback(
+    (tabId: string) => {
+      navigatePlayerFicha(tabId, tabId === "dados" ? activeRegSection : undefined);
+    },
+    [activeRegSection, navigatePlayerFicha],
+  );
+
+  const handleRegSectionChange = useCallback(
+    (id: PlayerRegSectionId) => {
+      setActiveRegSection(id);
+      navigatePlayerFicha("dados", id);
+    },
+    [navigatePlayerFicha],
+  );
+
   useEffect(() => {
     const tab = searchParams.get("tab");
     if (tab) setActiveTab(tab);
@@ -487,7 +502,7 @@ export default function EditJogadorPage() {
       <div
         className={cn(
           "overflow-hidden rounded-full border-2 border-violet-500/35 bg-muted transition-all duration-200",
-          chromeCompact ? "h-12 w-12 sm:h-14 sm:w-14" : "h-24 w-24 sm:h-32 sm:w-32",
+          chromeCompact ? "h-10 w-10" : "h-[4.5rem] w-[4.5rem] sm:h-20 sm:w-20",
         )}
       >
         {(pendingPreviewUrl || player.photoUrl) ? (
@@ -510,63 +525,77 @@ export default function EditJogadorPage() {
     </div>
   );
 
+  const shortPlayerTitle = `${player.jerseyNumber ? `${player.jerseyNumber} · ` : ""}${player.name}`;
+
   return (
-    <div className="space-y-5">
-      <div
-        className={cn(
-          "sticky top-0 z-40 -mx-1 space-y-2 border-b border-border/60 bg-background/95 px-1 pb-2 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/85 transition-[padding] duration-200 sm:-mx-2 sm:px-2",
-          chromeCompact ? "pt-1.5" : "pt-2",
-        )}
-      >
-        <DashboardDeptHeader
-          section="Depto Futebol"
-          sectionIcon={Shirt}
-          title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
-          description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
-          backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
-          backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
-          leading={playerPhotoLeading}
-          titleClassName="uppercase"
-          compact
-          scrollCollapsed={chromeCompact}
-          className={cn(
-            "!border-0 !bg-transparent bg-none !p-0 shadow-none",
-            !chromeCompact && "border border-violet-500/20 !p-3 sm:!p-3.5",
-          )}
-          footerAside={
+    <div className="space-y-3">
+      {chromeCompact ? (
+        <>
+          <div className="sticky top-0 z-50 flex items-center gap-2 border-b border-border/60 bg-background/95 px-2 py-1.5 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-background/90">
+            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild>
+              <Link href={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}>
+                <ArrowLeft className="h-4 w-4" />
+                <span className="sr-only">Voltar</span>
+              </Link>
+            </Button>
+            <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
+            <p className="min-w-0 flex-1 truncate text-sm font-semibold uppercase tracking-tight">
+              {shortPlayerTitle}
+            </p>
             <Button
               onClick={handleSave}
               disabled={loading}
-              size={chromeCompact ? "sm" : "default"}
-              className={cn("shrink-0", chromeCompact ? "min-h-9 min-w-[96px]" : "min-h-[44px] min-w-[120px]")}
+              size="sm"
+              className="h-8 shrink-0 px-3 text-xs"
             >
-              {loading ? "Salvando..." : "Salvar"}
+              {loading ? "…" : "Salvar"}
             </Button>
-          }
-        />
-
-        {!chromeCompact ? (
-          <div className="rounded-lg border border-border/60 bg-card/50 px-3 py-2 sm:px-3.5">
+          </div>
+          <div className="sticky top-[2.65rem] z-40 border-b border-border/50 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/90">
+            <PlayerRecordGroupedNav
+              tabs={PLAYER_TABS}
+              activeTab={activeTab}
+              onChange={handleMainTabChange}
+              canAccessTab={canAccessPlayerTab}
+              dossierPlayerId={player.id}
+              dossierPlayerName={player.name}
+              ultraCompact
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          <DashboardDeptHeader
+            section="Depto Futebol"
+            sectionIcon={Shirt}
+            title={`${player.jerseyNumber ? `${player.jerseyNumber} - ` : ""}${player.name}`}
+            description={[player.tenant?.name, player.category].filter(Boolean).join(" • ")}
+            backHref={fromConsultas ? "/dashboard/consultas" : CADASTRO_LIST_HREFS.jogadores}
+            backLabel={fromConsultas ? "Voltar para Consultas" : "Voltar"}
+            leading={playerPhotoLeading}
+            titleClassName="text-lg uppercase sm:text-xl"
+            compact
+            className="!border border-border/60 !bg-card/40 !p-3 !shadow-none sm:!p-3.5"
+            footerAside={
+              <Button onClick={handleSave} disabled={loading} size="sm" className="min-h-10 min-w-[108px] shrink-0">
+                {loading ? "Salvando..." : "Salvar"}
+              </Button>
+            }
+          />
+          <div className="rounded-lg border border-border/60 bg-card/40 px-3 py-2">
             <PlayerMatchAvailabilityHeader availability={matchAvailability} />
           </div>
-        ) : (
-          <div className="flex justify-end px-0.5">
-            <PlayerMatchAvailabilityBall availability={matchAvailability} size="sm" />
-          </div>
-        )}
-
-        <PlayerRecordUnifiedNav
-          tabs={PLAYER_TABS}
-          activeTab={activeTab}
-          activeRegSection={activeRegSection}
-          onNavigate={(tabId, regSection) => navigatePlayerFicha(tabId, regSection)}
-          canAccessTab={canAccessPlayerTab}
-          dossierPlayerId={player.id}
-          dossierPlayerName={player.name}
-          compact={chromeCompact}
-          className="rounded-lg border border-border/60 bg-card/40 p-2 sm:p-2.5"
-        />
-      </div>
+          <PlayerRecordGroupedNav
+            tabs={PLAYER_TABS}
+            activeTab={activeTab}
+            onChange={handleMainTabChange}
+            canAccessTab={canAccessPlayerTab}
+            dossierPlayerId={player.id}
+            dossierPlayerName={player.name}
+            compact
+          />
+        </>
+      )}
 
       {error && (
         <div className="rounded-md bg-destructive/15 p-3 text-sm text-destructive">
@@ -576,13 +605,19 @@ export default function EditJogadorPage() {
 
       {/* Tab: Dados base */}
       {activeTab === "dados" && (
-        <Card className="rounded-2xl border-border/80">
-          <CardHeader className="flex flex-row items-center justify-end space-y-0 py-2">
-            <Button
+        <Card className="rounded-xl border-border/70 shadow-none">
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            <div className="flex justify-end">
+              <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                title={isFieldPublic(player.publicFields, "teamPage") ? "Visível na página do time" : "Oculto da página do time"}
+                className="h-8 w-8"
+                title={
+                  isFieldPublic(player.publicFields, "teamPage")
+                    ? "Visível na página do time"
+                    : "Oculto da página do time"
+                }
                 onClick={() => {
                   const pf = { ...(player.publicFields ?? {}) };
                   pf.teamPage = !isFieldPublic(player.publicFields, "teamPage");
@@ -595,8 +630,7 @@ export default function EditJogadorPage() {
                   <EyeOff className="h-4 w-4 text-muted-foreground" />
                 )}
               </Button>
-          </CardHeader>
-          <CardContent className="space-y-4">
+            </div>
             <PlayerRegistrationSections
               playerId={player.id}
               tenantId={player.tenantId}
@@ -644,9 +678,9 @@ export default function EditJogadorPage() {
               canAccessJuridico={canAccessModule("juridico")}
               canAccessRh={canAccessModule("adm_rh")}
               tenantName={player.tenant?.name}
-              unifiedNav
               activeRegSection={activeRegSection}
-              onRegSectionChange={setActiveRegSection}
+              onRegSectionChange={handleRegSectionChange}
+              chromeCompact={chromeCompact}
             />
           </CardContent>
         </Card>

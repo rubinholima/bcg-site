@@ -703,12 +703,14 @@ interface PlayerDossierTriggerProps {
   playerId: string;
   playerName: string;
   navStyle?: boolean;
+  ultraCompact?: boolean;
 }
 
 export function PlayerDossierTrigger({
   playerId,
   playerName,
   navStyle = false,
+  ultraCompact = false,
 }: PlayerDossierTriggerProps) {
   const [open, setOpen] = useState(false);
 
@@ -719,12 +721,13 @@ export function PlayerDossierTrigger({
           type="button"
           onClick={() => setOpen(true)}
           className={cn(
-            playerRecordGroupButtonClass(open),
-            "inline-flex min-h-[44px] items-center gap-2 self-stretch sm:shrink-0",
+            playerRecordGroupButtonClass(open, false, ultraCompact),
+            "inline-flex items-center gap-1.5 self-stretch sm:shrink-0",
+            ultraCompact ? "min-h-[30px] px-2 text-[11px]" : "min-h-[44px] gap-2",
           )}
         >
-          <FileText className="h-4 w-4 shrink-0 opacity-80" aria-hidden />
-          Dossiê do Atleta
+          <FileText className={cn("shrink-0 opacity-80", ultraCompact ? "h-3 w-3" : "h-4 w-4")} aria-hidden />
+          {ultraCompact ? "Dossiê" : "Dossiê do Atleta"}
         </button>
       ) : (
         <Button

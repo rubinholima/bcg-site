@@ -19,8 +19,10 @@ type PlayerRecordGroupedNavProps = {
   /** Ação fixa após o grupo Histórico — ex.: Dossiê do Atleta */
   dossierPlayerId?: string;
   dossierPlayerName?: string;
-  /** Após rolagem — abas menores para liberar altura útil. */
+  /** Abas menores. */
   compact?: boolean;
+  /** Barra sticky ao rolar — uma linha bem baixa. */
+  ultraCompact?: boolean;
 };
 
 function GroupButton({
@@ -28,11 +30,13 @@ function GroupButton({
   active,
   onClick,
   compact,
+  ultraCompact,
 }: {
   group: PlayerTabGroupNav;
   active: boolean;
   onClick: () => void;
   compact?: boolean;
+  ultraCompact?: boolean;
 }) {
   return (
     <button
@@ -40,7 +44,7 @@ function GroupButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={playerRecordGroupButtonClass(active, compact)}
+      className={playerRecordGroupButtonClass(active, compact, ultraCompact)}
     >
       {group.label}
     </button>
@@ -52,11 +56,13 @@ function SubsectionButton({
   active,
   onClick,
   compact,
+  ultraCompact,
 }: {
   tab: PlayerTabConfig;
   active: boolean;
   onClick: () => void;
   compact?: boolean;
+  ultraCompact?: boolean;
 }) {
   const Icon = tab.icon;
   return (
@@ -67,7 +73,11 @@ function SubsectionButton({
       onClick={onClick}
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 rounded-md border transition-colors",
-        compact ? "min-h-[34px] px-2 py-1.5 text-xs" : "min-h-[40px] gap-2 px-3 py-2 text-sm",
+        ultraCompact
+          ? "min-h-[30px] px-1.5 py-1 text-[11px]"
+          : compact
+            ? "min-h-[34px] px-2 py-1.5 text-xs"
+            : "min-h-[40px] gap-2 px-3 py-2 text-sm",
         active
           ? "border-violet-500/45 bg-violet-500/12 font-medium text-violet-950 dark:text-violet-100"
           : "border-border/60 bg-muted/30 text-muted-foreground hover:border-violet-500/25 hover:text-foreground dark:bg-zinc-950/30 dark:text-zinc-400 dark:hover:text-zinc-100",
@@ -87,6 +97,7 @@ export function PlayerRecordGroupedNav({
   dossierPlayerId,
   dossierPlayerName,
   compact = false,
+  ultraCompact = false,
 }: PlayerRecordGroupedNavProps) {
   const groups = useMemo(
     () => buildPlayerTabGroups(tabs, canAccessTab),
@@ -109,7 +120,10 @@ export function PlayerRecordGroupedNav({
   const showSubsections = (activeGroup?.tabs.length ?? 0) > 1;
 
   return (
-    <nav aria-label="Navegação da ficha do atleta" className={cn("transition-[gap]", compact ? "space-y-1.5" : "space-y-3")}>
+    <nav
+      aria-label="Navegação da ficha do atleta"
+      className={cn("transition-[gap]", ultraCompact ? "space-y-1" : compact ? "space-y-1.5" : "space-y-2.5")}
+    >
       <div
         role="tablist"
         aria-label="Grupos da ficha"
@@ -126,6 +140,7 @@ export function PlayerRecordGroupedNav({
             active={activeGroup?.id === group.id}
             onClick={() => handleGroupClick(group)}
             compact={compact}
+            ultraCompact={ultraCompact}
           />
         ))}
         {dossierPlayerId && dossierPlayerName ? (
@@ -133,6 +148,7 @@ export function PlayerRecordGroupedNav({
             playerId={dossierPlayerId}
             playerName={dossierPlayerName}
             navStyle
+            ultraCompact={ultraCompact}
           />
         ) : null}
       </div>
@@ -154,10 +170,11 @@ export function PlayerRecordGroupedNav({
               active={activeTab === tab.id}
               onClick={() => onChange(tab.id)}
               compact={compact}
+              ultraCompact={ultraCompact}
             />
           ))}
         </div>
-      ) : activeGroup?.tabs[0] ? (
+      ) : activeGroup?.tabs[0] && !ultraCompact ? (
         <p className="text-xs text-muted-foreground">
           {activeGroup.label}
           {" · "}

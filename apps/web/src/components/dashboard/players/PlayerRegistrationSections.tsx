@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { User, Contact, Trophy, Scale, Plane } from "lucide-react";
+import { BostonTvDashboardTabs } from "@/components/boston-tv/BostonTvDashboardTabs";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -43,9 +45,18 @@ import { PlayerLoanSection } from "./PlayerLoanSection";
 import { PlayerTravelTab } from "./PlayerTravelTab";
 import { PlayerAgendaTab } from "./PlayerAgendaTab";
 import {
+  PLAYER_REG_SECTIONS,
   type PlayerRegSectionId,
   parsePlayerRegSectionId,
 } from "@/lib/player-registration-nav";
+
+const REG_TAB_ICONS = {
+  identificacao: User,
+  pessoal: Contact,
+  esportivo: Trophy,
+  contratos: Scale,
+  logistica: Plane,
+} as const;
 
 interface CategoryOption {
   value: string;
@@ -85,10 +96,9 @@ interface PlayerRegistrationSectionsProps {
   tenantId?: string;
   tenantName?: string | null;
   responsibleUserName?: string;
-  /** Navegação unificada (opção 2) — sem faixa de abas internas. */
-  unifiedNav?: boolean;
   activeRegSection?: PlayerRegSectionId;
   onRegSectionChange?: (id: PlayerRegSectionId) => void;
+  chromeCompact?: boolean;
 }
 
 function patchProfile(
@@ -150,9 +160,9 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
     tenantId,
     tenantName,
     responsibleUserName = "Sistema",
-    unifiedNav = false,
     activeRegSection: activeRegSectionProp,
     onRegSectionChange,
+    chromeCompact = false,
   } = props;
 
   const handleCategoryChange = (v: string | null) => {
@@ -185,16 +195,33 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
   const setActiveRegTab = onRegSectionChange ?? setInternalRegSection;
 
   useEffect(() => {
-    if (unifiedNav || typeof window === "undefined") return;
+    if (activeRegSectionProp != null || typeof window === "undefined") return;
     const reg = parsePlayerRegSectionId(new URLSearchParams(window.location.search).get("regTab"));
     if (reg) setInternalRegSection(reg);
     if (window.location.hash === "#ficha-contratos-atleta") {
       setInternalRegSection("contratos");
     }
-  }, [unifiedNav]);
+  }, [activeRegSectionProp]);
+
+  const regTabs = PLAYER_REG_SECTIONS.map((s) => ({
+    id: s.id,
+    label: s.label,
+    icon: REG_TAB_ICONS[s.id],
+  }));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <BostonTvDashboardTabs
+        tabs={regTabs}
+        active={activeRegTab}
+        onChange={(id) => setActiveRegTab(id as PlayerRegSectionId)}
+        ariaLabel="Seções do cadastro do atleta"
+        uppercase
+        compact
+        dense={chromeCompact}
+        stretch
+      />
+
       {activeRegTab === "identificacao" && (
         <div className="space-y-4 rounded-xl border border-border/60 bg-card/30 p-4 sm:p-5">
       <ExpandableSection title="Identificação e foto" description="Nome, categoria e avatar" defaultOpen>
