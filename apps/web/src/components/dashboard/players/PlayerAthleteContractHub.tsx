@@ -354,52 +354,60 @@ export function PlayerAthleteContractHub({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Avaliação</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <NativeSelect value={evalStatus} onChange={(e) => setEvalStatus(e.target.value)} className="sm:max-w-xs">
-            {EVAL_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-          <Button type="button" size="sm" onClick={() => void saveEvaluation()} disabled={!canManage}>
-            Salvar
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Federação</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <NativeSelect value={fedStatus} onChange={(e) => setFedStatus(e.target.value)} className="sm:max-w-xs">
-            {FED_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-          <Button type="button" size="sm" onClick={() => void saveFederative()} disabled={!canManage}>
-            Salvar
-          </Button>
-          {evalStatus === "APROVADO" && canManage ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setFedStatus("PENDENTE");
-                void saveFederative();
-              }}
-            >
-              Iniciar/atualizar federação
-            </Button>
-          ) : null}
+      <Card className="rounded-xl border border-border/80">
+        <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:items-end sm:gap-6">
+          <div className="min-w-0 space-y-2">
+            <CardTitle className="text-base">Avaliação</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                value={evalStatus}
+                onChange={(e) => setEvalStatus(e.target.value)}
+                className="min-h-[44px] min-w-[10rem] flex-1"
+              >
+                {EVAL_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Button type="button" className="min-h-[44px]" onClick={() => void saveEvaluation()} disabled={!canManage}>
+                Salvar
+              </Button>
+            </div>
+          </div>
+          <div className="min-w-0 space-y-2">
+            <CardTitle className="text-base">Federação</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                value={fedStatus}
+                onChange={(e) => setFedStatus(e.target.value)}
+                className="min-h-[44px] min-w-[10rem] flex-1"
+              >
+                {FED_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Button type="button" className="min-h-[44px]" onClick={() => void saveFederative()} disabled={!canManage}>
+                Salvar
+              </Button>
+            </div>
+            {evalStatus === "APROVADO" && canManage ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="w-full sm:w-auto"
+                onClick={() => {
+                  setFedStatus("PENDENTE");
+                  void saveFederative();
+                }}
+              >
+                Iniciar/atualizar federação
+              </Button>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 
