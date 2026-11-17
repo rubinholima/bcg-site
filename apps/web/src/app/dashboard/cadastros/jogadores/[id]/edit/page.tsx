@@ -74,10 +74,7 @@ import {
   seedCategoryHistoryIfEmpty,
   type PlayerRegistrationProfile,
 } from "@/lib/player-registration-profile";
-import {
-  type PlayerRegSectionId,
-  parsePlayerRegSectionId,
-} from "@/lib/player-registration-nav";
+import { useScrollPinnedChrome } from "@/hooks/useScrollCompactChrome";
 
 const STATUS_OPTIONS = [
   { value: "available", label: "Apto" },
@@ -252,6 +249,7 @@ export default function EditJogadorPage() {
     return fromUrl ?? "identificacao";
   });
   const pathname = usePathname();
+  const pinnedChrome = useScrollPinnedChrome();
 
   const navigatePlayerFicha = useCallback(
     (tabId: string, regSection?: string) => {
@@ -542,7 +540,31 @@ export default function EditJogadorPage() {
         <PlayerMatchAvailabilityHeader availability={matchAvailability} />
       </div>
 
-      <div className="sticky top-0 z-30 -mx-3 border-y border-border/50 bg-background px-3 py-2.5 sm:-mx-6 sm:px-6">
+      <div className="sticky top-0 z-30 -mx-3 bg-background px-3 py-2.5 sm:-mx-6 sm:px-6">
+        {pinnedChrome ? (
+          <div className="mb-2 flex items-center gap-2">
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-violet-500/40 bg-muted">
+              {pendingPreviewUrl || player.photoUrl ? (
+                <img
+                  src={pendingPreviewUrl ?? getPublicImageUrl(player.photoUrl!)}
+                  alt=""
+                  className="h-full w-full object-cover object-[center_20%]"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                  <User className="h-5 w-5" />
+                </div>
+              )}
+            </div>
+            <p className="min-w-0 flex-1 truncate text-sm font-semibold uppercase tracking-tight">
+              {player.jerseyNumber ? `${player.jerseyNumber} · ` : ""}
+              {player.name}
+            </p>
+            <Button onClick={handleSave} disabled={loading} size="sm" className="h-9 min-w-[96px] shrink-0">
+              {loading ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        ) : null}
         <PlayerRecordGroupedNav
           tabs={PLAYER_TABS}
           activeTab={activeTab}

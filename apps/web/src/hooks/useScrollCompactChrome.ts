@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-const DEFAULT_THRESHOLD = 24;
+const SHOW_AFTER = 140;
+const HIDE_BEFORE = 48;
 
 function getDashboardScrollTop(): number {
   if (typeof document === "undefined") return 0;
@@ -11,21 +12,26 @@ function getDashboardScrollTop(): number {
   return window.scrollY;
 }
 
-/** Compacta chrome da ficha ao rolar o painel principal do dashboard (`.dashboard-scroll`). */
-export function useScrollCompactChrome(threshold = DEFAULT_THRESHOLD) {
-  const [compact, setCompact] = useState(false);
+/**
+ * Faixa extra (foto + Salvar) depois que o cabeçalho grande saiu da tela.
+ * Limiares diferentes para aparecer e sumir — evita o tremor na fronteira.
+ */
+export function useScrollPinnedChrome() {
+  const [pinned, setPinned] = useState(false);
 
   useEffect(() => {
-    const update = () => setCompact(getDashboardScrollTop() > threshold);
+    const update = () => {
+      const y = getDashboardScrollTop();
+      setPinned((prev) => (prev ? y > HIDE_BEFORE : y > SHOW_AFTER));
+    };
 
     update();
 
     const scrollEl = document.querySelector(".dashboard-scroll");
     const target: HTMLElement | Window = scrollEl instanceof HTMLElement ? scrollEl : window;
-
     target.addEventListener("scroll", update, { passive: true });
     return () => target.removeEventListener("scroll", update);
-  }, [threshold]);
+  }, []);
 
-  return compact;
+  return pinned;
 }
