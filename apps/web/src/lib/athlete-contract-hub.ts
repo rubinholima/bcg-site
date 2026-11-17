@@ -66,7 +66,7 @@ export const REPORT_PRESETS = [
 export async function uploadAthleteContractDocument(
   playerId: string,
   form: FormData,
-): Promise<void> {
+): Promise<{ id: string }> {
   const res = await fetch(`/api/players/${playerId}/athlete-contract-documents`, {
     method: "POST",
     credentials: "include",
@@ -76,6 +76,9 @@ export async function uploadAthleteContractDocument(
     const text = await res.text().catch(() => "");
     throw new Error(text || "Falha ao enviar documento.");
   }
+  const data = (await res.json()) as { id?: string };
+  if (!data.id) throw new Error("Resposta inválida ao enviar documento.");
+  return { id: data.id };
 }
 
 export function athleteContractDocumentFileUrl(playerId: string, attachmentId: string): string {

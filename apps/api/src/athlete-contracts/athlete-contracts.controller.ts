@@ -98,6 +98,16 @@ export class AthleteContractsController {
     return this.service.createLegacyContract(playerId, req.user, null, body);
   }
 
+  @Patch('players/:playerId/athlete-contracts/:contractId')
+  updateContract(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Param('playerId') playerId: string,
+    @Param('contractId') contractId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.service.updateContract(playerId, contractId, req.user, null, body);
+  }
+
   @Post('players/:playerId/athlete-evaluation')
   upsertEvaluation(
     @Req() req: Request & { user: CognitoJwtPayload },

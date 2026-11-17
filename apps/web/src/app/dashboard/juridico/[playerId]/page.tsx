@@ -102,6 +102,14 @@ export default function JuridicoPlayerPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        <Link href={`/dashboard/cadastros/jogadores/${player.id}/edit`}>
+          <Button type="button" variant="outline" size="sm">
+            Contratos no cadastro do atleta
+          </Button>
+        </Link>
+      </div>
+
       <LegalDocumentsTab playerId={player.id} playerName={player.name} />
     </div>
   );

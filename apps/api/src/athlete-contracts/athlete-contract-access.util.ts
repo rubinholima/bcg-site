@@ -23,8 +23,15 @@ export function resolveAthleteContractAccess(
   const financeiro = moduleSlugs.includes('financeiro') || moduleSlugs.includes('adm_financeiro');
   const cadastros = moduleSlugs.includes('cadastros') || moduleSlugs.includes('futebol');
 
-  const canView = isSuper || juridico || rh || cadastros;
-  const canManage = isSuper || juridico || role === 'company_admin' || role === 'diretoria';
+  const futebol = moduleSlugs.includes('futebol');
+  const canView = isSuper || juridico || rh || cadastros || futebol;
+  const canManage =
+    isSuper ||
+    juridico ||
+    role === 'company_admin' ||
+    role === 'diretoria' ||
+    cadastros ||
+    futebol;
   const canManageTypes = isSuper || juridico || role === 'company_admin';
   const canViewFinancial = isSuper || financeiro || role === 'diretoria';
   const canViewRhSalary = isSuper || rh;

@@ -168,8 +168,8 @@ export function PlayerContractsSection({
 
   return (
     <ExpandableSection
-      title="Contratos"
-      description="Direitos econômicos e vínculos — sincronizado com Jurídico e RH"
+      title="Visão consolidada"
+      description=""
       badge={contracts.length || undefined}
     >
       <div className="space-y-6">
@@ -320,7 +320,7 @@ export function PlayerContractsSection({
                 ) : filtered.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
-                      Não há contratos. Cadastre no Jurídico ou no RH (vínculo por CPF do atleta).
+                      Use &quot;Contratos do atleta&quot; acima. Itens do Jurídico/RH aparecem aqui quando existirem.
                     </TableCell>
                   </TableRow>
                 ) : (

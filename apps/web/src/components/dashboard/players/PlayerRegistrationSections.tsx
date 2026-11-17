@@ -182,7 +182,7 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
     { id: "identificacao", label: "Identificação", icon: User },
     { id: "pessoal", label: "Pessoal e contato", icon: Contact },
     { id: "esportivo", label: "Esportivo", icon: Trophy },
-    { id: "juridico", label: "Documentos e contratos", icon: Scale },
+    { id: "juridico", label: "Contratos e documentos", icon: Scale },
     { id: "logistica", label: "Logística", icon: Plane },
   ];
   const [activeRegTab, setActiveRegTab] = useState<RegTabId>("identificacao");

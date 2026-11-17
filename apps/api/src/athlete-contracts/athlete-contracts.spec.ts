@@ -72,6 +72,7 @@ describe('Athlete contracts (PROMPT 038)', () => {
   it('permissões — supervisor sem salário RH por padrão', () => {
     const access = resolveAthleteContractAccess('editor', ['juridico', 'cadastros']);
     expect(access.canView).toBe(true);
+    expect(access.canManage).toBe(true);
     expect(access.canViewRhSalary).toBe(false);
     expect(access.canViewFinancial).toBe(false);
   });

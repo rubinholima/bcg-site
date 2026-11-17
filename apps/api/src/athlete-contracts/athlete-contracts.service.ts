@@ -389,6 +389,121 @@ export class AthleteContractsService {
     return contract;
   }
 
+  async updateContract(
+    playerId: string,
+    contractId: string,
+    user: CognitoJwtPayload,
+    allowedTenantIds: string[] | null,
+    body: Record<string, unknown>,
+  ) {
+    const access = await this.accessFor(user);
+    assertAthleteContractAccess(access, 'canManage');
+    await this.requirePlayer(playerId, allowedTenantIds);
+    const existing = await this.prisma.athleteContract.findFirst({
+      where: { id: contractId, playerId },
+    });
+    if (!existing) throw new NotFoundException('Contrato não encontrado.');
+
+    const participations = Array.isArray(body.participations) ? body.participations : [];
+    if (participations.length) {
+      const validated = validateParticipationPercentages(
+        participations as Array<{ participationType: string; percentage?: number }>,
+      );
+      if (!validated.ok) throw new BadRequestException(validated.message);
+    }
+
+    const parties = Array.isArray(body.parties) ? body.parties : [];
+
+    const data: Prisma.AthleteContractUpdateInput = {
+      updatedByUserId: actorSub(user),
+    };
+    if (body.contractTypeId === null || body.contractTypeId === '') {
+      data.contractType = { disconnect: true };
+    } else if (typeof body.contractTypeId === 'string') {
+      data.contractType = { connect: { id: body.contractTypeId } };
+    }
+    if (typeof body.status === 'string') data.status = body.status;
+    if (body.startDate !== undefined) {
+      data.startDate = body.startDate ? new Date(String(body.startDate)) : null;
+    }
+    if (body.endDate !== undefined) {
+      data.endDate = body.endDate ? new Date(String(body.endDate)) : null;
+    }
+    if (body.terminationDate !== undefined) {
+      data.terminationDate = body.terminationDate ? new Date(String(body.terminationDate)) : null;
+    }
+    if (typeof body.clubName === 'string') data.clubName = body.clubName;
+    if (body.originClubName !== undefined) {
+      data.originClubName =
+        typeof body.originClubName === 'string' ? body.originClubName : null;
+    }
+    if (body.destinationClubName !== undefined) {
+      data.destinationClubName =
+        typeof body.destinationClubName === 'string' ? body.destinationClubName : null;
+    }
+    if (body.notes !== undefined) {
+      data.notes = typeof body.notes === 'string' ? body.notes : null;
+    }
+    if (typeof body.signatureStatus === 'string') data.signatureStatus = body.signatureStatus;
+    if (access.canViewFinancial && body.financialTerms !== undefined) {
+      data.financialTerms = body.financialTerms as Prisma.InputJsonValue;
+    }
+    if (participations.length || body.participations !== undefined) {
+      data.participations = {
+        deleteMany: {},
+        create: participations
+          .filter((p) => p && typeof p === 'object')
+          .map((p) => {
+            const row = p as Record<string, unknown>;
+            return {
+              participationType: String(row.participationType ?? 'other'),
+              partyName: typeof row.partyName === 'string' ? row.partyName : null,
+              percentage: row.percentage != null ? new Prisma.Decimal(String(row.percentage)) : null,
+              amount: row.amount != null ? new Prisma.Decimal(String(row.amount)) : null,
+              notes: typeof row.notes === 'string' ? row.notes : null,
+            };
+          }),
+      };
+    }
+    if (parties.length || body.parties !== undefined) {
+      data.parties = {
+        deleteMany: {},
+        create: parties
+          .filter((p) => p && typeof p === 'object')
+          .map((p) => {
+            const row = p as Record<string, unknown>;
+            return {
+              partyType: String(row.partyType ?? 'other'),
+              partyName: String(row.partyName ?? ''),
+              roleLabel: typeof row.roleLabel === 'string' ? row.roleLabel : null,
+              percentage: row.percentage != null ? new Prisma.Decimal(String(row.percentage)) : null,
+              amount: row.amount != null ? new Prisma.Decimal(String(row.amount)) : null,
+              notes: typeof row.notes === 'string' ? row.notes : null,
+            };
+          })
+          .filter((p) => p.partyName.trim()),
+      };
+    }
+
+    const contract = await this.prisma.athleteContract.update({
+      where: { id: contractId },
+      data,
+      include: { contractType: true, parties: true, participations: true, signatures: true },
+    });
+
+    await this.prisma.athleteContractAuditLog.create({
+      data: {
+        contractId: contract.id,
+        actorUserId: actorSub(user),
+        actorEmail: actorEmail(user),
+        changeType: 'update',
+        after: { status: contract.status },
+      },
+    });
+
+    return contract;
+  }
+
   async createLegacyContract(
     playerId: string,
     user: CognitoJwtPayload,
