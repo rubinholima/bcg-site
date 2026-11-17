@@ -259,16 +259,13 @@ export default function EditJogadorPage() {
     (tabId: string, regSection?: string) => {
       setActiveTab(tabId);
       if (tabId === "dados") {
-        const reg =
-          (regSection && parsePlayerRegSectionId(regSection)) ??
-          activeRegSection;
+        const reg = (regSection ? parsePlayerRegSectionId(regSection) : null) ?? activeRegSection;
         setActiveRegSection(reg);
       }
       const params = new URLSearchParams(searchParams.toString());
       params.set("tab", tabId);
       if (tabId === "dados") {
-        const reg =
-          (regSection && parsePlayerRegSectionId(regSection)) ?? activeRegSection;
+        const reg = (regSection ? parsePlayerRegSectionId(regSection) : null) ?? activeRegSection;
         params.set("regTab", reg);
       } else {
         params.delete("regTab");
