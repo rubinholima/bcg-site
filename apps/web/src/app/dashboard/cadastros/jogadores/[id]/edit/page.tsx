@@ -544,7 +544,7 @@ export default function EditJogadorPage() {
         <PlayerMatchAvailabilityHeader availability={matchAvailability} />
       </div>
 
-      <div className="sticky top-0 z-30 -mx-3 bg-background px-3 py-2.5 sm:-mx-6 sm:px-6">
+      <div className="sticky top-2 z-30 rounded-xl border border-border/60 bg-card/95 px-3 py-2.5 shadow-sm">
         {pinnedChrome ? (
           <div className="mb-2 flex items-center gap-2">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-violet-500/40 bg-muted">
