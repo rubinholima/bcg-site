@@ -27,6 +27,7 @@ import { PlayerContractsSection } from "./PlayerContractsSection";
 import { PlayerAthleteContractFinanceSection } from "./PlayerAthleteContractFinanceSection";
 import { PlayerAthleteContractsPanel, type AthleteContractDto } from "./PlayerAthleteContractsPanel";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
+import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
 import type { AthleteFinanceLinkRow, AthleteFinancialSummary } from "@/lib/athlete-contract-finance";
 
 type Props = {
@@ -187,59 +188,34 @@ export function PlayerAthleteContractHub({
   const canManage = Boolean(hub?.access?.canManage);
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Resumo executivo</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <span className="text-muted-foreground">Avaliação: </span>
-            <span className="font-medium">{s?.athleteSituation ?? (loading ? "…" : "—")}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Federação: </span>
-            <span className="font-medium">{s?.federativeSituation ?? "—"}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Profissionalização: </span>
-            <span className="font-medium">{s?.professionalSituation ?? "—"}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Contrato principal: </span>
-            <span className="font-medium">{s?.primaryContractType ?? "—"}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Vigência: </span>
-            <span className="font-medium">
-              {s?.startDate ?? "—"} → {s?.endDate ?? "—"}
-            </span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Dias p/ vencimento: </span>
-            <span className="font-medium">{s?.daysUntilExpiry ?? "—"}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Assinatura: </span>
-            <span className="font-medium">{s?.signatureStatus ?? "—"}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Pend. financeiras: </span>
-            <span className="font-medium">
-              {s?.financialPendingCount != null ? s.financialPendingCount : "—"}
-            </span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">Pend. documentos: </span>
-            <span className="font-medium">{s?.documentPendingCount ?? "—"}</span>
-          </div>
-          {s?.pendingItems?.length ? (
-            <p className="sm:col-span-2 lg:col-span-3 text-amber-600 dark:text-amber-400">
-              Alertas: {s.pendingItems.join(", ")}
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
+    <div id="player-athlete-contracts-hub" className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard label="Contrato vigente" value={s?.primaryContractType ?? (loading ? "…" : "—")} />
+        <KpiCard
+          label="Vigência"
+          value={
+            s?.startDate || s?.endDate
+              ? `${s?.startDate ?? "—"} → ${s?.endDate ?? "—"}`
+              : loading
+                ? "…"
+                : "—"
+          }
+          hint={
+            s?.daysUntilExpiry != null ? `${s.daysUntilExpiry} dias p/ vencimento` : undefined
+          }
+        />
+        <KpiCard label="Pendências" value={s?.documentPendingCount ?? "0"} hint="Documentos em aberto" />
+        <KpiCard
+          label="Situação"
+          value={s?.athleteSituation ?? (loading ? "…" : "—")}
+          hint={[s?.federativeSituation, s?.signatureStatus].filter(Boolean).join(" · ") || undefined}
+        />
+      </div>
+      {s?.pendingItems?.length ? (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+          {s.pendingItems.join(" · ")}
+        </p>
+      ) : null}
 
       <PlayerAthleteContractsPanel
         playerId={playerId}
@@ -254,7 +230,16 @@ export function PlayerAthleteContractHub({
         onTypesChange={setTypes}
       />
 
-      <div className="flex flex-wrap gap-2">
+      <PlayerContractsSection
+        playerId={playerId}
+        tenantName={tenantName}
+        profile={profile}
+        onProfileChange={onProfileChange}
+        canAccessJuridico={canAccessJuridico}
+        canAccessRh={canAccessRh}
+      />
+
+      <div className="flex flex-wrap gap-2 border-t border-border/50 pt-4">
         {canManage ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => setDocOpen(true)}>
             Adicionar documento
@@ -266,23 +251,13 @@ export function PlayerAthleteContractHub({
           </Button>
         ) : null}
         <Button type="button" size="sm" variant="secondary" onClick={openDossierPdf}>
-          Gerar dossiê contratual (PDF)
+          Dossiê contratual (PDF)
         </Button>
         <Button type="button" size="sm" variant="outline" asChild>
           <Link href={`/dashboard/relatorios/futebol/contratos-atletas?tenantId=${tenantId}`}>
-            Abrir relatório
+            Relatório de contratos
           </Link>
         </Button>
-        {canAccessJuridico ? (
-          <Button type="button" size="sm" variant="ghost" asChild>
-            <Link href="/dashboard/juridico/contratos-base">Modelos (Jurídico)</Link>
-          </Button>
-        ) : null}
-        {canAccessRh ? (
-          <Button type="button" size="sm" variant="ghost" asChild>
-            <Link href="/dashboard/adm/rh">RH</Link>
-          </Button>
-        ) : null}
       </div>
 
       <PlayerAthleteContractFinanceSection
@@ -427,15 +402,6 @@ export function PlayerAthleteContractHub({
           ) : null}
         </CardContent>
       </Card>
-
-      <PlayerContractsSection
-        playerId={playerId}
-        tenantName={tenantName}
-        profile={profile}
-        onProfileChange={onProfileChange}
-        canAccessJuridico={canAccessJuridico}
-        canAccessRh={canAccessRh}
-      />
 
       <Dialog open={docOpen} onOpenChange={setDocOpen}>
         <DialogContent>

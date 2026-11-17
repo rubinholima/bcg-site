@@ -97,6 +97,10 @@ function fmtDate(v?: string | null) {
   return String(v).slice(0, 10);
 }
 
+function statusLabel(code: string) {
+  return STATUS_OPTS.find((o) => o.value === code)?.label ?? code;
+}
+
 function emptyParty(): PartyRow {
   return { partyType: "club", partyName: "", roleLabel: "", percentage: "" };
 }
@@ -355,9 +359,9 @@ export function PlayerAthleteContractsPanel({
 
   return (
     <>
-      <Card>
-        <CardHeader className="flex flex-col gap-3 pb-2 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle className="text-base">Contratos do atleta</CardTitle>
+      <Card className="overflow-hidden rounded-xl border border-border/80 bg-card/60 shadow-sm">
+        <CardHeader className="flex flex-col gap-3 border-b border-border/50 bg-muted/10 pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle className="text-base font-semibold tracking-tight">Contratos do atleta</CardTitle>
           {canManage ? (
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" onClick={() => openCreate(false)}>
@@ -370,7 +374,7 @@ export function PlayerAthleteContractsPanel({
             </div>
           ) : null}
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent className="overflow-x-auto p-0 sm:p-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -401,7 +405,11 @@ export function PlayerAthleteContractsPanel({
                     <TableCell>
                       {c.contractType?.name ?? (c.isLegacyImport ? "Histórico" : "—")}
                     </TableCell>
-                    <TableCell>{c.status}</TableCell>
+                    <TableCell>
+                      <span className="inline-flex rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 text-xs font-medium">
+                        {statusLabel(c.status)}
+                      </span>
+                    </TableCell>
                     <TableCell>{fmtDate(c.startDate)}</TableCell>
                     <TableCell>{fmtDate(c.endDate)}</TableCell>
                     <TableCell>{c.destinationClubName || c.originClubName || "—"}</TableCell>
@@ -422,19 +430,23 @@ export function PlayerAthleteContractsPanel({
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
         <DialogContent
-          className="w-[min(42rem,calc(100vw-1.5rem))] sm:max-w-2xl"
-          contentClassName="flex max-h-[min(90vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
+          className="w-[min(56rem,calc(100vw-1.5rem))] sm:max-w-4xl"
+          contentClassName="flex max-h-[min(92vh,calc(100vh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
         >
-          <DialogHeader className="space-y-1 border-b border-border/60 px-5 pb-4 pt-5 text-left sm:px-6">
-            <DialogTitle>
+          <DialogHeader className="space-y-1 border-b border-border/60 bg-muted/10 px-5 pb-4 pt-5 text-left sm:px-6">
+            <DialogTitle className="text-xl">
               {editId ? "Editar contrato" : historic ? "Contrato já assinado" : "Novo contrato"}
             </DialogTitle>
-            {historic ? (
-              <p className="text-xs text-muted-foreground">Inclua o PDF ou registro de um acordo já vigente.</p>
-            ) : null}
+            <p className="text-xs text-muted-foreground">
+              {historic
+                ? "Registro na ficha do atleta — anexe o PDF quando possível."
+                : "Tudo fica neste cadastro; não é necessário abrir o módulo Jurídico."}
+            </p>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+            <div className="grid gap-5 lg:grid-cols-2">
+              <div className="space-y-4">
             <DialogSection title="Dados do contrato">
               <div className="grid gap-3 sm:grid-cols-2">
                 <DialogField label="Tipo de contratação" className="sm:col-span-2">
@@ -512,6 +524,39 @@ export function PlayerAthleteContractsPanel({
               </div>
             </DialogSection>
 
+            <DialogSection title="Observações e anexo">
+              <DialogField label="Observações">
+                <Textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={4}
+                  className="min-h-[100px] resize-y text-foreground"
+                  placeholder="Notas internas sobre este contrato"
+                />
+              </DialogField>
+              <DialogField label={historic ? "PDF do contrato" : "Anexo (PDF ou imagem)"}>
+                <Input
+                  ref={fileRef}
+                  type="file"
+                  accept=".pdf,image/*"
+                  className={FILE_INPUT_CLASS}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    setContractFileName(f?.name ?? "");
+                  }}
+                />
+                {contractFileName ? (
+                  <p className="text-xs text-muted-foreground">Arquivo: {contractFileName}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Opcional em rascunho; recomendado quando já assinado.
+                  </p>
+                )}
+              </DialogField>
+            </DialogSection>
+              </div>
+
+              <div className="space-y-4">
             <DialogSection
               title="Partes"
               trailing={
@@ -672,35 +717,8 @@ export function PlayerAthleteContractsPanel({
                 ))}
               </div>
             </DialogSection>
-
-            <DialogSection title="Observações e anexo">
-              <DialogField label="Observações">
-                <Textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={3}
-                  className="min-h-[88px] resize-y text-foreground"
-                  placeholder="Notas internas sobre este contrato"
-                />
-              </DialogField>
-              <DialogField label={historic ? "PDF do contrato" : "Anexo (PDF ou imagem)"}>
-                <Input
-                  ref={fileRef}
-                  type="file"
-                  accept=".pdf,image/*"
-                  className={FILE_INPUT_CLASS}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    setContractFileName(f?.name ?? "");
-                  }}
-                />
-                {contractFileName ? (
-                  <p className="text-xs text-muted-foreground">Arquivo: {contractFileName}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">Opcional para rascunho; recomendado para contrato assinado.</p>
-                )}
-              </DialogField>
-            </DialogSection>
+              </div>
+            </div>
           </div>
 
           <DialogFooter className="gap-2 border-t border-border/60 bg-muted/10 px-5 py-4 sm:px-6">

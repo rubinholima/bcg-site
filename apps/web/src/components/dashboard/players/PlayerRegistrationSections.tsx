@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   User,
   Contact,
@@ -177,15 +177,26 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
   const agent = profile.agent ?? {};
   const clothing = profile.clothing ?? {};
 
-  type RegTabId = "identificacao" | "pessoal" | "esportivo" | "juridico" | "logistica";
+  type RegTabId = "identificacao" | "pessoal" | "esportivo" | "contratos" | "logistica";
   const REG_TABS: Array<{ id: RegTabId; label: string; icon: typeof User }> = [
     { id: "identificacao", label: "Identificação", icon: User },
     { id: "pessoal", label: "Pessoal e contato", icon: Contact },
     { id: "esportivo", label: "Esportivo", icon: Trophy },
-    { id: "juridico", label: "Contratos e documentos", icon: Scale },
+    { id: "contratos", label: "Contratos e documentos", icon: Scale },
     { id: "logistica", label: "Logística", icon: Plane },
   ];
   const [activeRegTab, setActiveRegTab] = useState<RegTabId>("identificacao");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reg = new URLSearchParams(window.location.search).get("regTab")?.trim().toLowerCase();
+    if (reg === "contratos" || reg === "juridico" || reg === "documentos") {
+      setActiveRegTab("contratos");
+    }
+    if (window.location.hash === "#ficha-contratos-atleta") {
+      setActiveRegTab("contratos");
+    }
+  }, []);
 
   return (
     <div className="space-y-5">
@@ -1216,8 +1227,8 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
         </div>
       )}
 
-      {activeRegTab === "juridico" && (
-        <div className="space-y-4 rounded-xl border border-border/60 bg-card/30 p-4 sm:p-5">
+      {activeRegTab === "contratos" && (
+        <div id="ficha-contratos-atleta" className="space-y-4 rounded-xl border border-violet-500/20 bg-card/40 p-4 sm:p-5">
       <PlayerDocumentsSection
         playerId={playerId}
         profile={profile}

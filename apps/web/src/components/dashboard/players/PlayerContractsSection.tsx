@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, Eye, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import { Eye, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -60,8 +60,6 @@ export function PlayerContractsSection({
   tenantName,
   profile,
   onProfileChange,
-  canAccessJuridico,
-  canAccessRh,
 }: PlayerContractsSectionProps) {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -121,13 +119,7 @@ export function PlayerContractsSection({
   };
 
   const contractLink = (row: PlayerContractRow) => {
-    if (row.source === "juridico" && canAccessJuridico) {
-      return `/dashboard/juridico/${playerId}`;
-    }
-    if (row.source === "rh" && canAccessRh) {
-      return "/dashboard/adm/rh";
-    }
-    if (row.source === "athlete" && row.athleteContractId) {
+    if (row.athleteContractId) {
       return `#athlete-contract-${row.athleteContractId}`;
     }
     return null;
@@ -168,30 +160,12 @@ export function PlayerContractsSection({
 
   return (
     <ExpandableSection
-      title="Visão consolidada"
+      title="Histórico unificado"
       description=""
       badge={contracts.length || undefined}
+      defaultOpen
     >
       <div className="space-y-6">
-        <div className="flex flex-wrap gap-2">
-          {canAccessJuridico && (
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/dashboard/juridico/${playerId}`}>
-                <ExternalLink className="mr-1 h-4 w-4" />
-                Abrir Jurídico
-              </Link>
-            </Button>
-          )}
-          {canAccessRh && (
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/dashboard/adm/rh">
-                <ExternalLink className="mr-1 h-4 w-4" />
-                Abrir RH
-              </Link>
-            </Button>
-          )}
-        </div>
-
         <div className="space-y-3">
           <p className="text-sm font-medium text-foreground">Direitos econômicos</p>
           <div className="overflow-x-auto rounded-lg border">
@@ -273,7 +247,7 @@ export function PlayerContractsSection({
             Adicionar clube
           </Button>
           <p className="text-xs text-muted-foreground">
-            Salve o cadastro para persistir os direitos econômicos. Contratos vêm do Jurídico e do RH.
+            Salve o cadastro para persistir os direitos econômicos na ficha.
           </p>
         </div>
 
@@ -320,7 +294,7 @@ export function PlayerContractsSection({
                 ) : filtered.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
-                      Use &quot;Contratos do atleta&quot; acima. Itens do Jurídico/RH aparecem aqui quando existirem.
+                      Cadastre o contrato acima ou aguarde sincronização de outras fontes (RH, legado).
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -363,10 +337,8 @@ export function PlayerContractsSection({
                               )}
                             </Button>
                             {href ? (
-                              <Button variant="ghost" size="icon" asChild title="Abrir no departamento">
-                                <Link href={href}>
-                                  <ExternalLink className="h-4 w-4" />
-                                </Link>
+                              <Button variant="ghost" size="sm" asChild title="Ir para linha do contrato">
+                                <Link href={href}>Na ficha</Link>
                               </Button>
                             ) : actionSourceLabel(row) ? (
                               <span className="min-w-[4.5rem] text-xs text-muted-foreground">
