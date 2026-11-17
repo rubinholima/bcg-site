@@ -532,7 +532,7 @@ export default function EditJogadorPage() {
         leading={playerPhotoLeading}
         titleClassName="uppercase"
         compact
-        className="border border-violet-500/25 !bg-background bg-none p-3.5 shadow-none sm:p-4"
+        className="!rounded-2xl border border-violet-500/25 !bg-background bg-none p-3.5 shadow-none sm:p-4"
         footerAside={
           <Button onClick={handleSave} disabled={loading} className="min-h-[44px] min-w-[120px] shrink-0">
             {loading ? "Salvando..." : "Salvar"}
@@ -544,7 +544,7 @@ export default function EditJogadorPage() {
         <PlayerMatchAvailabilityHeader availability={matchAvailability} />
       </div>
 
-      <div className="sticky top-0 z-30 rounded-xl border border-border/60 bg-card/95 px-3 py-2.5 shadow-sm">
+      <div className="sticky top-0 z-30 -mx-3 border-b border-border/60 bg-background px-3 py-2 sm:-mx-6 sm:px-6">
         {pinnedChrome ? (
           <div className="mb-2 flex items-center gap-2">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-violet-500/40 bg-muted">
