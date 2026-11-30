@@ -91,6 +91,7 @@ function PlayerEvalCard({
   fixtureId,
   onChange,
   onReload,
+  onMonitor,
 }: {
   player: Player;
   draft: Draft;
@@ -98,6 +99,7 @@ function PlayerEvalCard({
   fixtureId: string;
   onChange: (patch: Partial<Draft>) => void;
   onReload: () => Promise<void>;
+  onMonitor?: () => void;
 }) {
   const [minute, setMinute] = useState("");
   const [text, setText] = useState("");
@@ -128,6 +130,7 @@ function PlayerEvalCard({
         <Input value={text} onChange={(event) => setText(event.target.value)} placeholder="Anotação ao vivo" className="h-11 min-w-0 flex-1 text-foreground" />
         <Button type="button" variant="outline" className="min-h-11" disabled={!text.trim()} onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/observations`, { athleteId: player.athlete.id, minute: Number(minute) || 0, text }).then(() => { setText(""); return onReload(); })}>Registrar</Button>
         <Button type="button" variant="ghost" className="min-h-11" onClick={() => onChange({ observation: `${draft.observation}\n${notes.map((item) => `${item.minute} min: ${item.text}`).join("\n")}`.trim() })}>Consolidar notas</Button>
+        {onMonitor ? <Button type="button" variant="outline" className="min-h-11" onClick={onMonitor}>Monitorar</Button> : null}
       </div>
     </article>
   );
@@ -290,6 +293,7 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
                   fixtureId={fixtureId}
                   onChange={(patch) => update(player.athlete.id, patch)}
                   onReload={load}
+                  onMonitor={data?.canCoordinate ? () => void api.post("/captacao/monitoring", { athleteId: player.athlete.id }).catch(() => setError("Não foi possível monitorar o atleta.")) : undefined}
                 />
               ))}
             </div>

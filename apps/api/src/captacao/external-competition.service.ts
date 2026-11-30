@@ -222,6 +222,7 @@ export class ExternalCompetitionService {
     const rows = await this.prisma.externalMatchAssignment.findMany({
       where: { userId },
       include: {
+        targetAthlete: { select: { id: true, name: true } },
         fixture: {
           include: {
             competition: true,

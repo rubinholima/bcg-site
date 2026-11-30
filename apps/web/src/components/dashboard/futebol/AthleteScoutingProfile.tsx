@@ -13,7 +13,7 @@ import { DEFAULT_REPORT_PRINT_CONFIG, printReportDocument } from "@/lib/report-p
 import { wrapPrintRootDocument } from "@/lib/report-print-layout";
 
 type Profile = {
-  competition: { id: string; name: string; season: string };
+  competition: { id: string; name: string; season: string; tenantId: string };
   methodology: string;
   preliminary: boolean;
   threshold: number;
@@ -58,6 +58,8 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
   const params = useSearchParams();
   const competitionId = params.get("competition") ?? "";
   const [data, setData] = useState<Profile | null>(null);
+  const [monitor, setMonitor] = useState<{ id: string; stage: string; kinds: string[]; tasks: Array<{ id: string; title: string; status: string }>; nextAction: string | null } | null>(null);
+  const [upcoming, setUpcoming] = useState<Array<{ fixtureId: string; competition: string; dateLabel: string | null; timeLabel: string | null; opponent: string; participation: string }>>([]);
   const [threshold, setThreshold] = useState("2");
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<{ open: boolean; title: string; message: string }>({ open: false, title: "", message: "" });
@@ -65,7 +67,16 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
   useEffect(() => {
     if (!competitionId) return;
     const mode = params.get("mode") ?? "finalized";
-    void api.get<Profile>(`/captacao/competitions/${competitionId}/athletes/${athleteId}?mode=${mode}&divergence=${threshold}`).then((res) => setData(res.data)).catch((reason: Error) => setError(reason.message));
+    void api.get<Profile>(`/captacao/competitions/${competitionId}/athletes/${athleteId}?mode=${mode}&divergence=${threshold}`).then((res) => {
+      setData(res.data);
+      return api.get<{ rows: Array<{ id: string; stage: string; kinds: string[]; tasks: Array<{ id: string; title: string; status: string }>; nextAction: string | null }> }>(`/captacao/monitoring?tenantId=${res.data.competition.tenantId}&athleteId=${athleteId}`);
+    }).then((res) => {
+      if (!res) return;
+      const row = res.data.rows[0] ?? null;
+      setMonitor(row);
+      if (row) return api.get<typeof upcoming>(`/captacao/monitoring/${row.id}/upcoming`).then((next) => setUpcoming(next.data ?? []));
+      setUpcoming([]);
+    }).catch((reason: Error) => setError(reason.message));
   }, [athleteId, competitionId, params, threshold]);
 
   function printDossier() {
@@ -93,7 +104,10 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
             <p className="text-sm">{data.identity.federation}: {data.identity.sourceIdentity}</p>
             <p className="text-sm">Média {data.athlete.displayAverage ?? "—"}{data.athlete.stars != null ? ` · ${data.athlete.stars.toFixed(2)}★` : ""} · maior {data.athlete.highest?.toFixed(2) ?? "—"} · menor {data.athlete.lowest?.toFixed(2) ?? "—"} · {data.athlete.evaluators} avaliadores</p>
             <p className="text-sm text-muted-foreground">{data.methodology}</p>
-            <Button type="button" variant="outline" className="min-h-11" disabled={Boolean(data.identity.prospectId)} onClick={() => void api.post(`/captacao/competitions/athletes/${athleteId}/promote`).then(() => setFeedback({ open: true, title: "Revisão", message: "Atleta marcado para revisão. Nenhum contato foi feito." })).catch((reason: Error) => setFeedback({ open: true, title: "Não foi possível marcar", message: reason.message }))}>Marcar para revisão</Button>
+            {monitor ? <p className="text-sm">Monitoramento: {monitor.stage} · {monitor.kinds.join(", ") || "sem interesse classificado"} · {monitor.nextAction ?? "sem próxima ação"}</p> : null}
+            {monitor?.tasks.map((task) => <p key={task.id} className="text-sm">Tarefa: {task.title} · {task.status}</p>)}
+            {upcoming.map((match) => <p key={match.fixtureId} className="text-sm">{match.competition} · {match.dateLabel ?? "Data não publicada"} {match.timeLabel ?? ""} · {match.opponent} · {match.participation === "confirmado" ? "Relacionado na súmula" : "Clube joga, participação não confirmada"}</p>)}
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.post("/captacao/monitoring", { athleteId }).then(() => setFeedback({ open: true, title: "Monitoramento", message: "Atleta incluído no monitoramento. Nenhum contato foi feito." })).catch((reason: Error) => setFeedback({ open: true, title: "Não foi possível monitorar", message: reason.message }))}>Monitorar atleta</Button>
           </PageSection>
           <PageSection title="Evolução">
             <div className="h-48">

@@ -145,6 +145,7 @@ model Tenant {
   workmailAccounts        WorkMailAccount[]
   externalCompetitions    ExternalCompetition[]
   externalCompetitionAthletes ExternalCompetitionAthlete[]
+  talentMonitors          TalentMonitor[]
   pages                   Page[]
   publicSiteLeads         PublicSiteLead[]
   publicDomains           PublicDomain[]
@@ -9111,6 +9112,8 @@ model ExternalCompetitionAthlete {
   prospectId       String?
   roster           ExternalCompetitionRosterEntry[]
   evaluations      ExternalMatchEvaluation[]
+  targetedAssignments ExternalMatchAssignment[] @relation("TargetedObservation")
+  talentMonitors   TalentMonitor[]
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -9145,9 +9148,13 @@ model ExternalMatchAssignment {
   status     String   @default("pending")
   history    Json?
   notice     Json?
+  targetAthleteId String?
+  targetAthlete ExternalCompetitionAthlete? @relation("TargetedObservation", fields: [targetAthleteId], references: [id], onDelete: SetNull)
+  objectives String? @db.Text
 
   @@unique([fixtureId, userId])
   @@index([userId, status])
+  @@index([targetAthleteId])
 }
 
 model ExternalMatchEvaluation {
@@ -9175,4 +9182,74 @@ model ExternalMatchEvaluation {
 
   @@unique([fixtureId, athleteId, evaluatorUserId])
   @@index([athleteId])
+}
+
+model TalentMonitor {
+  id                String   @id @default(cuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  athleteId         String
+  athlete           ExternalCompetitionAthlete @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  prospectId        String?
+  status            String   @default("active")
+  stage             String   @default("identificado")
+  priority          String   @default("media")
+  coordinatorUserId String?
+  evaluatorUserId   String?
+  notes             String?  @db.Text
+  nextAction        String?
+  nextReviewAt      DateTime?
+  startedAt         DateTime @default(now())
+  closeReason       String?
+  history           Json?
+  handoffAt         DateTime?
+  handoffByUserId   String?
+  handoffTenantId   String?
+  handoffCategory   String?
+  legalStatus       String   @default("pendente")
+  eligibilityStatus String   @default("pendente")
+  existingRepresentation String @default("nao_verificado")
+  guardianAuthorization String @default("desconhecido")
+  interests         TalentInterest[]
+  tasks             TalentTask[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([tenantId, athleteId])
+  @@index([tenantId, stage])
+}
+
+model TalentInterest {
+  id                String   @id @default(cuid())
+  monitorId         String
+  monitor           TalentMonitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  kind              String
+  targetTenantId    String?
+  targetCategory    String?
+  targetPosition    String?
+  justification     String?  @db.Text
+  priority          String   @default("media")
+  coordinatorUserId String?
+  nextAction        String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([monitorId, kind])
+}
+
+model TalentTask {
+  id             String   @id @default(cuid())
+  monitorId      String
+  monitor        TalentMonitor @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  title          String
+  assigneeUserId String?
+  deadlineAt     DateTime?
+  priority       String   @default("media")
+  status         String   @default("aberta")
+  notes          String?  @db.Text
+  history        Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([monitorId, status])
 }

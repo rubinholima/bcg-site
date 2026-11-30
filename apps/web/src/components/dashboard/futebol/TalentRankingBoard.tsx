@@ -273,7 +273,7 @@ export function TalentRankingBoard() {
             {data?.rows.map((row) => (
               <TableRow key={row.athleteId}>
                 <TableCell>{row.positionRank}</TableCell>
-                <TableCell><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}${suffix}`}>{row.name}</Link>{row.review ? " · em revisão" : ""}</TableCell>
+                <TableCell><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}${suffix}`}>{row.name}</Link>{row.review ? " · em revisão" : ""} <button type="button" className="underline" onClick={() => void api.post("/captacao/monitoring", { athleteId: row.athleteId })}>Monitorar</button></TableCell>
                 <TableCell>{row.clubName ?? "Clube não informado"}</TableCell>
                 <TableCell>{row.ageKnown ? row.age : "Idade não verificada"}</TableCell>
                 <TableCell>{row.positionKnown ? row.position : "Posição não informada"}</TableCell>

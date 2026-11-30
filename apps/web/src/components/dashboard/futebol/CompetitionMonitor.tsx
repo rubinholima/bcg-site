@@ -46,8 +46,10 @@ type Assignment = {
   id: string;
   status: string;
   deadlineAt?: string | null;
+  objectives?: string | null;
   evaluatedCount?: number;
   remainingCount?: number;
+  targetAthlete?: { id: string; name: string } | null;
   fixture: {
     id: string;
     phase?: string;
@@ -180,6 +182,7 @@ export function CompetitionMonitor() {
                 {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}
               </p>
               <p>Avaliados {item.evaluatedCount ?? 0} · Restantes {item.remainingCount ?? 0}{item.deadlineAt ? ` · prazo ${item.deadlineAt.slice(0, 10)}` : ""}</p>
+              {item.targetAthlete ? <p>Observar {item.targetAthlete.name}{item.objectives ? ` · ${item.objectives}` : ""}</p> : null}
             </div>
             <Button type="button" className="min-h-11" asChild>
               <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}`}>{actionLabel(item.status)}</Link>

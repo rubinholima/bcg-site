@@ -22,6 +22,7 @@ import { RequireModule } from '../auth/require-module.decorator';
 import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
 import { CompetitionRankingService } from './competition-ranking.service';
+import { TalentMonitorService } from './talent-monitor.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ModulesService } from '../modules/modules.service';
 import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
@@ -48,6 +49,7 @@ export class CaptacaoController {
     private readonly service: CaptacaoService,
     private readonly competitions: ExternalCompetitionService,
     private readonly ranking: CompetitionRankingService,
+    private readonly monitoring: TalentMonitorService,
     private readonly tenantAccess: TenantAccessService,
     private readonly modules: ModulesService,
   ) {}
@@ -485,6 +487,125 @@ export class CaptacaoController {
   async competitionAthlete(@Param('id') id: string, @Param('athleteId') athleteId: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, coordinator } = await this.scope(req);
     return this.ranking.profile(id, athleteId, query, allowed, coordinator);
+  }
+
+  @Get('monitoring')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringList(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.monitoring.list(query, allowed, coordinator);
+  }
+
+  @Post('monitoring')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringStart(@Body() body: { athleteId: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.start(body.athleteId, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/archive')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringArchive(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.archive(id, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/stage')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringStage(@Param('id') id: string, @Body() body: { stage: string; reason?: string | null; nextAction?: string | null; nextReviewAt?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.transition(id, body, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/interests')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringInterests(@Param('id') id: string, @Body() body: { interests: Array<{ kind: string; targetTenantId?: string | null; targetCategory?: string | null; targetPosition?: string | null; justification?: string | null; priority?: string | null; nextAction?: string | null }> }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.saveInterests(id, body.interests ?? [], userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/safeguards')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringSafeguards(@Param('id') id: string, @Body() body: { legalStatus?: string; eligibilityStatus?: string; existingRepresentation?: string; guardianAuthorization?: string; notes?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.saveSafeguards(id, body, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/tasks')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringTask(@Param('id') id: string, @Body() body: { title: string; assigneeUserId?: string | null; deadlineAt?: string | null; priority?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.addTask(id, body, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/tasks/:taskId/complete')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringCompleteTask(@Param('taskId') taskId: string, @Body() body: { notes?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.completeTask(taskId, body.notes ?? null, userId, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/second-evaluation')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringSecond(@Param('id') id: string, @Body() body: { userId: string; fixtureId: string; objectives: string; deadlineAt?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.requestSecondEvaluation(id, body, userId, allowed, coordinator);
+  }
+
+  @Get('monitoring/:id/upcoming')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringUpcoming(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.monitoring.upcoming(id, allowed, coordinator);
+  }
+
+  @Post('monitoring/:id/handoff')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringHandoff(@Param('id') id: string, @Body() body: { targetTenantId: string; targetCategory?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.handoff(id, body, userId, allowed, coordinator);
+  }
+
+  @Get('monitoring/export.csv')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringCsv(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const csv = await this.monitoring.export(query, 'csv', allowed, coordinator);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="atletas-monitorados.csv"');
+    res.send(csv);
+  }
+
+  @Get('monitoring/export.xlsx')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async monitoringXlsx(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const file = await this.monitoring.export(query, 'xlsx', allowed, coordinator);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="atletas-monitorados.xlsx"');
+    res.send(file);
   }
 
   @Get('competitions/:id/evaluation-summary')
