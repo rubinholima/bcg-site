@@ -8553,6 +8553,7 @@ model AnalysisSession {
   status             String   @default("preparation") // preparation | live | review | completed (+ legacy)
   liveClock          Json?
   collectiveNotes    String?  @db.Text
+  studioReport       Json?
   category           String?
   season             Int?
   authorUserId       String?
@@ -8665,6 +8666,8 @@ model AnalysisEvent {
   fieldY             Float?
   /// Grade 3×3 (corredor × terço) — ex.: esq_meio
   fieldZoneKey       String?
+  destX              Float?
+  destY              Float?
   notes              String?  @db.Text
   authorUserId       String?
   source             String   @default("MANUAL") // MANUAL | LIVE | IMPORTED
@@ -8942,6 +8945,7 @@ model AnalysisClipCollection {
   opponentProfileId String?
   opponentProfile   AnalysisOpponentProfile? @relation(fields: [opponentProfileId], references: [id], onDelete: Cascade)
   title             String   @default("Clips curados")
+  notes             String?  @db.Text
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   items             AnalysisClipCollectionItem[]

@@ -66,6 +66,8 @@ import {
 } from "@/lib/analysis-studio-layout";
 import { virtualClipBounds } from "@/lib/analysis-virtual-clip";
 import { clipShouldStop, editClipBounds, filterStudioEvents, type EventFilter } from "@/lib/analysis-studio-completion";
+import { applyHandleDrag, moveItem, nextQueueIndex, pointerToTimelineMs } from "@/lib/analysis-studio-082";
+import { AnalysisVideoFrameLayer } from "./AnalysisVideoFrameLayer";
 import { dragStudioDivider, toggleStudioPanel } from "@/lib/analysis-studio-layout";
 import { AnalysisStudioTools } from "./AnalysisStudioTools";
 import { AnalysisTacticalAnnotationBoard } from "./AnalysisTacticalAnnotationBoard";
@@ -137,7 +139,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [opponentRoster, setOpponentRoster] = useState<OpponentPlayer[]>([]);
   const [events, setEvents] = useState<AnalysisEventRow[]>([]);
-  const [, setMetrics] = useState<TeamMetrics | null>(null);
+  const [metrics, setMetrics] = useState<TeamMetrics | null>(null);
   const [possession, setPossession] = useState<{
     ourPossessionMs: number;
     opponentPossessionMs: number;
@@ -161,7 +163,14 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [studioLayout, setStudioLayout] = useState<StudioLayout>(DEFAULT_STUDIO_LAYOUT);
   const [eventFilter, setEventFilter] = useState<EventFilter>({});
   const [drawingDoc, setDrawingDoc] = useState<TacticalVectorDocument>(emptyTacticalDocument());
+  const [savedDrawings, setSavedDrawings] = useState<Array<{ startMs: number; endMs: number | null; vectorJson: TacticalVectorDocument | null }>>([]);
   const clipEndRef = useRef<number | null>(null);
+  const queueRef = useRef<string[] | null>(null);
+  const queueIndexRef = useRef(0);
+  const clipEndHandlerRef = useRef<(pause?: () => void) => void>(() => undefined);
+  const clipArmedRef = useRef(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [showDrawings, setShowDrawings] = useState(true);
   const [clipDraft, setClipDraft] = useState<{ eventId: string; startSec: string; endSec: string; clipId?: string } | null>(null);
   const [clipMessage, setClipMessage] = useState("");
   const [videoTimeMs, setVideoTimeMs] = useState(0);
@@ -455,10 +464,38 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     const tag = detail?.tags.find((item) => item.id === ev.tagDefinitionId);
     const bounds = virtualClipBounds(ev.startMs, tag?.autoClipPreMs ?? 8000, tag?.autoClipPostMs ?? 4000, activeVideo?.durationMs);
     clipEndRef.current = bounds.endMs;
+    clipArmedRef.current = false;
+    window.setTimeout(() => {
+      clipArmedRef.current = true;
+    }, 400);
+    setSelectedEventId(eventId);
     setClipDraft({ eventId, startSec: String(Math.round(bounds.startMs / 1000)), endSec: String(Math.round(bounds.endMs / 1000)) });
     seekVideoMs(bounds.startMs);
     const el = videoRef.current;
     if (el) void el.play();
+    youtubePlayer?.play();
+  }
+
+  function advanceClip(pause?: () => void) {
+    pause?.();
+    const queue = queueRef.current;
+    const next = queue ? nextQueueIndex(queueIndexRef.current, queue.length) : null;
+    if (queue && next != null) {
+      queueIndexRef.current = next;
+      playEventClip(queue[next]);
+      return;
+    }
+    queueRef.current = null;
+    clipEndRef.current = null;
+  }
+  clipEndHandlerRef.current = advanceClip;
+
+  function playMany(eventIds: string[]) {
+    const ids = eventIds.filter((id) => events.some((event) => event.id === id));
+    if (!ids.length) return;
+    queueRef.current = ids;
+    queueIndexRef.current = 0;
+    playEventClip(ids[0]);
   }
 
   async function saveClipDraft() {
@@ -575,6 +612,26 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [detail?.tags, teamSide, clock, videoCaps.canPlayPause]);
+
+  useEffect(() => {
+    if (!youtubePlayer) return;
+    const id = window.setInterval(() => {
+      const ms = youtubePlayer.getCurrentTimeMs();
+      if (ms == null) return;
+      setVideoTimeMs(ms);
+      if (clipArmedRef.current && clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
+        clipEndHandlerRef.current(() => youtubePlayer.pause());
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [youtubePlayer]);
+
+  useEffect(() => {
+    if (!activeVideo?.id) return;
+    void api.get<Array<{ startMs: number; endMs: number | null; vectorJson: TacticalVectorDocument | null }>>(
+      `/performance-analysis/sessions/${sessionId}/video-annotations?videoSourceId=${activeVideo.id}`,
+    ).then((res) => setSavedDrawings(Array.isArray(res.data) ? res.data : [])).catch(() => setSavedDrawings([]));
+  }, [activeVideo?.id, sessionId]);
 
   const queue = analysisEventQueue.getForSession(sessionId);
   const pendingCount = queueTick >= 0 ? queue.filter((q) => q.status === "pending" || q.status === "syncing").length : 0;
@@ -727,7 +784,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 sessionId={sessionId}
                 tags={detail?.tags ?? []}
                 videoSourceId={activeVideo?.id}
-                events={events.map((ev) => ({
+                events={filterStudioEvents(events.map((ev) => ({
                   id: ev.id,
                   tagId: ev.tagDefinitionId,
                   tagLabel: ev.tagDefinition?.label ?? "Tag",
@@ -739,10 +796,15 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                   fieldX: ev.fieldX,
                   fieldY: ev.fieldY,
                   fieldZoneKey: ev.fieldZoneKey,
-                }))}
+                  destX: "destX" in ev ? (ev as { destX?: number | null }).destX : null,
+                  destY: "destY" in ev ? (ev as { destY?: number | null }).destY : null,
+                  qualifier: "eventQualifier" in ev ? (ev as { eventQualifier?: string | null }).eventQualifier : null,
+                })), { ...eventFilter, outcome: listOutcome || eventFilter.outcome })}
                 onChanged={() => void reloadAll()}
                 onFilter={setEventFilter}
                 onPlay={playEventClip}
+                onPlayMany={playMany}
+                metrics={metrics}
               />
             ) : studioLayout.mode === "drawing" ? (
               <div className="h-full space-y-2 overflow-y-auto p-2">
@@ -757,10 +819,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                     void api.post(`/performance-analysis/sessions/${sessionId}/video-annotations`, {
                       videoSourceId: activeVideo.id,
                       startMs: videoTimeMs,
+                      endMs: videoTimeMs + 4000,
                       strokes: drawStrokes,
                       vectorJson: drawingDoc,
                       schemaVersion: 1,
-                    });
+                    }).then(() => setSavedDrawings((current) => [...current, { startMs: videoTimeMs, endMs: videoTimeMs + 4000, vectorJson: drawingDoc }]));
                   }}
                 >
                   Salvar desenho
@@ -798,9 +861,23 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className={cn("h-auto justify-start text-left text-xs", studioLayout.mode === "codeboard" && "min-h-14 text-sm")}
+                        className={cn(
+                          "h-auto justify-start text-left text-xs",
+                          studioLayout.mode === "codeboard" && "min-h-14 text-sm",
+                          tag.icon === "size:lg" && "min-h-16",
+                          tag.icon === "size:sm" && "min-h-8",
+                        )}
                         style={tag.color ? { borderColor: tag.color, backgroundColor: `${tag.color}22` } : undefined}
                         onClick={() => void captureTagStamp(tag, teamSide)}
+                        draggable
+                        onDragStart={(event) => event.dataTransfer.setData("text/plain", tag.id)}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          const ids = (detail?.tags ?? []).map((item) => item.id);
+                          const next = moveItem(ids, ids.indexOf(event.dataTransfer.getData("text/plain")), ids.indexOf(tag.id));
+                          void api.post("/performance-analysis/tags/reorder", { tenantId, orderedIds: next });
+                        }}
                       >
                         <span className="truncate">{tag.label}</span>
                         {tag.shortcutKey ? <span className="ml-auto text-[10px] opacity-70">{tag.shortcutKey.toUpperCase()}</span> : null}
@@ -895,18 +972,25 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 onTimeUpdate={(e) => {
                   const ms = Math.round(e.currentTarget.currentTime * 1000);
                   setVideoTimeMs(ms);
-                  if (clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
-                    e.currentTarget.pause();
-                    clipEndRef.current = null;
+                  if (clipArmedRef.current && clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
+                    advanceClip(() => e.currentTarget.pause());
                   }
                 }}
                 onRateChange={(e) => setPlaybackRate(e.currentTarget.playbackRate)}
               />
               <AnalysisVideoTelestrationCanvas
                 videoRef={videoRef}
-                toolActive={drawToolActive || studioLayout.mode === "drawing"}
+                toolActive={drawToolActive}
                 strokes={drawStrokes}
                 setStrokes={setDrawStrokes}
+              />
+              <AnalysisVideoFrameLayer
+                active={studioLayout.mode === "drawing"}
+                show={showDrawings}
+                videoRef={videoRef}
+                value={drawingDoc}
+                onChange={setDrawingDoc}
+                playback={showDrawings ? savedDrawings.find((item) => videoTimeMs >= item.startMs && videoTimeMs <= (item.endMs ?? item.startMs + 4000))?.vectorJson ?? null : null}
               />
             </>
           ) : (
@@ -916,10 +1000,13 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           )}
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
             <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause}>Play</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => { clipEndRef.current = null; }}>Contínuo</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => { queueRef.current = null; clipEndRef.current = null; }}>Contínuo</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => selectedEventId && playEventClip(selectedEventId)}>Repetir</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setShowDrawings((value) => !value)}>{showDrawings ? "Ocultar desenho" : "Ver desenho"}</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
             <span className="rounded bg-black/70 px-2 py-1 text-xs text-white">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
+            {youtubeVideoId ? <span className="rounded bg-black/70 px-2 py-1 text-[10px] text-amber-100">O corte do YouTube segue o tempo do player.</span> : null}
           </div>
         </section>
 
@@ -937,6 +1024,27 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
               ))}
             </div>
             <Input value={eventFilter.text ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, text: e.target.value }))} placeholder="Buscar evento" className="mb-2 h-8 text-foreground" />
+            <div className="mb-2 grid grid-cols-2 gap-1">
+              <select value={eventFilter.tagId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, tagId: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+                <option value="">Tag</option>
+                {(detail?.tags ?? []).map((tag) => <option key={tag.id} value={tag.id}>{tag.label}</option>)}
+              </select>
+              <select value={eventFilter.playerId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, playerId: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+                <option value="">Atleta</option>
+                {roster.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}
+              </select>
+              <select value={eventFilter.period ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, period: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+                <option value="">Período</option>
+                <option value="1T">1º tempo</option>
+                <option value="2T">2º tempo</option>
+              </select>
+              <select value={eventFilter.kind ?? "all"} onChange={(e) => setEventFilter((current) => ({ ...current, kind: e.target.value as EventFilter["kind"] }))} className="h-8 rounded bg-background text-foreground">
+                <option value="all">Tipo</option>
+                <option value="shot">Finalização</option>
+                <option value="cross">Cruzamento</option>
+                <option value="pass">Passe</option>
+              </select>
+            </div>
             {clipDraft ? (
               <div className="mb-2 space-y-1">
                 <div className="flex gap-1">
@@ -1000,19 +1108,69 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
               return (
                 <div key={group} className="relative mb-1 h-6">
                   <span className="absolute left-0 z-10 w-24 truncate bg-[#0b1220] pr-1 text-[10px] text-muted-foreground">{group}</span>
-                  {events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId)).map((ev) => (
+                  {events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId) && (!eventFilter.tagId || ev.tagDefinitionId === eventFilter.tagId) && (!listOutcome || ev.outcome === listOutcome)).map((ev) => {
+                    const selected = selectedEventId === ev.id && clipDraft?.eventId === ev.id;
+                    const start = selected ? Number(clipDraft?.startSec ?? 0) * 1000 : ev.startMs;
+                    const end = selected ? Number(clipDraft?.endSec ?? 0) * 1000 : ev.startMs;
+                    const left = `calc(6rem + ${(start / span) * 70}%)`;
+                    const width = selected ? `max(8px, ${(Math.max(end - start, 1) / span) * 70}%)` : "2.5rem";
+                    return (
                     <button
                       key={ev.id}
                       type="button"
-                      className="absolute top-1 h-4 rounded"
+                      className={cn("absolute top-1 h-4 rounded", selected && "ring-2 ring-amber-200")}
                       style={{
-                        left: `calc(6rem + ${(ev.startMs / span) * 70}%)`,
-                        width: "2.5rem",
+                        left,
+                        width,
                         background: detail?.tags.find((tag) => tag.id === ev.tagDefinitionId)?.color || "#7c3aed",
                       }}
                       onClick={() => playEventClip(ev.id)}
-                    />
-                  ))}
+                    >
+                      {selected ? (
+                        <>
+                        <span
+                          className="absolute left-0 top-0 h-full w-2 cursor-ew-resize bg-white"
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                            const track = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect();
+                            const move = (ev: PointerEvent) => {
+                              if (!track || !clipDraft) return;
+                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left + 96, trackWidth: track.width * 0.7, spanMs: span });
+                              const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "start", ms, activeVideo?.durationMs);
+                              if (!("error" in next)) setClipDraft({ ...clipDraft, startSec: String(Math.round(next.startMs / 1000)) });
+                            };
+                            const up = () => {
+                              window.removeEventListener("pointermove", move);
+                              window.removeEventListener("pointerup", up);
+                            };
+                            window.addEventListener("pointermove", move);
+                            window.addEventListener("pointerup", up);
+                          }}
+                        />
+                        <span
+                          className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-white"
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                            const track = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect();
+                            const move = (ev: PointerEvent) => {
+                              if (!track || !clipDraft) return;
+                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left + 96, trackWidth: track.width * 0.7, spanMs: span });
+                              const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "end", ms, activeVideo?.durationMs);
+                              if (!("error" in next)) setClipDraft({ ...clipDraft, endSec: String(Math.round(next.endMs / 1000)) });
+                            };
+                            const up = () => {
+                              window.removeEventListener("pointermove", move);
+                              window.removeEventListener("pointerup", up);
+                            };
+                            window.addEventListener("pointermove", move);
+                            window.addEventListener("pointerup", up);
+                          }}
+                        />
+                        </>
+                      ) : null}
+                    </button>
+                    );
+                  })}
                   <span className="absolute top-0 h-full w-px bg-amber-300" style={{ left: `calc(6rem + ${(videoTimeMs / span) * 70}%)` }} />
                 </div>
               );

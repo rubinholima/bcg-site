@@ -11,6 +11,8 @@ export type StudioEvent = {
   startMs: number;
   fieldX?: number | null;
   fieldY?: number | null;
+  destX?: number | null;
+  destY?: number | null;
   fieldZoneKey?: string | null;
 };
 

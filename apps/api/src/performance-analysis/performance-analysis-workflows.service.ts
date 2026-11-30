@@ -959,7 +959,7 @@ export class PerformanceAnalysisWorkflowsService {
 
   async updateClipCollection(
     collectionId: string,
-    patch: { title?: string },
+    patch: { title?: string; notes?: string | null },
     allowedTenantIds: string[] | null,
   ) {
     const row = await this.prisma.analysisClipCollection.findUnique({ where: { id: collectionId } });
@@ -967,7 +967,10 @@ export class PerformanceAnalysisWorkflowsService {
     this.access.assertTenant(allowedTenantIds, row.tenantId);
     return this.prisma.analysisClipCollection.update({
       where: { id: collectionId },
-      data: { title: patch.title?.trim() || row.title },
+      data: {
+        title: patch.title?.trim() || row.title,
+        ...(patch.notes !== undefined ? { notes: patch.notes?.trim() || null } : {}),
+      },
     });
   }
 

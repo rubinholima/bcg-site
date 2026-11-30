@@ -42,6 +42,7 @@ import {
 import { ANALYSIS_TEAM_SIDES } from './performance-analysis.constants';
 
 import { mapPublicVideoSource } from './performance-analysis-video-public.util';
+import * as XLSX from 'xlsx';
 
 function publicVideoDto(row: {
   id: string;
@@ -391,6 +392,8 @@ export class PerformanceAnalysisService {
       matchClockSeconds?: number | null;
       fieldX?: number | null;
       fieldY?: number | null;
+      destX?: number | null;
+      destY?: number | null;
       fieldZoneKey?: string | null;
       notes?: string | null;
       source?: string | null;
@@ -493,6 +496,8 @@ export class PerformanceAnalysisService {
         matchClockSeconds: dto.matchClockSeconds ?? null,
         fieldX,
         fieldY,
+        destX: dto.destX ?? null,
+        destY: dto.destY ?? null,
         fieldZoneKey,
         notes: dto.notes?.trim() || null,
         source,
@@ -630,6 +635,8 @@ export class PerformanceAnalysisService {
           : {}),
         ...(dto.fieldX !== undefined || fieldZoneKey ? { fieldX: fieldX ?? null } : {}),
         ...(dto.fieldY !== undefined || fieldZoneKey ? { fieldY: fieldY ?? null } : {}),
+        ...(dto.destX !== undefined ? { destX: dto.destX ?? null } : {}),
+        ...(dto.destY !== undefined ? { destY: dto.destY ?? null } : {}),
         ...(fieldZoneKey !== undefined ? { fieldZoneKey: fieldZoneKey || null } : {}),
         ...(dto.analysisClass !== undefined
           ? { analysisClass: dto.analysisClass?.trim().toLowerCase() || null }
@@ -1704,7 +1711,7 @@ export class PerformanceAnalysisService {
       select: { sourceEventId: true, startMs: true, endMs: true },
     });
     const byEvent = new Map(clips.filter((clip) => clip.sourceEventId).map((clip) => [clip.sourceEventId as string, clip]));
-    const header = ['evento', 'tag', 'inicio_ms', 'clipe_inicio', 'clipe_fim', 'jogador', 'resultado', 'etiqueta', 'periodo', 'x', 'y'];
+    const header = ['evento', 'tag', 'inicio_ms', 'clipe_inicio', 'clipe_fim', 'jogador', 'resultado', 'etiqueta', 'periodo', 'x', 'y', 'destino_x', 'destino_y'];
     const lines = events.map((event) => {
       const clip = byEvent.get(event.id);
       return [
@@ -1719,6 +1726,8 @@ export class PerformanceAnalysisService {
         event.matchPeriod ?? '',
         event.fieldX ?? '',
         event.fieldY ?? '',
+        event.destX ?? '',
+        event.destY ?? '',
       ].join(';');
     });
     return [header.join(';'), ...lines].join('\n');
@@ -1740,10 +1749,119 @@ export class PerformanceAnalysisService {
       value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '').slice(0, 90);
     page.drawText(plain(`Analise ${session.title}`), { x: 40, y: 800, size: 16, font });
     page.drawText(`Eventos: ${events.length}`, { x: 40, y: 776, size: 11, font });
-    events.slice(0, 36).forEach((event, index) => {
+    events.slice(0, 24).forEach((event, index) => {
       const line = plain(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''}`);
-      page.drawText(line, { x: 40, y: 750 - index * 16, size: 9, font });
+      page.drawText(line, { x: 40, y: 750 - index * 14, size: 9, font });
     });
+    const counts = new Map<string, number>();
+    for (const event of events) {
+      const label = event.tagDefinition?.label ?? 'tag';
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    let barY = 380;
+    for (const [label, total] of [...counts.entries()].slice(0, 8)) {
+      page.drawText(plain(label), { x: 40, y: barY, size: 8, font });
+      page.drawRectangle({ x: 180, y: barY - 2, width: Math.min(300, total * 18), height: 8 });
+      barY -= 16;
+    }
+    const zones = new Map<string, number>();
+    for (const event of events) {
+      if (!event.fieldZoneKey) continue;
+      zones.set(event.fieldZoneKey, (zones.get(event.fieldZoneKey) ?? 0) + 1);
+    }
+    let zoneIndex = 0;
+    for (const [zone, total] of zones) {
+      const col = zoneIndex % 3;
+      const row = Math.floor(zoneIndex / 3);
+      page.drawRectangle({
+        x: 40 + col * 70,
+        y: 180 - row * 28,
+        width: 60,
+        height: 22,
+        opacity: Math.min(0.85, 0.15 + total * 0.1),
+      });
+      page.drawText(plain(`${zone} ${total}`), { x: 44 + col * 70, y: 186 - row * 28, size: 7, font });
+      zoneIndex += 1;
+    }
     return Buffer.from(await pdf.save());
+  }
+
+  async exportSessionXlsx(sessionId: string, allowedTenantIds: string[] | null) {
+    const csv = await this.exportSessionCsv(sessionId, allowedTenantIds);
+    const rows = csv.split('\n').map((line) => line.split(';'));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), 'Eventos');
+    return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  async saveStudioReport(sessionId: string, report: unknown, allowedTenantIds: string[] | null) {
+    const session = await this.access.loadSession(sessionId, allowedTenantIds);
+    return this.prisma.analysisSession.update({
+      where: { id: session.id },
+      data: { studioReport: report as object },
+      select: { id: true, studioReport: true },
+    });
+  }
+
+  async duplicateCodeboardTemplate(id: string, userId: string, allowedTenantIds: string[] | null) {
+    const row = await this.prisma.analysisCodeboardTemplate.findUnique({ where: { id } });
+    if (!row || row.archivedAt) throw new NotFoundException('Modelo não encontrado.');
+    this.access.assertTenant(allowedTenantIds, row.tenantId);
+    if (row.ownerUserId && row.ownerUserId !== userId && !row.shared) {
+      throw new BadRequestException('Este modelo pertence a outro analista.');
+    }
+    return this.prisma.analysisCodeboardTemplate.create({
+      data: {
+        tenantId: row.tenantId,
+        ownerUserId: userId,
+        name: `${row.name} cópia`,
+        shared: false,
+        board: row.board as object,
+      },
+    });
+  }
+
+  async applyCodeboardTemplate(id: string, userId: string, allowedTenantIds: string[] | null) {
+    const row = await this.prisma.analysisCodeboardTemplate.findUnique({ where: { id } });
+    if (!row || row.archivedAt) throw new NotFoundException('Modelo não encontrado.');
+    this.access.assertTenant(allowedTenantIds, row.tenantId);
+    if (row.ownerUserId && row.ownerUserId !== userId && !row.shared) {
+      throw new BadRequestException('Este modelo pertence a outro analista.');
+    }
+    const board = row.board as { tags?: Array<Record<string, unknown>> };
+    let preserved = 0;
+    for (const tag of board.tags ?? []) {
+      const tagId = String(tag.id ?? '');
+      if (!tagId) continue;
+      const existing = await this.prisma.analysisTagDefinition.findFirst({
+        where: { id: tagId, tenantId: row.tenantId },
+      });
+      if (!existing) {
+        await this.upsertTagDefinition(row.tenantId, {
+          label: String(tag.label ?? 'Tag'),
+          key: String(tag.key ?? tagId),
+          color: (tag.color as string | null) ?? null,
+          shortcutKey: (tag.shortcutKey as string | null) ?? null,
+          tagGroup: (tag.tagGroup as string | null) ?? null,
+          sortOrder: Number(tag.sortOrder ?? 0),
+        }, allowedTenantIds);
+        continue;
+      }
+      const eventCount = await this.prisma.analysisEvent.count({ where: { tagDefinitionId: existing.id } });
+      if (eventCount > 0) preserved += 1;
+      await this.prisma.analysisTagDefinition.update({
+        where: { id: existing.id },
+        data: {
+          label: eventCount > 0 ? existing.label : String(tag.label ?? existing.label),
+          color: (tag.color as string | null) ?? existing.color,
+          shortcutKey: (tag.shortcutKey as string | null) ?? existing.shortcutKey,
+          tagGroup: (tag.tagGroup as string | null) ?? existing.tagGroup,
+          sortOrder: Number(tag.sortOrder ?? existing.sortOrder),
+          autoClipPreMs: Number(tag.autoClipPreMs ?? existing.autoClipPreMs),
+          autoClipPostMs: Number(tag.autoClipPostMs ?? existing.autoClipPostMs),
+        },
+      });
+    }
+    return { ok: true, preservedLabels: preserved };
   }
 }

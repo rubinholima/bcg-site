@@ -600,7 +600,7 @@ export class PerformanceAnalysisController {
   async patchClipCollection(
     @Req() req: AuthedRequest,
     @Param('collectionId') collectionId: string,
-    @Body() body: { title?: string },
+    @Body() body: { title?: string; notes?: string | null },
   ) {
     return this.workflows.updateClipCollection(collectionId, body, await this.allowed(req));
   }
@@ -935,5 +935,32 @@ export class PerformanceAnalysisController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="analise.pdf"');
     res.send(pdf);
+  }
+
+  @Get('sessions/:sessionId/export.xlsx')
+  async exportXlsx(@Req() req: AuthedRequest, @Res() res: Response, @Param('sessionId') sessionId: string) {
+    const file = await this.service.exportSessionXlsx(sessionId, await this.allowed(req));
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="analise.xlsx"');
+    res.send(file);
+  }
+
+  @Post('sessions/:sessionId/studio-report')
+  async saveStudioReport(
+    @Req() req: AuthedRequest,
+    @Param('sessionId') sessionId: string,
+    @Body() body: { report?: unknown },
+  ) {
+    return this.service.saveStudioReport(sessionId, body.report ?? {}, await this.allowed(req));
+  }
+
+  @Post('codeboard-templates/:id/duplicate')
+  async duplicateCodeboardTemplate(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.service.duplicateCodeboardTemplate(id, this.userId(req), await this.allowed(req));
+  }
+
+  @Post('codeboard-templates/:id/apply')
+  async applyCodeboardTemplate(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.service.applyCodeboardTemplate(id, this.userId(req), await this.allowed(req));
   }
 }

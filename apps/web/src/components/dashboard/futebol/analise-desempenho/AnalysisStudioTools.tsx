@@ -5,6 +5,7 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recha
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { moveItem } from "@/lib/analysis-studio-082";
 import {
   eventsToCsv,
   playerStatistics,
@@ -12,7 +13,8 @@ import {
   type EventFilter,
   type StudioEvent,
 } from "@/lib/analysis-studio-completion";
-import type { AnalysisTagDefinition } from "@/lib/performance-analysis-types";
+import type { AnalysisTagDefinition, TeamMetrics } from "@/lib/performance-analysis-types";
+import { AnalysisStudioReport } from "./AnalysisStudioReport";
 
 type Props = {
   tenantId: string;
@@ -23,9 +25,11 @@ type Props = {
   onChanged: () => void;
   onFilter: (filter: EventFilter) => void;
   onPlay: (eventId: string) => void;
+  onPlayMany: (eventIds: string[]) => void;
+  metrics: TeamMetrics | null;
 };
 
-export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChanged, onFilter, onPlay }: Props) {
+export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChanged, onFilter, onPlay, onPlayMany, metrics }: Props) {
   const [editingId, setEditingId] = useState("");
   const [label, setLabel] = useState("");
   const [color, setColor] = useState("#f59e0b");
@@ -35,6 +39,8 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
   const [post, setPost] = useState("4");
   const [qualifiers, setQualifiers] = useState("");
   const [templateName, setTemplateName] = useState("");
+  const [behavior, setBehavior] = useState("instant");
+  const [buttonSize, setButtonSize] = useState("md");
   const [message, setMessage] = useState("");
   const [collectionName, setCollectionName] = useState("");
 
@@ -58,7 +64,8 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
       qualifiers: qualifiers.split(",").map((item) => item.trim()).filter(Boolean),
       autoClipPreMs: Math.round(Number(pre) * 1000),
       autoClipPostMs: Math.round(Number(post) * 1000),
-      stateBehavior: "instant",
+      stateBehavior: behavior,
+      icon: `size:${buttonSize}`,
     });
     setLabel("");
     setMessage("Tag salva no quadro.");
@@ -138,6 +145,15 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
       <div className="flex gap-1">
         <Input value={pre} onChange={(e) => setPre(e.target.value)} placeholder="Pré s" className="h-8 text-foreground" />
         <Input value={post} onChange={(e) => setPost(e.target.value)} placeholder="Pós s" className="h-8 text-foreground" />
+        <select value={behavior} onChange={(e) => setBehavior(e.target.value)} className="h-8 rounded bg-background text-foreground">
+          <option value="instant">Instantâneo</option>
+          <option value="duration_interval">Duração</option>
+        </select>
+        <select value={buttonSize} onChange={(e) => setButtonSize(e.target.value)} className="h-8 rounded bg-background text-foreground">
+          <option value="sm">Botão curto</option>
+          <option value="md">Botão médio</option>
+          <option value="lg">Botão alto</option>
+        </select>
       </div>
       <Input value={qualifiers} onChange={(e) => setQualifiers(e.target.value)} placeholder="Etiquetas separadas por vírgula" className="h-8 text-foreground" />
       <Button type="button" size="sm" disabled={!label.trim()} onClick={() => void saveTag()}>Salvar tag</Button>
@@ -167,6 +183,26 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
         >
           Arquivar
         </Button>
+      </div>
+      <div className="space-y-1">
+        {tags.map((tag, index) => (
+          <button
+            key={tag.id}
+            type="button"
+            draggable
+            onDragStart={(event) => event.dataTransfer.setData("text/plain", String(index))}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              const from = Number(event.dataTransfer.getData("text/plain"));
+              const next = moveItem(tags, from, index);
+              void api.post("/performance-analysis/tags/reorder", { tenantId, orderedIds: next.map((item) => item.id) }).then(() => onChanged());
+            }}
+            className="block w-full rounded px-1 py-1 text-left hover:bg-white/5"
+          >
+            {tag.label}
+          </button>
+        ))}
       </div>
 
       <div className="flex gap-1">
@@ -208,9 +244,20 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
         <Button type="button" size="sm" variant="outline" onClick={() => void createCollection()}>Criar</Button>
       </div>
       <div className="flex gap-1">
-        <Button type="button" size="sm" variant="outline" onClick={downloadCsv}>Planilha</Button>
+        <Button type="button" size="sm" variant="outline" onClick={downloadCsv}>CSV</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => window.open(`/api/performance-analysis/sessions/${sessionId}/export.xlsx`, "_blank")}>Planilha</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => window.open(`/api/performance-analysis/sessions/${sessionId}/export.pdf`, "_blank")}>PDF</Button>
       </div>
+      <AnalysisStudioReport
+        tenantId={tenantId}
+        sessionId={sessionId}
+        tags={tags}
+        events={events}
+        metrics={metrics}
+        onPlay={onPlay}
+        onPlayMany={onPlayMany}
+        onChanged={onChanged}
+      />
       {message ? <p className="text-amber-200">{message}</p> : null}
     </div>
   );
