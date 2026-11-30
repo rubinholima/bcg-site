@@ -174,6 +174,7 @@ export class PhysioTryoutClearanceService {
       prospect.name,
       dto.outcome,
       prospect.targetCategory,
+      row.tenantId,
     );
 
     return {
@@ -226,6 +227,7 @@ export class PhysioTryoutClearanceService {
         row.prospectName ?? 'Atleta',
         dto.outcome,
         row.targetCategory,
+        row.tenantId,
       );
     }
 

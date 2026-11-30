@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { MailService } from '../common/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { resolveTryoutFisiologiaEmail } from '../tryout-workflow/tryout-workflow.notify.util';
+import { resolveCaptacaoManagerEmail } from '../captacao/captacao-notify.util';
+import {
+  parseEmailList,
+  resolveHealthPerformanceRecipients,
+} from './health-performance-notify.util';
 
 export type HealthAttendanceNotifyInput = {
   tenantId: string;
@@ -22,44 +26,39 @@ export class HealthAttendanceFisiologiaNotifyService {
     private readonly mail: MailService,
   ) {}
 
-  private parseEnvEmails(): string[] {
-    const raw =
-      process.env.HEALTH_FISIOLOGIA_NOTIFY_EMAIL?.trim() ||
-      process.env.FISIOLOGIA_NOTIFY_EMAIL?.trim() ||
-      '';
-    const fromEnv = raw
-      .split(/[,;]/)
-      .map((e) => e.trim())
-      .filter(Boolean);
-    if (fromEnv.length) return fromEnv;
-    const fallback = resolveTryoutFisiologiaEmail();
-    return fallback ? [fallback] : [];
+  private configuredEmails(): string[] {
+    return parseEmailList(
+      process.env.HEALTH_FISIOLOGIA_NOTIFY_EMAIL ||
+        process.env.FISIOLOGIA_NOTIFY_EMAIL ||
+        process.env.TRYOUT_FISIOLOGIA_EMAIL,
+    );
   }
 
-  private async staffFisiologistaEmails(tenantId: string): Promise<string[]> {
-    const rows = await this.prisma.medicalStaff.findMany({
-      where: { tenantId, role: 'fisiologista' },
-      select: { email: true },
+  private async resolveRecipients(tenantId: string, category?: string | null) {
+    const [technicalStaff, medicalStaff] = await Promise.all([
+      this.prisma.technicalStaff.findMany({
+        where: { tenantId },
+        select: { role: true, email: true, categories: true, contractEnd: true },
+      }),
+      this.prisma.medicalStaff.findMany({
+        where: { tenantId },
+        select: { role: true, email: true },
+      }),
+    ]);
+    return resolveHealthPerformanceRecipients({
+      technicalStaff,
+      medicalStaff,
+      category,
+      configuredEmails: this.configuredEmails(),
+      managerEmail: resolveCaptacaoManagerEmail(),
     });
-    return [
-      ...new Set(
-        rows.map((r) => r.email?.trim() ?? '').filter((e) => e.length > 3),
-      ),
-    ];
   }
 
-  /** Avisa fisiologia quando atleta abre atendimento na Saúde. */
+  /** Avisa o fisiologista do clube quando um atleta entra em atendimento na Saúde. */
   async notifyNewAttendance(input: HealthAttendanceNotifyInput): Promise<void> {
-    const recipients = [
-      ...new Set([
-        ...this.parseEnvEmails(),
-        ...(await this.staffFisiologistaEmails(input.tenantId)),
-      ]),
-    ].filter(Boolean);
-    if (recipients.length === 0) {
-      this.log.warn(
-        `Sem destinatário fisiologia (tenant=${input.tenantId}) — FISIOLOGIA_NOTIFY_EMAIL ou fisiologista com e-mail no cadastro.`,
-      );
+    const resolved = await this.resolveRecipients(input.tenantId, input.category);
+    if (!resolved.emails.length) {
+      this.log.warn(`${resolved.configurationWarning} tenant=${input.tenantId}`);
       return;
     }
 
@@ -85,7 +84,7 @@ export class HealthAttendanceFisiologiaNotifyService {
       .filter(Boolean)
       .join('\n');
 
-    for (const to of recipients) {
+    for (const to of resolved.emails) {
       const result = await this.mail.sendMail({
         to,
         subject: `[Saúde → Fisiologia] ${input.playerName} em atendimento`,

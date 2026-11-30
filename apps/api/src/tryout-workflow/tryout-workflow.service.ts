@@ -60,6 +60,10 @@ import {
   resolveTryoutFisiologiaEmail,
   resolveTryoutSupervisionEmail,
 } from './tryout-workflow.notify.util';
+import {
+  parseEmailList,
+  resolveHealthPerformanceRecipients,
+} from '../saude/health-performance-notify.util';
 import { ManagerDecisionDto } from '../captacao/dto/manager-decision.dto';
 import {
   CAPTACAO_MANAGER_DECISIONS,
@@ -1167,8 +1171,39 @@ export class TryoutWorkflowService {
     };
   }
 
-  async notifyFisiologiaOnPhysioComplete(prospectName: string, outcome: string, targetCategory?: string | null) {
-    const to = resolveTryoutFisiologiaEmail();
+  async notifyFisiologiaOnPhysioComplete(
+    prospectName: string,
+    outcome: string,
+    targetCategory?: string | null,
+    tenantId?: string | null,
+  ) {
+    const manager = resolveCaptacaoManagerEmail();
+    let emails: string[] = [];
+    if (tenantId) {
+      const [technicalStaff, medicalStaff] = await Promise.all([
+        this.prisma.technicalStaff.findMany({
+          where: { tenantId },
+          select: { role: true, email: true, categories: true, contractEnd: true },
+        }),
+        this.prisma.medicalStaff.findMany({
+          where: { tenantId },
+          select: { role: true, email: true },
+        }),
+      ]);
+      emails = resolveHealthPerformanceRecipients({
+        technicalStaff,
+        medicalStaff,
+        category: targetCategory,
+        configuredEmails: parseEmailList(resolveTryoutFisiologiaEmail()),
+        managerEmail: manager,
+      }).emails;
+    } else {
+      const configured = resolveTryoutFisiologiaEmail();
+      if (configured && configured.toLowerCase() !== manager.toLowerCase()) emails = [configured];
+    }
+    if (!emails.length) {
+      return { sent: false, error: 'Fisiologista responsável não configurado.' };
+    }
     const subject = `Try Out — liberação fisio ${outcome}: ${prospectName}`;
     const text = [
       'Liberação fisioterapêutica de Try Out registrada.',
@@ -1181,7 +1216,14 @@ export class TryoutWorkflowService {
     ]
       .filter(Boolean)
       .join('\n');
-    return this.mail.sendMail({ to, subject, text });
+    let sent = false;
+    let error: string | undefined;
+    for (const to of emails) {
+      const result = await this.mail.sendMail({ to, subject, text });
+      sent = sent || result.sent;
+      if (!result.sent && result.error) error = result.error;
+    }
+    return { sent, error };
   }
 
   resolveSupervisionEmail() {

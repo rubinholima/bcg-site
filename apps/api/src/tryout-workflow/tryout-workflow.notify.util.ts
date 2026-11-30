@@ -14,7 +14,7 @@ export function resolveTryoutFisiologiaEmail(): string {
   return (
     process.env.TRYOUT_FISIOLOGIA_EMAIL?.trim() ||
     process.env.FISIOLOGIA_NOTIFY_EMAIL?.trim() ||
-    resolveCaptacaoManagerEmail()
+    ''
   );
 }
 
