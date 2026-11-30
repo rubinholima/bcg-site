@@ -873,4 +873,67 @@ export class PerformanceAnalysisController {
   async deleteVideoAnnotation(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.service.deleteVideoAnnotation(id, await this.allowed(req));
   }
+
+  @Get('codeboard-templates')
+  async listCodeboardTemplates(@Req() req: AuthedRequest, @Query('tenantId') tenantId: string) {
+    if (!tenantId?.trim()) throw new BadRequestException('tenantId é obrigatório.');
+    return this.service.listCodeboardTemplates(tenantId.trim(), this.userId(req), await this.allowed(req));
+  }
+
+  @Post('codeboard-templates')
+  async saveCodeboardTemplate(@Req() req: AuthedRequest, @Body() body: Record<string, unknown>) {
+    const tenantId = String(body.tenantId ?? '');
+    if (!tenantId.trim()) throw new BadRequestException('tenantId é obrigatório.');
+    return this.service.saveCodeboardTemplate(
+      tenantId.trim(),
+      this.userId(req),
+      body as { id?: string; name: string; board: unknown; shared?: boolean },
+      await this.allowed(req),
+    );
+  }
+
+  @Post('codeboard-templates/:id/archive')
+  async archiveCodeboardTemplate(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.service.archiveCodeboardTemplate(id, this.userId(req), await this.allowed(req));
+  }
+
+  @Get('sessions/:sessionId/collections')
+  async listSessionCollections(@Req() req: AuthedRequest, @Param('sessionId') sessionId: string) {
+    return this.service.listSessionCollections(sessionId, await this.allowed(req));
+  }
+
+  @Post('sessions/:sessionId/collections')
+  async createSessionCollection(
+    @Req() req: AuthedRequest,
+    @Param('sessionId') sessionId: string,
+    @Body() body: { title?: string },
+  ) {
+    return this.service.createSessionCollection(sessionId, body.title ?? '', await this.allowed(req));
+  }
+
+  @Post('clip-collections/:id/items')
+  async addClipToCollection(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: { clipId?: string },
+  ) {
+    if (!body.clipId?.trim()) throw new BadRequestException('clipId é obrigatório.');
+    return this.service.addClipToCollection(id, body.clipId.trim(), await this.allowed(req));
+  }
+
+  @Get('sessions/:sessionId/export.csv')
+  async exportCsv(@Req() req: AuthedRequest, @Res() res: Response, @Param('sessionId') sessionId: string) {
+    const csv = await this.service.exportSessionCsv(sessionId, await this.allowed(req));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="analise.csv"');
+    res.send(csv);
+  }
+
+  @Get('sessions/:sessionId/export.pdf')
+  async exportPdf(@Req() req: AuthedRequest, @Res() res: Response, @Param('sessionId') sessionId: string) {
+    const pdf = await this.service.exportSessionPdf(sessionId, await this.allowed(req));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="analise.pdf"');
+    res.send(pdf);
+  }
 }

@@ -31,14 +31,36 @@ type Props = {
 const TOOLS: Array<{ id: TacticalTool; label: string }> = [
   { id: "select", label: "Sel." },
   { id: "freehand", label: "Mão" },
-  { id: "arrow", label: "Seta" },
   { id: "line", label: "Linha" },
+  { id: "dashedLine", label: "Tracejada" },
+  { id: "arrow", label: "Seta" },
+  { id: "curvedArrow", label: "Seta curva" },
+  { id: "dashedArrow", label: "Seta tracejada" },
+  { id: "circle", label: "Círculo" },
+  { id: "ellipse", label: "Elipse" },
+  { id: "rect", label: "Retângulo" },
+  { id: "polygon", label: "Polígono" },
+  { id: "zone", label: "Zona" },
   { id: "playerOur", label: "Nosso" },
   { id: "playerOpp", label: "Adv." },
-  { id: "ball", label: "Bola" },
-  { id: "zone", label: "Zona" },
+  { id: "marker", label: "Número" },
   { id: "text", label: "Texto" },
+  { id: "ball", label: "Bola" },
 ];
+
+function shiftObject(obj: TacticalVectorObject, dx: number, dy: number): TacticalVectorObject {
+  if (obj.type === "freehand" || obj.type === "polygon") {
+    return { ...obj, points: obj.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) };
+  }
+  if (obj.type === "arrow" || obj.type === "line" || obj.type === "dashedLine" || obj.type === "curvedArrow" || obj.type === "dashedArrow") {
+    return { ...obj, x1: obj.x1 + dx, y1: obj.y1 + dy, x2: obj.x2 + dx, y2: obj.y2 + dy };
+  }
+  if (obj.type === "circle" || obj.type === "ellipse") {
+    return { ...obj, cx: obj.cx + dx, cy: obj.cy + dy };
+  }
+  if ("x" in obj && "y" in obj) return { ...obj, x: obj.x + dx, y: obj.y + dy };
+  return obj;
+}
 
 export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, className }: Props) {
   const [tool, setTool] = useState<TacticalTool>("select");
@@ -46,6 +68,10 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [freehand, setFreehand] = useState<Array<{ x: number; y: number }>>([]);
   const [pendingLine, setPendingLine] = useState<{ x: number; y: number } | null>(null);
+  const [polygon, setPolygon] = useState<Array<{ x: number; y: number }>>([]);
+  const [draft, setDraft] = useState("");
+  const [markerN, setMarkerN] = useState(1);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
   const [history, setHistory] = useState<TacticalVectorDocument[]>([]);
   const [redoStack, setRedoStack] = useState<TacticalVectorDocument[]>([]);
   const [clearOpen, setClearOpen] = useState(false);
@@ -101,12 +127,15 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (readOnly) return;
     const p = toNorm(e.clientX, e.clientY);
-    if (tool === "select") return;
+    if (tool === "select") {
+      if (selectedId) setDrag({ id: selectedId, x: p.x, y: p.y });
+      return;
+    }
     if (tool === "freehand") {
       setFreehand([p]);
       return;
     }
-    if (tool === "arrow" || tool === "line") {
+    if (tool === "arrow" || tool === "line" || tool === "dashedLine" || tool === "curvedArrow" || tool === "dashedArrow") {
       if (!pendingLine) setPendingLine(p);
       else {
         addObject({
@@ -123,15 +152,37 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       }
       return;
     }
+    if (tool === "circle" || tool === "ellipse") {
+      addObject({
+        id: uid(),
+        type: tool,
+        cx: p.x,
+        cy: p.y,
+        rx: tool === "ellipse" ? 0.08 : 0.05,
+        ry: tool === "ellipse" ? 0.05 : 0.05,
+        color,
+        fill: color,
+        opacity: 0.25,
+      });
+      return;
+    }
+    if (tool === "rect") {
+      addObject({ id: uid(), type: "rect", x: p.x - 0.06, y: p.y - 0.04, w: 0.12, h: 0.08, color, fill: color, opacity: 0.2 });
+      return;
+    }
+    if (tool === "polygon") {
+      setPolygon((pts) => [...pts, p]);
+      return;
+    }
     if (tool === "playerOur" || tool === "playerOpp") {
-      const label = window.prompt(tool === "playerOur" ? "Nº/nome (nosso)" : "Nº/nome (adversário)") ?? "";
+      const label = draft.trim();
       addObject({
         id: uid(),
         type: tool,
         x: p.x,
         y: p.y,
         number: label.match(/^\d+/)?.[0],
-        label: label.trim() || undefined,
+        label: label || undefined,
       });
       return;
     }
@@ -152,19 +203,35 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       });
       return;
     }
+    if (tool === "marker") {
+      addObject({ id: uid(), type: "marker", x: p.x, y: p.y, n: markerN, color });
+      setMarkerN((n) => n + 1);
+      return;
+    }
     if (tool === "text") {
-      const text = window.prompt("Texto")?.trim();
+      const text = draft.trim();
       if (text) addObject({ id: uid(), type: "text", x: p.x, y: p.y, text, color });
     }
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (tool !== "freehand" || freehand.length === 0) return;
     const p = toNorm(e.clientX, e.clientY);
+    if (drag && tool === "select") {
+      const dx = p.x - drag.x;
+      const dy = p.y - drag.y;
+      onChange({
+        ...value,
+        objects: objects.map((obj) => (obj.id === drag.id ? shiftObject(obj, dx, dy) : obj)),
+      });
+      setDrag({ id: drag.id, x: p.x, y: p.y });
+      return;
+    }
+    if (tool !== "freehand" || freehand.length === 0) return;
     setFreehand((pts) => [...pts, p]);
   };
 
   const onPointerUp = () => {
+    setDrag(null);
     if (tool === "freehand" && freehand.length > 1) {
       addObject({ id: uid(), type: "freehand", color, strokeWidth: 3, points: freehand });
     }
@@ -187,7 +254,24 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
         />
       );
     }
-    if (o.type === "arrow" || o.type === "line") {
+    if (o.type === "arrow" || o.type === "line" || o.type === "dashedLine" || o.type === "curvedArrow" || o.type === "dashedArrow") {
+      const dashed = o.type === "dashedLine" || o.type === "dashedArrow";
+      const arrow = o.type === "arrow" || o.type === "curvedArrow" || o.type === "dashedArrow";
+      if (o.type === "curvedArrow") {
+        const mx = ((o.x1 + o.x2) / 2) * 100;
+        const my = ((o.y1 + o.y2) / 2) * 100 - 6;
+        return (
+          <path
+            key={o.id}
+            d={`M ${o.x1 * 100} ${o.y1 * 100} Q ${mx} ${my} ${o.x2 * 100} ${o.y2 * 100}`}
+            fill="none"
+            stroke={o.color}
+            strokeWidth={o.strokeWidth}
+            markerEnd="url(#arrow)"
+            onClick={() => setSelectedId(o.id)}
+          />
+        );
+      }
       return (
         <line
           key={o.id}
@@ -197,9 +281,63 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
           y2={o.y2 * 100}
           stroke={o.color}
           strokeWidth={o.strokeWidth}
-          markerEnd={o.type === "arrow" ? "url(#arrow)" : undefined}
+          strokeDasharray={dashed ? "2 1.2" : undefined}
+          markerEnd={arrow ? "url(#arrow)" : undefined}
           onClick={() => setSelectedId(o.id)}
         />
+      );
+    }
+    if (o.type === "circle" || o.type === "ellipse") {
+      return (
+        <ellipse
+          key={o.id}
+          cx={o.cx * 100}
+          cy={o.cy * 100}
+          rx={o.rx * 100}
+          ry={o.ry * 100}
+          fill={o.fill ?? "none"}
+          fillOpacity={o.opacity ?? 0.25}
+          stroke={o.color}
+          onClick={() => setSelectedId(o.id)}
+        />
+      );
+    }
+    if (o.type === "rect") {
+      return (
+        <rect
+          key={o.id}
+          x={o.x * 100}
+          y={o.y * 100}
+          width={o.w * 100}
+          height={o.h * 100}
+          fill={o.fill ?? o.color}
+          fillOpacity={o.opacity ?? 0.2}
+          stroke={o.color}
+          onClick={() => setSelectedId(o.id)}
+        />
+      );
+    }
+    if (o.type === "polygon") {
+      const d = o.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x * 100} ${pt.y * 100}`).join(" ");
+      return (
+        <path
+          key={o.id}
+          d={`${d} Z`}
+          fill={o.fill ?? o.color}
+          fillOpacity={o.opacity ?? 0.25}
+          stroke={o.color}
+          onClick={() => setSelectedId(o.id)}
+        />
+      );
+    }
+    if (o.type === "marker") {
+      return (
+        <g key={o.id} onClick={() => setSelectedId(o.id)}>
+          <circle cx={o.x * 100} cy={o.y * 100} r={2.4} fill={o.color} />
+          <text x={o.x * 100} y={o.y * 100 + 0.8} textAnchor="middle" fontSize={2} fill="#111">
+            {o.n}
+          </text>
+        </g>
       );
     }
     if (o.type === "playerOur" || o.type === "playerOpp") {
@@ -277,6 +415,25 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
             className="h-8 w-10 cursor-pointer rounded border border-border"
             title="Cor"
           />
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Texto ou nº"
+            className="h-8 w-28 rounded border border-border bg-background px-2 text-xs text-foreground"
+          />
+          {tool === "polygon" && polygon.length > 2 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                addObject({ id: uid(), type: "polygon", points: polygon, color, fill: color, opacity: 0.25 });
+                setPolygon([]);
+              }}
+            >
+              Fechar polígono
+            </Button>
+          ) : null}
           <Button type="button" size="sm" variant="ghost" onClick={undo} disabled={!history.length}>
             Desfazer
           </Button>

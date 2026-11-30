@@ -7,10 +7,18 @@ export type TacticalTool =
   | "freehand"
   | "arrow"
   | "line"
+  | "dashedLine"
+  | "curvedArrow"
+  | "dashedArrow"
+  | "circle"
+  | "ellipse"
+  | "rect"
+  | "polygon"
   | "playerOur"
   | "playerOpp"
   | "ball"
   | "zone"
+  | "marker"
   | "text";
 
 export type TacticalVectorObject =
@@ -23,13 +31,52 @@ export type TacticalVectorObject =
     }
   | {
       id: string;
-      type: "arrow" | "line";
+      type: "arrow" | "line" | "dashedLine" | "curvedArrow" | "dashedArrow";
       color: string;
       strokeWidth: number;
       x1: number;
       y1: number;
       x2: number;
       y2: number;
+    }
+  | {
+      id: string;
+      type: "circle" | "ellipse";
+      cx: number;
+      cy: number;
+      rx: number;
+      ry: number;
+      color: string;
+      fill?: string;
+      opacity?: number;
+      strokeWidth?: number;
+    }
+  | {
+      id: string;
+      type: "rect";
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      color: string;
+      fill?: string;
+      opacity?: number;
+    }
+  | {
+      id: string;
+      type: "polygon";
+      points: Array<{ x: number; y: number }>;
+      color: string;
+      fill?: string;
+      opacity?: number;
+    }
+  | {
+      id: string;
+      type: "marker";
+      x: number;
+      y: number;
+      n: number;
+      color: string;
     }
   | {
       id: string;

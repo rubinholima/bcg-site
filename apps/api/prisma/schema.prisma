@@ -8919,6 +8919,20 @@ model AnalysisOpponentSetPiece {
   @@index([tenantId, opponentProfileId, kind])
 }
 
+model AnalysisCodeboardTemplate {
+  id          String    @id @default(cuid())
+  tenantId    String
+  ownerUserId String?
+  name        String
+  shared      Boolean   @default(false)
+  archivedAt  DateTime?
+  board       Json
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId, ownerUserId])
+}
+
 model AnalysisClipCollection {
   id                String   @id @default(cuid())
   tenantId          String

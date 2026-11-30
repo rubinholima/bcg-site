@@ -20,7 +20,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
 import { api } from "@/lib/api";
 import { analysisEventQueue } from "@/lib/analysis-event-queue";
 import {
@@ -45,7 +44,6 @@ import {
 } from "@/lib/performance-analysis-types";
 import { AnalysisTacticalDrawDialog } from "./AnalysisTacticalDrawDialog";
 import { AnalysisPitchMap } from "./AnalysisPitchMap";
-import { AnalysisPitchHeatmap } from "./AnalysisPitchHeatmap";
 import {
   AnalysisVideoTelestrationCanvas,
   AnalysisVideoTelestrationToolbar,
@@ -67,6 +65,11 @@ import {
   type StudioMode,
 } from "@/lib/analysis-studio-layout";
 import { virtualClipBounds } from "@/lib/analysis-virtual-clip";
+import { clipShouldStop, editClipBounds, filterStudioEvents, type EventFilter } from "@/lib/analysis-studio-completion";
+import { dragStudioDivider, toggleStudioPanel } from "@/lib/analysis-studio-layout";
+import { AnalysisStudioTools } from "./AnalysisStudioTools";
+import { AnalysisTacticalAnnotationBoard } from "./AnalysisTacticalAnnotationBoard";
+import { emptyTacticalDocument, type TacticalVectorDocument } from "@/lib/analysis-tactical-vector";
 
 type RosterPlayer = {
   id: string;
@@ -134,7 +137,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [roster, setRoster] = useState<RosterPlayer[]>([]);
   const [opponentRoster, setOpponentRoster] = useState<OpponentPlayer[]>([]);
   const [events, setEvents] = useState<AnalysisEventRow[]>([]);
-  const [metrics, setMetrics] = useState<TeamMetrics | null>(null);
+  const [, setMetrics] = useState<TeamMetrics | null>(null);
   const [possession, setPossession] = useState<{
     ourPossessionMs: number;
     opponentPossessionMs: number;
@@ -156,6 +159,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [queueTick, setQueueTick] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [studioLayout, setStudioLayout] = useState<StudioLayout>(DEFAULT_STUDIO_LAYOUT);
+  const [eventFilter, setEventFilter] = useState<EventFilter>({});
+  const [drawingDoc, setDrawingDoc] = useState<TacticalVectorDocument>(emptyTacticalDocument());
+  const clipEndRef = useRef<number | null>(null);
+  const [clipDraft, setClipDraft] = useState<{ eventId: string; startSec: string; endSec: string; clipId?: string } | null>(null);
+  const [clipMessage, setClipMessage] = useState("");
   const [videoTimeMs, setVideoTimeMs] = useState(0);
   const [listOutcome, setListOutcome] = useState("");
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -441,6 +449,62 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     if (el) el.currentTime = ms / 1000;
   }
 
+  function playEventClip(eventId: string) {
+    const ev = events.find((item) => item.id === eventId);
+    if (!ev) return;
+    const tag = detail?.tags.find((item) => item.id === ev.tagDefinitionId);
+    const bounds = virtualClipBounds(ev.startMs, tag?.autoClipPreMs ?? 8000, tag?.autoClipPostMs ?? 4000, activeVideo?.durationMs);
+    clipEndRef.current = bounds.endMs;
+    setClipDraft({ eventId, startSec: String(Math.round(bounds.startMs / 1000)), endSec: String(Math.round(bounds.endMs / 1000)) });
+    seekVideoMs(bounds.startMs);
+    const el = videoRef.current;
+    if (el) void el.play();
+  }
+
+  async function saveClipDraft() {
+    if (!clipDraft || !activeVideo?.id) return;
+    const edited = editClipBounds(
+      { startMs: 0, endMs: 1 },
+      { startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 },
+      activeVideo.durationMs,
+    );
+    if ("error" in edited) {
+      setClipMessage(edited.error);
+      return;
+    }
+    if (clipDraft.clipId) {
+      await api.patch(`/performance-analysis/clips/${clipDraft.clipId}`, edited);
+    } else {
+      const created = await api.post<{ id: string }>(`/performance-analysis/sessions/${sessionId}/clips`, {
+        videoSourceId: activeVideo.id,
+        title: "Clipe ajustado",
+        startMs: edited.startMs,
+        endMs: edited.endMs,
+        sourceEventId: clipDraft.eventId,
+        eventIds: [clipDraft.eventId],
+      });
+      setClipDraft((current) => (current ? { ...current, clipId: created.data.id } : current));
+    }
+    clipEndRef.current = edited.endMs;
+    setClipMessage("Limites do clipe salvos. O instante da tag não mudou.");
+  }
+
+  function startDrag(edge: "left" | "right" | "timeline" | "quadCol" | "quadRow", event: React.PointerEvent) {
+    event.preventDefault();
+    const start = edge === "timeline" || edge === "quadRow" ? event.clientY : event.clientX;
+    const origin = studioLayout;
+    const move = (ev: PointerEvent) => {
+      const delta = (edge === "timeline" || edge === "quadRow" ? ev.clientY : ev.clientX) - start;
+      setStudioLayout(dragStudioDivider(origin, edge, delta, { width: window.innerWidth, height: window.innerHeight }));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
   function toggleExpanded() {
     setExpanded((v) => !v);
     if (!expanded && workspaceRef.current?.requestFullscreen) {
@@ -618,9 +682,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         >
           Vídeo
         </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, leftWidth: Math.max(300, current.leftWidth - 48) }))}>Painel −</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, leftWidth: Math.min(720, current.leftWidth + 48) }))}>Painel +</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, collapsedTimeline: !current.collapsedTimeline }))}>Timeline</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "timeline"))}>Timeline</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout(DEFAULT_STUDIO_LAYOUT)}>
             Layout padrão
           </Button>
@@ -650,41 +712,59 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           gridTemplateColumns:
             studioLayout.maximized === "video"
               ? "minmax(0,1fr)"
-              : `${studioLayout.collapsedLeft ? 36 : studioLayout.leftWidth}px minmax(0,1fr) ${studioLayout.collapsedRight ? 36 : studioLayout.rightWidth}px`,
+              : `${studioLayout.collapsedLeft ? 36 : studioLayout.leftWidth}px 6px minmax(0,1fr) 6px ${studioLayout.collapsedRight ? 36 : studioLayout.rightWidth}px`,
           gridTemplateRows:
             studioLayout.collapsedTimeline || studioLayout.maximized === "video"
               ? "minmax(0,1fr)"
-              : `minmax(0,1fr) ${studioLayout.timelineHeight}px`,
+              : `minmax(0,1fr) 6px ${studioLayout.timelineHeight}px`,
         }}
       >
         {studioLayout.maximized !== "video" ? (
           <aside className="min-h-0 overflow-hidden border-r border-white/10">
             {studioLayout.mode === "stats" ? (
-              <div className="h-full space-y-2 overflow-y-auto p-2 text-xs">
-                <p className="font-semibold uppercase text-muted-foreground">Estatísticas</p>
-                {metrics ? (
-                  <div className="grid grid-cols-3 gap-1">
-                    <KpiCard label="Passes" value={`${metrics.passSuccess}/${metrics.passAttempts}`} />
-                    <KpiCard label="Finalizações" value={metrics.shots} />
-                    <KpiCard label="Gols" value={metrics.goals ?? 0} />
-                  </div>
-                ) : (
-                  <p className="text-muted-foreground">Sem eventos confirmados.</p>
-                )}
-                <AnalysisPitchHeatmap
-                  title="Mapa manual das ações"
-                  counts={events.reduce<Partial<Record<AnalysisPitchZoneKey, number>>>((acc, ev) => {
-                    if (!ev.fieldZoneKey) return acc;
-                    const key = ev.fieldZoneKey as AnalysisPitchZoneKey;
-                    acc[key] = (acc[key] ?? 0) + 1;
-                    return acc;
-                  }, {})}
-                />
-              </div>
+              <AnalysisStudioTools
+                tenantId={tenantId}
+                sessionId={sessionId}
+                tags={detail?.tags ?? []}
+                videoSourceId={activeVideo?.id}
+                events={events.map((ev) => ({
+                  id: ev.id,
+                  tagId: ev.tagDefinitionId,
+                  tagLabel: ev.tagDefinition?.label ?? "Tag",
+                  playerId: ev.playerId,
+                  playerName: ev.player?.name,
+                  outcome: ev.outcome,
+                  period: ev.matchPeriod,
+                  startMs: ev.startMs,
+                  fieldX: ev.fieldX,
+                  fieldY: ev.fieldY,
+                  fieldZoneKey: ev.fieldZoneKey,
+                }))}
+                onChanged={() => void reloadAll()}
+                onFilter={setEventFilter}
+                onPlay={playEventClip}
+              />
             ) : studioLayout.mode === "drawing" ? (
               <div className="h-full space-y-2 overflow-y-auto p-2">
                 <p className="text-xs font-semibold uppercase text-muted-foreground">Desenho</p>
                 <p className="text-xs text-muted-foreground">O traço fica sobre o quadro do vídeo e não altera o arquivo.</p>
+                <AnalysisTacticalAnnotationBoard value={drawingDoc} onChange={setDrawingDoc} />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    if (!activeVideo?.id) return;
+                    void api.post(`/performance-analysis/sessions/${sessionId}/video-annotations`, {
+                      videoSourceId: activeVideo.id,
+                      startMs: videoTimeMs,
+                      strokes: drawStrokes,
+                      vectorJson: drawingDoc,
+                      schemaVersion: 1,
+                    });
+                  }}
+                >
+                  Salvar desenho
+                </Button>
                 {streamPath && activeVideo?.id ? (
                   <AnalysisVideoTelestrationToolbar
                     sessionId={sessionId}
@@ -698,9 +778,19 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 ) : null}
               </div>
             ) : (
-              <div className="grid h-full min-h-0 grid-cols-2 grid-rows-2">
-                <section className="min-h-0 overflow-y-auto border-b border-r border-white/10 p-2">
-                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Tags</p>
+              <div
+                className="grid h-full min-h-0"
+                style={{
+                  gridTemplateColumns: `${studioLayout.quadCol}fr 6px ${1 - studioLayout.quadCol}fr`,
+                  gridTemplateRows: `${studioLayout.quadRow}fr 6px ${1 - studioLayout.quadRow}fr`,
+                  gridTemplateAreas: '"tags vdiv labels" "hdiv hdiv hdiv" "players vdiv pitch"',
+                }}
+              >
+                <div className="cursor-col-resize bg-white/15" style={{ gridArea: "vdiv" }} onPointerDown={(e) => startDrag("quadCol", e)} />
+                <div className="cursor-row-resize bg-white/15" style={{ gridArea: "hdiv" }} onPointerDown={(e) => startDrag("quadRow", e)} />
+                <section className="min-h-0 overflow-y-auto border-white/10 p-2" style={{ gridArea: "tags" }}>
+                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "tags"))}>Tags</button>
+                  {studioLayout.collapsedPanels.tags ? null : (
                   <div className={cn("grid gap-1", studioLayout.mode === "codeboard" ? "grid-cols-1" : "grid-cols-2")}>
                     {tagsByGroup.flatMap(([, tags]) => tags).map((tag) => (
                       <Button
@@ -717,9 +807,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                       </Button>
                     ))}
                   </div>
+                  )}
                 </section>
-                <section className="min-h-0 overflow-y-auto border-b border-white/10 p-2">
-                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Etiquetas</p>
+                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "labels" }}>
+                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "labels"))}>Etiquetas</button>
+                  {studioLayout.collapsedPanels.labels ? null : (
                   <div className="flex flex-wrap gap-1">
                     {Array.from(new Set(detail?.tags.flatMap((tag) => parseStringList(tag.qualifiers)) ?? [])).map((q) => (
                       <Button key={q} type="button" size="sm" variant={selectedQualifier === q ? "default" : "outline"} onClick={() => setSelectedQualifier(q)}>
@@ -732,29 +824,35 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                       </Button>
                     ))}
                   </div>
+                  )}
                 </section>
-                <section className="min-h-0 overflow-y-auto border-r border-white/10 p-2">
-                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Jogadores</p>
-                  <div className="mb-1 flex gap-1">
-                    <Button type="button" size="sm" variant={teamSide === "proprio" ? "default" : "outline"} onClick={() => setTeamSide("proprio")}>Nosso</Button>
-                    <Button type="button" size="sm" variant={teamSide === "adversario" ? "default" : "outline"} onClick={() => setTeamSide("adversario")}>Adv.</Button>
+                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "players" }}>
+                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "players"))}>Jogadores</button>
+                  {studioLayout.collapsedPanels.players ? null : (
+                  <div>
+                    <div className="mb-1 flex gap-1">
+                      <Button type="button" size="sm" variant={teamSide === "proprio" ? "default" : "outline"} onClick={() => setTeamSide("proprio")}>Nosso</Button>
+                      <Button type="button" size="sm" variant={teamSide === "adversario" ? "default" : "outline"} onClick={() => setTeamSide("adversario")}>Adv.</Button>
+                    </div>
+                    <Input value={teamSide === "proprio" ? playerSearch : opponentSearch} onChange={(e) => (teamSide === "proprio" ? setPlayerSearch(e.target.value) : setOpponentSearch(e.target.value))} placeholder="Buscar" className="mb-1 h-8 text-foreground" />
+                    <div className="space-y-1">
+                      {(teamSide === "proprio" ? filteredRoster : filteredOpponent).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={cn("block w-full rounded px-1 py-1 text-left text-xs", (teamSide === "proprio" ? selectedPlayerId : selectedOpponentPlayerId) === p.id && "bg-primary/20")}
+                          onClick={() => (teamSide === "proprio" ? setSelectedPlayerId(p.id) : setSelectedOpponentPlayerId(p.id))}
+                        >
+                          <span className="font-bold text-amber-300">{p.jerseyNumber ?? "—"}</span> {p.name}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <Input value={teamSide === "proprio" ? playerSearch : opponentSearch} onChange={(e) => (teamSide === "proprio" ? setPlayerSearch(e.target.value) : setOpponentSearch(e.target.value))} placeholder="Buscar" className="mb-1 h-8 text-foreground" />
-                  <div className="space-y-1">
-                    {(teamSide === "proprio" ? filteredRoster : filteredOpponent).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={cn("block w-full rounded px-1 py-1 text-left text-xs", (teamSide === "proprio" ? selectedPlayerId : selectedOpponentPlayerId) === p.id && "bg-primary/20")}
-                        onClick={() => (teamSide === "proprio" ? setSelectedPlayerId(p.id) : setSelectedOpponentPlayerId(p.id))}
-                      >
-                        <span className="font-bold text-amber-300">{p.jerseyNumber ?? "—"}</span> {p.name}
-                      </button>
-                    ))}
-                  </div>
+                  )}
                 </section>
-                <section className="min-h-0 overflow-y-auto p-2">
-                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Campo</p>
+                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "pitch" }}>
+                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "pitch"))}>Campo</button>
+                  {studioLayout.collapsedPanels.pitch ? null : (
                   <AnalysisPitchMap
                     className="max-w-none w-full"
                     points={events.filter((e) => e.fieldX != null && e.fieldY != null).slice(-12).map((e) => ({
@@ -774,10 +872,14 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                       setSelectedZone(resolvePitchZoneFromXY(x, y));
                     }}
                   />
+                  )}
                 </section>
               </div>
             )}
           </aside>
+        ) : null}
+        {studioLayout.maximized !== "video" ? (
+          <div className="cursor-col-resize bg-white/15" onPointerDown={(e) => startDrag("left", e)} />
         ) : null}
 
         <section className="relative min-h-0 min-w-0 bg-black">
@@ -790,7 +892,14 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 ref={videoRef}
                 src={streamPath}
                 className="h-full w-full"
-                onTimeUpdate={(e) => setVideoTimeMs(Math.round(e.currentTarget.currentTime * 1000))}
+                onTimeUpdate={(e) => {
+                  const ms = Math.round(e.currentTarget.currentTime * 1000);
+                  setVideoTimeMs(ms);
+                  if (clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
+                    e.currentTarget.pause();
+                    clipEndRef.current = null;
+                  }
+                }}
                 onRateChange={(e) => setPlaybackRate(e.currentTarget.playbackRate)}
               />
               <AnalysisVideoTelestrationCanvas
@@ -807,12 +916,16 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           )}
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
             <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause}>Play</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => { clipEndRef.current = null; }}>Contínuo</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
             <span className="rounded bg-black/70 px-2 py-1 text-xs text-white">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
           </div>
         </section>
 
+        {studioLayout.maximized !== "video" ? (
+          <div className="cursor-col-resize bg-white/15" onPointerDown={(e) => startDrag("right", e)} />
+        ) : null}
         {studioLayout.maximized !== "video" ? (
           <aside className="min-h-0 overflow-y-auto border-l border-white/10 p-2">
             <p className="mb-2 text-[10px] font-semibold uppercase text-muted-foreground">Eventos / clipes</p>
@@ -823,8 +936,36 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 </Button>
               ))}
             </div>
+            <Input value={eventFilter.text ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, text: e.target.value }))} placeholder="Buscar evento" className="mb-2 h-8 text-foreground" />
+            {clipDraft ? (
+              <div className="mb-2 space-y-1">
+                <div className="flex gap-1">
+                  <Input value={clipDraft.startSec} onChange={(e) => setClipDraft({ ...clipDraft, startSec: e.target.value })} className="h-8 text-foreground" />
+                  <Input value={clipDraft.endSec} onChange={(e) => setClipDraft({ ...clipDraft, endSec: e.target.value })} className="h-8 text-foreground" />
+                </div>
+                <div className="flex gap-1">
+                  <Button type="button" size="sm" onClick={() => void saveClipDraft()}>Salvar clipe</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => { setClipDraft(null); clipEndRef.current = null; }}>Cancelar</Button>
+                </div>
+                {clipMessage ? <p className="text-[10px] text-amber-200">{clipMessage}</p> : null}
+              </div>
+            ) : null}
             {tagsByGroup.map(([group, tags]) => {
-              const rows = events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId) && (!listOutcome || ev.outcome === listOutcome));
+              const rows = filterStudioEvents(
+                events.map((ev) => ({
+                  id: ev.id,
+                  tagId: ev.tagDefinitionId,
+                  tagLabel: ev.tagDefinition?.label ?? "",
+                  playerId: ev.playerId,
+                  playerName: ev.player?.name,
+                  outcome: ev.outcome,
+                  period: ev.matchPeriod,
+                  startMs: ev.startMs,
+                  fieldX: ev.fieldX,
+                  fieldY: ev.fieldY,
+                })),
+                { ...eventFilter, outcome: listOutcome || eventFilter.outcome },
+              ).filter((ev) => tags.some((tag) => tag.id === ev.tagId));
               if (!rows.length) return null;
               return (
                 <div key={group} className="mb-2">
@@ -834,18 +975,9 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                       key={ev.id}
                       type="button"
                       className="block w-full truncate rounded px-1 py-1 text-left text-xs hover:bg-white/5"
-                      onClick={() => {
-                        const tag = detail?.tags.find((item) => item.id === ev.tagDefinitionId);
-                        const bounds = virtualClipBounds(
-                          ev.startMs,
-                          tag?.autoClipPreMs ?? 8000,
-                          tag?.autoClipPostMs ?? 4000,
-                          activeVideo?.durationMs,
-                        );
-                        seekVideoMs(bounds.startMs);
-                      }}
+                      onClick={() => playEventClip(ev.id)}
                     >
-                      {ev.tagDefinition?.label} · {formatClockDisplay(Math.floor(ev.startMs / 1000))}
+                      {ev.tagLabel} · {formatClockDisplay(Math.floor(ev.startMs / 1000))}
                     </button>
                   ))}
                 </div>
@@ -855,9 +987,16 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         ) : null}
 
         {!studioLayout.collapsedTimeline && studioLayout.maximized !== "video" ? (
-          <div className="col-span-3 min-h-0 overflow-x-auto border-t border-white/10 bg-[#0b1220] p-2">
+          <div className="col-span-5 cursor-row-resize bg-white/15" onPointerDown={(e) => startDrag("timeline", e)} />
+        ) : null}
+        {!studioLayout.collapsedTimeline && studioLayout.maximized !== "video" ? (
+          <div className="col-span-5 min-h-0 overflow-x-auto border-t border-white/10 bg-[#0b1220] p-2">
+            <div className="mb-1 flex gap-1">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.max(1, current.timelineZoom - 0.5) }))}>−</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.min(4, current.timelineZoom + 0.5) }))}>+</Button>
+            </div>
             {tagsByGroup.slice(0, 6).map(([group, tags]) => {
-              const span = Math.max(activeVideo?.durationMs ?? 0, videoTimeMs, 1);
+              const span = Math.max(activeVideo?.durationMs ?? 0, videoTimeMs, 1) / studioLayout.timelineZoom;
               return (
                 <div key={group} className="relative mb-1 h-6">
                   <span className="absolute left-0 z-10 w-24 truncate bg-[#0b1220] pr-1 text-[10px] text-muted-foreground">{group}</span>
@@ -871,7 +1010,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                         width: "2.5rem",
                         background: detail?.tags.find((tag) => tag.id === ev.tagDefinitionId)?.color || "#7c3aed",
                       }}
-                      onClick={() => seekVideoMs(ev.startMs)}
+                      onClick={() => playEventClip(ev.id)}
                     />
                   ))}
                   <span className="absolute top-0 h-full w-px bg-amber-300" style={{ left: `calc(6rem + ${(videoTimeMs / span) * 70}%)` }} />

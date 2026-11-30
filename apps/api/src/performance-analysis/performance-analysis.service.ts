@@ -33,6 +33,7 @@ import {
   type LiveClockState,
 } from './performance-analysis-live-clock.util';
 import { virtualClipBounds } from './analysis-virtual-clip.util';
+import { normalizeTenantAnalysisTags } from './performance-analysis-tag-normalization.util';
 import {
   type AnalysisPitchZoneKey,
   isValidPitchZoneKey,
@@ -1239,6 +1240,7 @@ export class PerformanceAnalysisService {
       notes?: string | null;
       eventIds?: string[];
       playerIds?: string[];
+      sourceEventId?: string | null;
       authorUserId?: string | null;
     },
     allowedTenantIds: string[] | null,
@@ -1264,6 +1266,7 @@ export class PerformanceAnalysisService {
         startMs: dto.startMs,
         endMs: dto.endMs,
         notes: dto.notes?.trim() || null,
+        sourceEventId: dto.sourceEventId ?? null,
         authorUserId: dto.authorUserId ?? null,
       },
     });
@@ -1583,5 +1586,164 @@ export class PerformanceAnalysisService {
     this.access.assertTenant(allowedTenantIds, row.tenantId);
     await this.prisma.analysisVideoAnnotation.delete({ where: { id } });
     return { ok: true };
+  }
+
+  async listCodeboardTemplates(tenantId: string, userId: string, allowedTenantIds: string[] | null) {
+    this.access.assertTenant(allowedTenantIds, tenantId);
+    return this.prisma.analysisCodeboardTemplate.findMany({
+      where: {
+        tenantId,
+        archivedAt: null,
+        OR: [{ ownerUserId: userId }, { shared: true }],
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+
+  async saveCodeboardTemplate(
+    tenantId: string,
+    userId: string,
+    body: { id?: string; name: string; board: unknown; shared?: boolean },
+    allowedTenantIds: string[] | null,
+  ) {
+    this.access.assertTenant(allowedTenantIds, tenantId);
+    const name = body.name?.trim();
+    if (!name) throw new BadRequestException('Nome do modelo é obrigatório.');
+    if (body.id) {
+      const row = await this.prisma.analysisCodeboardTemplate.findFirst({
+        where: { id: body.id, tenantId },
+      });
+      if (!row) throw new NotFoundException('Modelo não encontrado.');
+      if (row.ownerUserId && row.ownerUserId !== userId) {
+        throw new BadRequestException('Este modelo pertence a outro analista.');
+      }
+      return this.prisma.analysisCodeboardTemplate.update({
+        where: { id: row.id },
+        data: { name, board: body.board as object, shared: Boolean(body.shared) },
+      });
+    }
+    return this.prisma.analysisCodeboardTemplate.create({
+      data: {
+        tenantId,
+        ownerUserId: userId,
+        name,
+        shared: Boolean(body.shared),
+        board: body.board as object,
+      },
+    });
+  }
+
+  async archiveCodeboardTemplate(id: string, userId: string, allowedTenantIds: string[] | null) {
+    const row = await this.prisma.analysisCodeboardTemplate.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Modelo não encontrado.');
+    this.access.assertTenant(allowedTenantIds, row.tenantId);
+    if (row.ownerUserId && row.ownerUserId !== userId) {
+      throw new BadRequestException('Este modelo pertence a outro analista.');
+    }
+    return this.prisma.analysisCodeboardTemplate.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
+  }
+
+  async listSessionCollections(sessionId: string, allowedTenantIds: string[] | null) {
+    const session = await this.access.loadSession(sessionId, allowedTenantIds);
+    return this.prisma.analysisClipCollection.findMany({
+      where: { analysisSessionId: session.id, tenantId: session.tenantId },
+      include: { items: { orderBy: { sortOrder: 'asc' }, include: { clip: true } } },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+
+  async createSessionCollection(
+    sessionId: string,
+    title: string,
+    allowedTenantIds: string[] | null,
+  ) {
+    const session = await this.access.loadSession(sessionId, allowedTenantIds);
+    const name = title?.trim();
+    if (!name) throw new BadRequestException('Nome da coleção é obrigatório.');
+    return this.prisma.analysisClipCollection.create({
+      data: { tenantId: session.tenantId, analysisSessionId: session.id, title: name },
+    });
+  }
+
+  async addClipToCollection(
+    collectionId: string,
+    clipId: string,
+    allowedTenantIds: string[] | null,
+  ) {
+    const collection = await this.prisma.analysisClipCollection.findUnique({ where: { id: collectionId } });
+    if (!collection) throw new NotFoundException('Coleção não encontrada.');
+    this.access.assertTenant(allowedTenantIds, collection.tenantId);
+    const clip = await this.prisma.analysisClip.findFirst({
+      where: { id: clipId, tenantId: collection.tenantId },
+    });
+    if (!clip) throw new BadRequestException('Clip inválido para esta coleção.');
+    const last = await this.prisma.analysisClipCollectionItem.findFirst({
+      where: { collectionId },
+      orderBy: { sortOrder: 'desc' },
+    });
+    return this.prisma.analysisClipCollectionItem.upsert({
+      where: { collectionId_clipId: { collectionId, clipId } },
+      create: { collectionId, clipId, groupKey: 'geral', sortOrder: (last?.sortOrder ?? 0) + 1 },
+      update: {},
+    });
+  }
+
+  async exportSessionCsv(sessionId: string, allowedTenantIds: string[] | null) {
+    const session = await this.access.loadSession(sessionId, allowedTenantIds);
+    const events = await this.prisma.analysisEvent.findMany({
+      where: { analysisSessionId: session.id, tenantId: session.tenantId },
+      include: { tagDefinition: true, player: { select: { name: true } } },
+      orderBy: { startMs: 'asc' },
+      take: 2000,
+    });
+    const clips = await this.prisma.analysisClip.findMany({
+      where: { analysisSessionId: session.id },
+      select: { sourceEventId: true, startMs: true, endMs: true },
+    });
+    const byEvent = new Map(clips.filter((clip) => clip.sourceEventId).map((clip) => [clip.sourceEventId as string, clip]));
+    const header = ['evento', 'tag', 'inicio_ms', 'clipe_inicio', 'clipe_fim', 'jogador', 'resultado', 'etiqueta', 'periodo', 'x', 'y'];
+    const lines = events.map((event) => {
+      const clip = byEvent.get(event.id);
+      return [
+        event.id,
+        event.tagDefinition?.label ?? '',
+        event.startMs,
+        clip?.startMs ?? '',
+        clip?.endMs ?? '',
+        event.player?.name ?? '',
+        event.outcome ?? '',
+        event.eventQualifier ?? '',
+        event.matchPeriod ?? '',
+        event.fieldX ?? '',
+        event.fieldY ?? '',
+      ].join(';');
+    });
+    return [header.join(';'), ...lines].join('\n');
+  }
+
+  async exportSessionPdf(sessionId: string, allowedTenantIds: string[] | null) {
+    const session = await this.access.loadSession(sessionId, allowedTenantIds);
+    const events = await this.prisma.analysisEvent.findMany({
+      where: { analysisSessionId: session.id, tenantId: session.tenantId },
+      include: { tagDefinition: true, player: { select: { name: true } } },
+      orderBy: { startMs: 'asc' },
+      take: 80,
+    });
+    const { PDFDocument, StandardFonts } = await import('pdf-lib');
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([595, 842]);
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const plain = (value: string) =>
+      value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '').slice(0, 90);
+    page.drawText(plain(`Analise ${session.title}`), { x: 40, y: 800, size: 16, font });
+    page.drawText(`Eventos: ${events.length}`, { x: 40, y: 776, size: 11, font });
+    events.slice(0, 36).forEach((event, index) => {
+      const line = plain(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''}`);
+      page.drawText(line, { x: 40, y: 750 - index * 16, size: 9, font });
+    });
+    return Buffer.from(await pdf.save());
   }
 }
