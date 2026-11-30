@@ -76,68 +76,68 @@ export class AthleteContractsController {
   }
 
   @Get('players/:playerId/athlete-contract-hub')
-  hub(@Req() req: Request & { user: CognitoJwtPayload }, @Param('playerId') playerId: string) {
-    return this.service.getContractHub(playerId, req.user, null);
+  async hub(@Req() req: Request & { user: CognitoJwtPayload }, @Param('playerId') playerId: string) {
+    return this.service.getContractHub(playerId, req.user, await this.allowed(req));
   }
 
   @Post('players/:playerId/athlete-contracts')
-  createContract(
+  async createContract(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.createContract(playerId, req.user, null, body);
+    return this.service.createContract(playerId, req.user, await this.allowed(req), body);
   }
 
   @Post('players/:playerId/athlete-contracts/legacy')
-  createLegacy(
+  async createLegacy(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.createLegacyContract(playerId, req.user, null, body);
+    return this.service.createLegacyContract(playerId, req.user, await this.allowed(req), body);
   }
 
   @Patch('players/:playerId/athlete-contracts/:contractId')
-  updateContract(
+  async updateContract(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Param('contractId') contractId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.updateContract(playerId, contractId, req.user, null, body);
+    return this.service.updateContract(playerId, contractId, req.user, await this.allowed(req), body);
   }
 
   @Post('players/:playerId/athlete-evaluation')
-  upsertEvaluation(
+  async upsertEvaluation(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.upsertEvaluation(playerId, req.user, null, body);
+    return this.service.upsertEvaluation(playerId, req.user, await this.allowed(req), body);
   }
 
   @Post('players/:playerId/athlete-federative')
-  upsertFederative(
+  async upsertFederative(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.upsertFederative(playerId, req.user, null, body);
+    return this.service.upsertFederative(playerId, req.user, await this.allowed(req), body);
   }
 
   @Post('players/:playerId/athlete-professionalization')
-  startProfessionalization(
+  async startProfessionalization(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.startProfessionalization(playerId, req.user, null, body);
+    return this.service.startProfessionalization(playerId, req.user, await this.allowed(req), body);
   }
 
   @Get('players/:playerId/contractual-dossier')
-  dossier(@Req() req: Request & { user: CognitoJwtPayload }, @Param('playerId') playerId: string) {
-    return this.service.getContractualDossier(playerId, req.user, null);
+  async dossier(@Req() req: Request & { user: CognitoJwtPayload }, @Param('playerId') playerId: string) {
+    return this.service.getContractualDossier(playerId, req.user, await this.allowed(req));
   }
 
   @Get('players/:playerId/contractual-dossier/pdf')
@@ -145,7 +145,7 @@ export class AthleteContractsController {
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
   ) {
-    const { pdf, filename } = await this.service.getContractualDossierPdf(playerId, req.user, null);
+    const { pdf, filename } = await this.service.getContractualDossierPdf(playerId, req.user, await this.allowed(req));
     return new StreamableFile(pdf, {
       type: 'application/pdf',
       disposition: `inline; filename="${filename.replace(/"/g, '')}"`,
@@ -154,7 +154,7 @@ export class AthleteContractsController {
 
   @Post('players/:playerId/athlete-contract-documents')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024 } }))
-  uploadDocument(
+  async uploadDocument(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype?: string } | undefined,
@@ -171,7 +171,7 @@ export class AthleteContractsController {
       expirationDate?: string;
     },
   ) {
-    return this.service.uploadHubDocument(playerId, req.user, null, file as never, body);
+    return this.service.uploadHubDocument(playerId, req.user, await this.allowed(req), file as never, body);
   }
 
   @Get('players/:playerId/athlete-contract-documents/:attachmentId/file')
@@ -184,7 +184,7 @@ export class AthleteContractsController {
       playerId,
       attachmentId,
       req.user,
-      null,
+      await this.allowed(req),
     );
     return new StreamableFile(buffer, {
       type: 'application/pdf',
@@ -193,31 +193,31 @@ export class AthleteContractsController {
   }
 
   @Post('players/:playerId/athlete-contract-finance-links')
-  financeLink(
+  async financeLink(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.createFinanceLink(playerId, req.user, null, body);
+    return this.service.createFinanceLink(playerId, req.user, await this.allowed(req), body);
   }
 
   @Patch('players/:playerId/athlete-contract-finance-links/:linkId')
-  updateFinanceLink(
+  async updateFinanceLink(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Param('linkId') linkId: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return this.service.updateFinanceLink(playerId, linkId, req.user, null, body);
+    return this.service.updateFinanceLink(playerId, linkId, req.user, await this.allowed(req), body);
   }
 
   @Delete('players/:playerId/athlete-contract-finance-links/:linkId')
-  deleteFinanceLink(
+  async deleteFinanceLink(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('playerId') playerId: string,
     @Param('linkId') linkId: string,
   ) {
-    return this.service.deleteFinanceLink(playerId, linkId, req.user, null);
+    return this.service.deleteFinanceLink(playerId, linkId, req.user, await this.allowed(req));
   }
 
   @Post('tenants/:tenantId/athlete-contracts/report')

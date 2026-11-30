@@ -251,7 +251,7 @@ export function PlayerAthleteContractsPanel({
   function openCreate(hist = false) {
     resetForm();
     setHistoric(hist);
-    if (hist) setStatus("ARCHIVED");
+    setStatus(hist ? "ACTIVE" : "DRAFT");
     setOpen(true);
   }
 
@@ -311,6 +311,14 @@ export function PlayerAthleteContractsPanel({
   }
 
   async function submitContract() {
+    if (saving) return;
+    if (!contractTypeId || !startDate || !endDate) {
+      setFeedback({
+        title: "Contrato",
+        message: "Informe o tipo de contrato e as datas de início e fim.",
+      });
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -343,21 +351,10 @@ export function PlayerAthleteContractsPanel({
       if (editId) {
         await api.patch(`/players/${playerId}/athlete-contracts/${editId}`, payload);
       } else if (historic) {
-        let attachmentId: string | undefined;
-        const file = fileRef.current?.files?.[0];
-        if (file) {
-          const fd = new FormData();
-          fd.append("file", file);
-          fd.append("category", "CONTRACTUAL");
-          fd.append("documentType", "contrato_historico");
-          fd.append("description", notes.trim() || "Contrato já assinado");
-          const uploaded = await uploadAthleteContractDocument(playerId, fd);
-          attachmentId = uploaded.id;
-        }
         const res = await api.post<{ id: string }>(`/players/${playerId}/athlete-contracts/legacy`, {
           ...payload,
-          legacySourceLabel: file ? "arquivo_digital" : "registro_manual",
-          attachmentId,
+          status: "ACTIVE",
+          legacySourceLabel: fileRef.current?.files?.[0] ? "arquivo_digital" : "registro_manual",
         });
         contractId = res.data.id;
       } else {
@@ -366,7 +363,7 @@ export function PlayerAthleteContractsPanel({
       }
 
       const file = fileRef.current?.files?.[0];
-      if (file && contractId && !historic) {
+      if (file && contractId) {
         const fd = new FormData();
         fd.append("file", file);
         fd.append("category", "CONTRACTUAL");
@@ -525,6 +522,22 @@ export function PlayerAthleteContractsPanel({
                         </option>
                       ))}
                     </NativeSelect>
+                    {activeTypes.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        Nenhum tipo de contrato configurado.
+                        {canManageTypes ? (
+                          <>
+                            {" "}
+                            <a
+                              className="underline"
+                              href={`/dashboard/relatorios/futebol/contratos-atletas/tipos?tenantId=${tenantId}`}
+                            >
+                              Configurar tipos
+                            </a>
+                          </>
+                        ) : null}
+                      </p>
+                    ) : null}
                     {canManageTypes ? (
                       <Button
                         type="button"

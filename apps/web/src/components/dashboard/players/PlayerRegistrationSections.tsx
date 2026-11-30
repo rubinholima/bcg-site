@@ -39,7 +39,7 @@ import { BRAZIL_BANK_SUGGESTIONS, normalizeBankName } from "@/lib/brazil-banks";
 import { formatDateDayMonYear } from "@/lib/format-date";
 import { ExpandableSection, FormGrid, RequiredMark, SectionDivider } from "./ExpandableSection";
 import { PlayerDocumentsSection } from "./PlayerDocumentsSection";
-import { PlayerAthleteContractHub } from "./PlayerAthleteContractHub";
+import { PlayerAdmissionStatusStrip, PlayerAthleteContractHub } from "./PlayerAthleteContractHub";
 import { PlayerCategoryHistorySection } from "./PlayerCategoryHistorySection";
 import { PlayerLoanSection } from "./PlayerLoanSection";
 import { PlayerTravelTab } from "./PlayerTravelTab";
@@ -1046,6 +1046,7 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
               onChange={(e) => onProfileChange(patchProfile(profile, "sports", { cbf: e.target.value || undefined }))}
             />
           </div>
+          <PlayerAdmissionStatusStrip playerId={playerId} cbf={sports.cbf} />
           <div className="space-y-2">
             <Label>Registro fed. local</Label>
             <Input

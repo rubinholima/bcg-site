@@ -28,6 +28,7 @@ import { FootballAgendaBirthdaysService } from '../futebol-agenda/football-agend
 import { FutebolAgendaService } from '../futebol-agenda/futebol-agenda.service';
 import { validatePlayerContacts, parseRegistrationProfile } from '../assistencia-social/social-pedagogy.util';
 import { SocialPedagogyCasesService } from '../assistencia-social/social-pedagogy-cases.service';
+import { contractExecutionPercent, formatCalendarDate } from '../athlete-contracts/calendar-date.util';
 import { resolveRegistrationDocumentMeta } from './player-registration-document.util';
 import {
   buildPlayerMatchAvailabilityInput,
@@ -802,14 +803,14 @@ export class PlayersService {
     if (!Array.isArray(rows) || rows.length === 0) return [];
 
     return rows.map((c) => {
-      const start = c.initialDate ? new Date(`${c.initialDate}T12:00:00`) : null;
-      const end = c.finalDate ? new Date(`${c.finalDate}T12:00:00`) : null;
+      const start = c.initialDate ?? null;
+      const end = c.finalDate ?? null;
       return {
         id: c.externalId ?? `beatscode-contract-${c.beatscodeId}`,
         source: 'beatscode' as const,
         displayId: c.number ?? String(c.beatscodeId),
-        startDate: start && !Number.isNaN(start.getTime()) ? start.toISOString() : null,
-        endDate: end && !Number.isNaN(end.getTime()) ? end.toISOString() : null,
+        startDate: start,
+        endDate: end,
         economicRightsClub: tenantName,
         status: c.statusLabel ?? c.status,
         contractType: c.contractTypeName ?? 'Contrato',
@@ -892,9 +893,16 @@ export class PlayersService {
   }
 
   private executionPercent(
-    startDate: Date | null | undefined,
-    endDate: Date | null | undefined,
+    startDate: Date | string | null | undefined,
+    endDate: Date | string | null | undefined,
   ): number | null {
+    if (typeof startDate === 'string' || typeof endDate === 'string') {
+      return contractExecutionPercent(
+        formatCalendarDate(startDate ?? null),
+        formatCalendarDate(endDate ?? null),
+        'ACTIVE',
+      );
+    }
     if (!startDate || !endDate) return null;
     const start = startDate.getTime();
     const end = endDate.getTime();

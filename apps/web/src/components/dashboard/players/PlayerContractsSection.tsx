@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
+import { athleteContractDocumentFileUrl } from "@/lib/athlete-contract-hub";
 import {
   formatContractDate,
   type PlayerContractRow,
@@ -34,6 +35,18 @@ interface PlayerContractsSectionProps {
   onProfileChange: (next: PlayerRegistrationProfile) => void;
   canAccessJuridico: boolean;
   canAccessRh: boolean;
+}
+
+function contractStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    DRAFT: "Rascunho",
+    ACTIVE: "Ativo",
+    PENDING_SIGNATURE: "Aguardando assinatura",
+    EXPIRING: "Vencendo",
+    ARCHIVED: "Arquivado",
+    TERMINATED: "Encerrado",
+  };
+  return labels[status] ?? status;
 }
 
 function ExecutionRing({ percent }: { percent: number | null }) {
@@ -126,26 +139,28 @@ export function PlayerContractsSection({
   };
 
   const canViewContractPdf = (row: PlayerContractRow) =>
-    Boolean(row.juridicoDocumentId?.trim());
+    Boolean(row.juridicoDocumentId?.trim() || row.signedAttachmentId?.trim());
 
   const handleViewContract = async (row: PlayerContractRow) => {
     const docId = row.juridicoDocumentId?.trim();
-    if (!docId) return;
+    const attachmentId = row.signedAttachmentId?.trim();
+    if (!docId && !attachmentId) return;
     setOpeningPdfId(row.id);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/players/${playerId}/contract-documents/${docId}/file`, {
-        credentials: "include",
-      });
+      const endpoint = docId
+        ? `/api/players/${playerId}/contract-documents/${docId}/file`
+        : athleteContractDocumentFileUrl(playerId, attachmentId!);
+      const res = await fetch(endpoint, { credentials: "include" });
       if (!res.ok) {
-        throw new Error("Não foi possível abrir o PDF do contrato.");
+        throw new Error("Não foi possível abrir o documento do contrato.");
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener,noreferrer");
       window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Erro ao abrir PDF do contrato.");
+      setLoadError(err instanceof Error ? err.message : "Erro ao abrir o documento do contrato.");
     } finally {
       setOpeningPdfId(null);
     }
@@ -310,7 +325,7 @@ export function PlayerContractsSection({
                           {formatContractDate(row.endDate)}
                         </TableCell>
                         <TableCell>{row.economicRightsClub?.trim() || "—"}</TableCell>
-                        <TableCell>{row.status}</TableCell>
+                        <TableCell>{contractStatusLabel(row.status)}</TableCell>
                         <TableCell>{row.contractType}</TableCell>
                         <TableCell>{row.destinationClub?.trim() || "—"}</TableCell>
                         <TableCell>
@@ -324,8 +339,8 @@ export function PlayerContractsSection({
                               size="icon"
                               title={
                                 canViewContractPdf(row)
-                                  ? "Visualizar PDF do contrato"
-                                  : "PDF ainda não disponível"
+                                  ? "Visualizar documento assinado"
+                                  : "Documento assinado ainda não disponível"
                               }
                               disabled={!canViewContractPdf(row) || openingPdfId === row.id}
                               onClick={() => void handleViewContract(row)}

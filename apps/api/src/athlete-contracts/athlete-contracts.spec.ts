@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { validateParticipationPercentages } from './athlete-contract-participation.util';
 import {
   computeContractStatusHint,
@@ -142,5 +144,36 @@ describe('Athlete contracts (PROMPT 038)', () => {
     expect(applyExpirationPreset('expired', end, 'ACTIVE', ref)).toBe(true);
     expect(applyExpirationPreset('awaiting_signature', end, 'PENDING_SIGNATURE', ref)).toBe(true);
     expect(applyExpirationPreset('awaiting_signature', end, 'ACTIVE', ref)).toBe(false);
+  });
+
+  it('financeiro não libera gestão de contrato de futebol', () => {
+    const finance = resolveAthleteContractAccess('editor', ['financeiro']);
+    expect(finance.canViewFinancial).toBe(true);
+    expect(finance.canManage).toBe(false);
+    expect(finance.canView).toBe(false);
+    const football = resolveAthleteContractAccess('editor', ['futebol']);
+    expect(football.canViewFinancial).toBe(false);
+    expect(football.canManage).toBe(true);
+    expect(resolveAthleteContractAccess('super_admin', []).canViewFinancial).toBe(true);
+    expect(resolveAthleteContractAccess('editor', ['marketing']).canViewFinancial).toBe(false);
+  });
+
+  it('avaliação e federação não criam contrato', () => {
+    const src = readFileSync(join(__dirname, 'athlete-contracts.service.ts'), 'utf8');
+    const evaluation = src.slice(src.indexOf('async upsertEvaluation'), src.indexOf('async upsertFederative'));
+    const federation = src.slice(src.indexOf('async upsertFederative'), src.indexOf('async startProfessionalization'));
+    expect(evaluation).not.toContain('athleteContract.create');
+    expect(federation).not.toContain('athleteContract.create');
+    expect(evaluation).toContain('Não cria contrato');
+    expect(federation).toContain('Não cria contrato');
+  });
+
+  it('criação de contrato exige tipo e vigência e isola o tenant', () => {
+    const src = readFileSync(join(__dirname, 'athlete-contracts.service.ts'), 'utf8');
+    expect(src).toContain('Informe o tipo de contrato e as datas de início e fim');
+    expect(src).toContain('Já existe um contrato deste tipo com a mesma vigência');
+    const controller = readFileSync(join(__dirname, 'athlete-contracts.controller.ts'), 'utf8');
+    expect(controller).toContain('await this.allowed(req)');
+    expect(controller).not.toContain('req.user, null');
   });
 });

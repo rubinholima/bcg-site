@@ -32,6 +32,11 @@ import {
   resolveAlertDays,
 } from './athlete-contract-expiration.util';
 import { validateParticipationPercentages } from './athlete-contract-participation.util';
+import {
+  contractExecutionPercent,
+  formatCalendarDate,
+  parseCalendarDate,
+} from './calendar-date.util';
 
 @Injectable()
 export class AthleteContractsService {
@@ -248,7 +253,7 @@ export class AthleteContractsService {
       primaryContractId: primary?.id ?? null,
       primaryContractType: primary?.contractType?.name ?? null,
       primaryStatus: primary ? computeContractStatusHint(primary.status, primary.endDate) : null,
-      startDate: primary?.startDate?.toISOString().slice(0, 10) ?? null,
+      startDate: formatCalendarDate(primary?.startDate) ?? null,
       endDate: primary?.endDate?.toISOString().slice(0, 10) ?? null,
       daysUntilExpiry: daysLeft,
       signatureStatus: primary?.signatureStatus ?? null,
@@ -312,16 +317,31 @@ export class AthleteContractsService {
     );
     if (!validated.ok) throw new BadRequestException(validated.message);
 
+    const contractTypeId = typeof body.contractTypeId === 'string' ? body.contractTypeId.trim() : '';
+    const startDate = parseCalendarDate(body.startDate);
+    const endDate = parseCalendarDate(body.endDate);
+    if (!contractTypeId || !startDate || !endDate) {
+      throw new BadRequestException(
+        'Informe o tipo de contrato e as datas de início e fim. Avaliação ou federação não criam contrato.',
+      );
+    }
+    const duplicate = await this.prisma.athleteContract.findFirst({
+      where: { playerId, contractTypeId, startDate, endDate, status: { notIn: ['TERMINATED'] } },
+    });
+    if (duplicate) {
+      throw new BadRequestException('Já existe um contrato deste tipo com a mesma vigência para o atleta.');
+    }
+
     const parties = Array.isArray(body.parties) ? body.parties : [];
     const contract = await this.prisma.athleteContract.create({
       data: {
         tenantId: player.tenantId,
         playerId,
-        contractTypeId: typeof body.contractTypeId === 'string' ? body.contractTypeId : null,
+        contractTypeId,
         status: typeof body.status === 'string' ? body.status : 'DRAFT',
-        startDate: body.startDate ? new Date(String(body.startDate)) : null,
-        endDate: body.endDate ? new Date(String(body.endDate)) : null,
-        terminationDate: body.terminationDate ? new Date(String(body.terminationDate)) : null,
+        startDate,
+        endDate,
+        terminationDate: parseCalendarDate(body.terminationDate),
         clubName: typeof body.clubName === 'string' ? body.clubName : player.tenant.name,
         originClubName: typeof body.originClubName === 'string' ? body.originClubName : null,
         destinationClubName: typeof body.destinationClubName === 'string' ? body.destinationClubName : null,
@@ -424,13 +444,13 @@ export class AthleteContractsService {
     }
     if (typeof body.status === 'string') data.status = body.status;
     if (body.startDate !== undefined) {
-      data.startDate = body.startDate ? new Date(String(body.startDate)) : null;
+      data.startDate = parseCalendarDate(body.startDate);
     }
     if (body.endDate !== undefined) {
-      data.endDate = body.endDate ? new Date(String(body.endDate)) : null;
+      data.endDate = parseCalendarDate(body.endDate);
     }
     if (body.terminationDate !== undefined) {
-      data.terminationDate = body.terminationDate ? new Date(String(body.terminationDate)) : null;
+      data.terminationDate = parseCalendarDate(body.terminationDate);
     }
     if (typeof body.clubName === 'string') data.clubName = body.clubName;
     if (body.originClubName !== undefined) {
@@ -522,15 +542,30 @@ export class AthleteContractsService {
       if (!validated.ok) throw new BadRequestException(validated.message);
     }
 
+    const contractTypeId = typeof body.contractTypeId === 'string' ? body.contractTypeId.trim() : '';
+    const startDate = parseCalendarDate(body.startDate);
+    const endDate = parseCalendarDate(body.endDate);
+    if (!contractTypeId || !startDate || !endDate) {
+      throw new BadRequestException(
+        'Para registrar um contrato já assinado, informe o tipo e as datas de vigência.',
+      );
+    }
+    const duplicate = await this.prisma.athleteContract.findFirst({
+      where: { playerId, contractTypeId, startDate, endDate, status: { notIn: ['TERMINATED'] } },
+    });
+    if (duplicate) {
+      throw new BadRequestException('Já existe um contrato deste tipo com a mesma vigência para o atleta.');
+    }
+
     const contract = await this.prisma.athleteContract.create({
       data: {
         tenantId: player.tenantId,
         playerId,
-        contractTypeId: typeof body.contractTypeId === 'string' ? body.contractTypeId : null,
-        status: typeof body.status === 'string' ? body.status : 'ARCHIVED',
-        startDate: body.startDate ? new Date(String(body.startDate)) : null,
-        endDate: body.endDate ? new Date(String(body.endDate)) : null,
-        terminationDate: body.terminationDate ? new Date(String(body.terminationDate)) : null,
+        contractTypeId,
+        status: typeof body.status === 'string' && body.status !== 'ARCHIVED' ? body.status : 'ACTIVE',
+        startDate,
+        endDate,
+        terminationDate: parseCalendarDate(body.terminationDate),
         clubName: typeof body.clubName === 'string' ? body.clubName : player.tenant.name,
         originClubName: typeof body.originClubName === 'string' ? body.originClubName : null,
         destinationClubName: typeof body.destinationClubName === 'string' ? body.destinationClubName : null,
@@ -540,7 +575,7 @@ export class AthleteContractsService {
         legacySourceLabel: typeof body.legacySourceLabel === 'string' ? body.legacySourceLabel : 'historical',
         legalDocumentId: typeof body.legalDocumentId === 'string' ? body.legalDocumentId : null,
         createdByUserId: actorSub(user),
-        signatureStatus: 'manual',
+        signatureStatus: 'SIGNED',
         parties: {
           create: parties
             .filter((p) => p && typeof p === 'object')
@@ -611,8 +646,22 @@ export class AthleteContractsService {
       fileKey = legal.fileKey;
       fileUrl = legal.fileUrl;
     } else {
-      if (!file?.buffer?.length) throw new BadRequestException('Envie um arquivo (campo "file").');
-      const up = await this.s3.uploadPlayerRegistrationDocument(
+    if (!file?.buffer?.length) throw new BadRequestException('Envie um arquivo (campo "file").');
+    const maxBytes = 25 * 1024 * 1024;
+    if (file.buffer.length > maxBytes) {
+      throw new BadRequestException('Arquivo acima de 25 MB.');
+    }
+    const mime = (file.mimetype ?? '').toLowerCase();
+    const extOk = /\.(pdf|jpe?g|png|webp)$/i.test(file.originalname ?? '');
+    const mimeOk =
+      mime === 'application/pdf' ||
+      mime === 'image/jpeg' ||
+      mime === 'image/png' ||
+      mime === 'image/webp';
+    if (!extOk && !mimeOk) {
+      throw new BadRequestException('Envie PDF ou imagem (JPG, PNG ou WEBP).');
+    }
+    const up = await this.s3.uploadPlayerRegistrationDocument(
         file.buffer,
         playerId,
         file.originalname,
@@ -820,6 +869,7 @@ export class AthleteContractsService {
     const access = await this.accessFor(user);
     assertAthleteContractAccess(access, 'canManage');
     const player = await this.requirePlayer(playerId, allowedTenantIds);
+    // Avaliação só grava AthleteEvaluation. Não cria contrato.
     const status = String(body.status ?? 'EM_AVALIACAO');
     const existing = await this.prisma.athleteEvaluation.findFirst({
       where: { playerId, status: { in: ['EM_AVALIACAO', 'APROVADO', 'REPROVADO'] } },
@@ -859,6 +909,7 @@ export class AthleteContractsService {
     const access = await this.accessFor(user);
     assertAthleteContractAccess(access, 'canManage');
     const player = await this.requirePlayer(playerId, allowedTenantIds);
+    // Federação só grava AthleteFederativeProcess. Não cria contrato.
     const existing = await this.prisma.athleteFederativeProcess.findFirst({
       where: { playerId },
       orderBy: { updatedAt: 'desc' },
@@ -927,23 +978,37 @@ export class AthleteContractsService {
   async mapAthleteContractsToOverviewRows(playerId: string) {
     const rows = await this.prisma.athleteContract.findMany({
       where: { playerId },
-      include: { contractType: true },
+      include: {
+        contractType: true,
+        attachments: {
+          where: { category: 'CONTRACTUAL' },
+          orderBy: { uploadedAt: 'desc' },
+          take: 1,
+        },
+      },
       orderBy: { startDate: 'desc' },
     });
-    return rows.map((c) => ({
-      id: `athlete-${c.id}`,
-      source: 'athlete' as const,
-      displayId: c.id.slice(0, 8).toUpperCase(),
-      startDate: c.startDate ? c.startDate.toISOString() : null,
-      endDate: c.endDate ? c.endDate.toISOString() : null,
-      economicRightsClub: c.clubName,
-      status: c.status,
-      contractType: c.contractType?.name ?? c.createdSource,
-      destinationClub: c.destinationClubName,
-      executionPercent: null,
-      athleteContractId: c.id,
-      isLegacyImport: c.isLegacyImport,
-    }));
+    return rows.map((c) => {
+      const startDate = formatCalendarDate(c.startDate);
+      const endDate = formatCalendarDate(c.endDate);
+      const attachment = c.attachments[0];
+      return {
+        id: `athlete-${c.id}`,
+        source: 'athlete' as const,
+        displayId: c.id.slice(0, 8).toUpperCase(),
+        startDate,
+        endDate,
+        economicRightsClub: c.clubName,
+        status: c.status,
+        contractType: c.contractType?.name ?? (c.isLegacyImport ? 'Contrato já assinado' : 'Contrato'),
+        destinationClub: c.destinationClubName,
+        executionPercent: contractExecutionPercent(startDate, endDate, c.status),
+        athleteContractId: c.id,
+        isLegacyImport: c.isLegacyImport,
+        signedAttachmentId: attachment?.id ?? null,
+        juridicoDocumentId: c.legalDocumentId,
+      };
+    });
   }
 
   async runContractReport(

@@ -22,6 +22,7 @@ export interface PlayerContractRow {
   beatscodeContractId?: number;
   athleteContractId?: string;
   isLegacyImport?: boolean;
+  signedAttachmentId?: string | null;
 }
 
 export interface PlayerContractsOverview {
@@ -64,23 +65,49 @@ export const RH_STATUS_LABELS: Record<string, string> = {
 };
 
 export function formatContractDate(d: string | Date | null | undefined): string {
-  if (!d) return "—";
-  const date = typeof d === "string" ? new Date(d) : d;
-  if (Number.isNaN(date.getTime())) return "—";
-  return formatDateDayMonYear(date);
+  const calendar = calendarDateParts(d);
+  if (!calendar) return "—";
+  return formatDateDayMonYear(`${calendar.year}-${calendar.month}-${calendar.day}`);
+}
+
+/** dd/mm/aaaa a partir do dia de calendário, sem fuso. */
+export function formatContractDateNumeric(d: string | Date | null | undefined): string {
+  const calendar = calendarDateParts(d);
+  if (!calendar) return "—";
+  return `${calendar.day}/${calendar.month}/${calendar.year}`;
+}
+
+function calendarDateParts(d: string | Date | null | undefined): { year: string; month: string; day: string } | null {
+  if (!d) return null;
+  if (typeof d === "string") {
+    const match = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return null;
+    return { year: match[1], month: match[2], day: match[3] };
+  }
+  if (Number.isNaN(d.getTime())) return null;
+  return {
+    year: String(d.getUTCFullYear()),
+    month: String(d.getUTCMonth() + 1).padStart(2, "0"),
+    day: String(d.getUTCDate()).padStart(2, "0"),
+  };
 }
 
 export function computeExecutionPercent(
   startDate: string | Date | null | undefined,
   endDate: string | Date | null | undefined,
+  status?: string | null,
 ): number | null {
-  if (!startDate || !endDate) return null;
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return null;
-  const now = Date.now();
-  const total = end.getTime() - start.getTime();
-  const elapsed = Math.min(Math.max(now - start.getTime(), 0), total);
+  if (status === "DRAFT") return null;
+  const start = calendarDateParts(startDate);
+  const end = calendarDateParts(endDate);
+  if (!start || !end) return null;
+  const startUtc = Date.UTC(Number(start.year), Number(start.month) - 1, Number(start.day));
+  const endUtc = Date.UTC(Number(end.year), Number(end.month) - 1, Number(end.day));
+  if (endUtc <= startUtc) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const total = endUtc - startUtc;
+  const elapsed = Math.min(Math.max(today - startUtc, 0), total);
   return Math.round((elapsed / total) * 100);
 }
 

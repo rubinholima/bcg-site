@@ -111,7 +111,13 @@ export function PlayerAthleteContractHub({
     void api
       .get<ContractTypeRow[]>(`/tenants/${tenantId}/athlete-contract-types`)
       .then((r) => setTypes(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setTypes([]));
+      .catch(() => {
+        setTypes([]);
+        setFeedback({
+          title: "Tipos de contrato",
+          message: "Não foi possível carregar os tipos deste clube.",
+        });
+      });
   }, [tenantId]);
 
   async function saveEvaluation() {
@@ -220,6 +226,18 @@ export function PlayerAthleteContractHub({
           {s.pendingItems.join(" · ")}
         </p>
       ) : null}
+
+      <div className="rounded-lg border border-border/60 px-3 py-2 text-sm">
+        <p>
+          Avaliação:{" "}
+          {EVAL_OPTIONS.find((o) => o.value === evalStatus)?.label ?? "Sem registro"}
+        </p>
+        <p>
+          Federação:{" "}
+          {FED_OPTIONS.find((o) => o.value === fedStatus)?.label ?? "Sem registro"}
+          {profile.sports?.cbf?.trim() ? " · Registro CBF informado na ficha esportiva" : ""}
+        </p>
+      </div>
 
       <PlayerAthleteContractsPanel
         playerId={playerId}
@@ -364,6 +382,13 @@ export function PlayerAthleteContractHub({
         <CardContent className="grid grid-cols-2 items-end gap-4 p-4 max-[420px]:grid-cols-1 md:gap-8">
           <div className="min-w-0 space-y-2 border-border/50 pr-0 md:border-r md:pr-6 max-[420px]:border-0 max-[420px]:pr-0">
             <CardTitle className="text-base">Avaliação</CardTitle>
+            {hub?.evaluation?.status ? (
+              <p className="text-xs text-muted-foreground">
+                Situação atual: {EVAL_OPTIONS.find((o) => o.value === String(hub.evaluation?.status))?.label ?? String(hub.evaluation.status)}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Nenhuma avaliação registrada.</p>
+            )}
             <div className="flex items-stretch gap-2">
               <NativeSelect
                 value={evalStatus}
@@ -383,6 +408,16 @@ export function PlayerAthleteContractHub({
           </div>
           <div className="min-w-0 space-y-2 md:pl-2">
             <CardTitle className="text-base">Federação</CardTitle>
+            {profile.sports?.cbf?.trim() ? (
+              <p className="text-xs text-muted-foreground">Registro CBF já informado na ficha esportiva.</p>
+            ) : null}
+            {hub?.federative?.status ? (
+              <p className="text-xs text-muted-foreground">
+                Situação atual: {FED_OPTIONS.find((o) => o.value === String(hub.federative?.status))?.label ?? String(hub.federative.status)}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Nenhum processo federativo registrado.</p>
+            )}
             <div className="flex items-stretch gap-2">
               <NativeSelect
                 value={fedStatus}
@@ -475,6 +510,50 @@ export function PlayerAthleteContractHub({
         title={feedback?.title ?? ""}
         message={feedback?.message ?? ""}
       />
+    </div>
+  );
+}
+
+export function PlayerAdmissionStatusStrip({
+  playerId,
+  cbf,
+}: {
+  playerId: string;
+  cbf?: string | null;
+}) {
+  const [evaluation, setEvaluation] = useState<string | null>(null);
+  const [federative, setFederative] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .get<AthleteContractHubDto>(`/players/${playerId}/athlete-contract-hub`)
+      .then((r) => {
+        if (cancelled) return;
+        const evalStatus = r.data.evaluation?.status;
+        const fedStatus = r.data.federative?.status;
+        setEvaluation(evalStatus ? String(evalStatus) : null);
+        setFederative(fedStatus ? String(fedStatus) : null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEvaluation(null);
+          setFederative(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [playerId]);
+
+  const evalLabel = EVAL_OPTIONS.find((o) => o.value === evaluation)?.label ?? "Sem registro";
+  const fedLabel = FED_OPTIONS.find((o) => o.value === federative)?.label ?? "Sem registro";
+
+  return (
+    <div className="space-y-1 rounded-lg border border-border/60 px-3 py-2 text-sm sm:col-span-2">
+      <p>Avaliação: {evalLabel}</p>
+      <p>Federação: {fedLabel}</p>
+      {cbf?.trim() ? <p className="text-muted-foreground">Registro CBF informado nesta ficha.</p> : null}
     </div>
   );
 }
