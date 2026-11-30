@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,6 +18,10 @@ import {
   type QuoteInviteItemLine,
   type QuoteItemWithLine,
 } from './purchase-quote-invite.types';
+import {
+  hasFootballManagerApproval,
+  isFootballPurchaseDepartment,
+} from './purchase-football-gate.util';
 
 function newInviteToken(): string {
   return randomBytes(32).toString('base64url');
@@ -74,9 +79,17 @@ export class PurchaseQuoteInviteService {
   private async assertRequisitionInQuotation(requisitionId: string) {
     const req = await this.prisma.purchaseRequisition.findUnique({
       where: { id: requisitionId },
-      include: { quotes: true },
+      include: { quotes: true, approvals: true },
     });
     if (!req) throw new NotFoundException('Requisição não encontrada');
+    if (
+      isFootballPurchaseDepartment(req.departmentName) &&
+      !hasFootballManagerApproval(req.approvals)
+    ) {
+      throw new ForbiddenException(
+        'Requisição de futebol aguarda aprovação do gerente. O Compras não pode avançar antes dessa aprovação.',
+      );
+    }
     if (req.status !== REQUISITION_STATUS.EM_COTACAO) {
       throw new BadRequestException('Requisição não está em cotação.');
     }

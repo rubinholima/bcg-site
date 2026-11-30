@@ -59,6 +59,8 @@ export function PurchaseWorkflowSettingsForm({
   const [notify, setNotify] = useState(EMPTY_NOTIFY);
   const [loadingSettings, setLoadingSettings] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [executorUserId, setExecutorUserId] = useState("");
+  const [settingsMessage, setSettingsMessage] = useState("");
 
   const selectedTenantName =
     tenants.find((t) => t.id === settingsTenantId)?.name ??
@@ -104,6 +106,7 @@ export function PurchaseWorkflowSettingsForm({
           diretoriaNotifyEmail: cadastroEmail(data.diretoriaNotifyEmail),
           diretoriaNotifyPhone: data.diretoriaNotifyPhone ?? "",
         });
+        setExecutorUserId(data.purchaseExecutorUserId ?? "");
       })
       .catch(() => {})
       .finally(() => setLoadingSettings(false));
@@ -125,11 +128,12 @@ export function PurchaseWorkflowSettingsForm({
         tiNotifyPhone: notify.tiNotifyPhone.trim() || null,
         diretoriaNotifyEmail: cadastroEmail(notify.diretoriaNotifyEmail) || null,
         diretoriaNotifyPhone: notify.diretoriaNotifyPhone.trim() || null,
+        purchaseExecutorUserId: executorUserId.trim() || null,
       });
       loadAllSummary();
-      alert("Configurações salvas.");
+      setSettingsMessage("Configurações salvas.");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar");
+      setSettingsMessage(err instanceof Error ? err.message : "Erro ao salvar");
     } finally {
       setSavingSettings(false);
     }
@@ -265,6 +269,18 @@ export function PurchaseWorkflowSettingsForm({
               {notifyRow("Diretoria", "diretoriaNotifyEmail", "diretoriaNotifyPhone")}
             </CardContent>
           </Card>
+
+          <div className="grid max-w-md gap-2">
+            <Label>Usuário que efetiva a compra</Label>
+            <Input
+              value={executorUserId}
+              onChange={(e) => setExecutorUserId(e.target.value)}
+              disabled={readOnly}
+              className="text-foreground"
+              placeholder="ID do usuário autorizado"
+            />
+          </div>
+          {settingsMessage ? <p className="text-sm text-foreground">{settingsMessage}</p> : null}
 
           {!readOnly && (
             <Button type="button" disabled={savingSettings} onClick={saveSettings}>

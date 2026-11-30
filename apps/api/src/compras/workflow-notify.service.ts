@@ -306,4 +306,46 @@ export class WorkflowNotifyService {
       ]);
     return { comprasEnviadas, gerentePendentes, financeiroPendentes, diretoriaPendentes, tiAbertos };
   }
+
+  purchaseMarker(requisitionId: string) {
+    return `Requisicao ${requisitionId}`;
+  }
+
+  async expirePurchaseNotices(requisitionId: string) {
+    await this.prisma.platformAnnouncement.updateMany({
+      where: {
+        message: { contains: this.purchaseMarker(requisitionId) },
+        expiresAt: null,
+      },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+  }
+
+  async notifyPurchaseUserOnce(input: {
+    userId: string;
+    title: string;
+    message: string;
+    createdByUserId: string;
+  }) {
+    const existing = await this.prisma.platformAnnouncement.findFirst({
+      where: {
+        targetUserId: input.userId,
+        title: input.title,
+        message: input.message,
+        expiresAt: null,
+      },
+    });
+    if (existing) return existing;
+    return this.prisma.platformAnnouncement.create({
+      data: {
+        title: input.title,
+        message: input.message,
+        type: 'info',
+        targetMode: 'user',
+        targetUserId: input.userId,
+        dismissible: true,
+        createdByUserId: input.createdByUserId,
+      },
+    });
+  }
 }

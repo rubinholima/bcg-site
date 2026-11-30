@@ -47,6 +47,7 @@ import { ProductsCatalogPanel } from "./components/ProductsCatalogPanel";
 import { InventoryCategoryFormDialog } from "./components/InventoryCategoryFormDialog";
 import type { ProductRow } from "./components/ProductFormDialog";
 import { PurchaseRequisitionWorkflowPanel } from "./components/PurchaseRequisitionWorkflowPanel";
+import { PurchaseOperationalInbox } from "@/components/dashboard/futebol/PurchaseOperationalInbox";
 import { WorkflowInboxBanner } from "@/components/settings/WorkflowInboxBanner";
 import { type SupplierRow } from "./components/SupplierFormDialog";
 import { useInventoryCategories } from "@/hooks/useInventoryCategories";
@@ -566,6 +567,8 @@ export default function AdmComprasPage() {
         ) : null}
 
         {activeTab === "requisicoes" ? (
+          <div className="space-y-4">
+          <PurchaseOperationalInbox mode="executor" />
           <PurchaseRequisitionWorkflowPanel
             mode="compras"
             tenants={tenants}
@@ -575,6 +578,7 @@ export default function AdmComprasPage() {
             initialRequisitionId={focusRequisitionId}
             onInitialRequisitionConsumed={() => setFocusRequisitionId(null)}
           />
+          </div>
         ) : null}
       </DashboardDeptSection>
 

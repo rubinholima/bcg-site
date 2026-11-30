@@ -27,6 +27,7 @@ import { agendaHubUrl, AGENDA_VISAO } from "@/lib/agenda-hub";
 import { useAuth } from "@/context/AuthContext";
 import { HubStatCard } from "./HubStatCard";
 import { TryoutOperationalInbox } from "@/components/dashboard/futebol/TryoutOperationalInbox";
+import { PurchaseOperationalInbox } from "@/components/dashboard/futebol/PurchaseOperationalInbox";
 import { getCategoryLabel } from "@/lib/fixture-categories";
 import { formatDateDayMonYear } from "@/lib/format-date";
 
@@ -194,6 +195,7 @@ export function FutebolHubInsights() {
   return (
     <div className="space-y-6">
       {showManagerTryouts ? <TryoutOperationalInbox mode="manager" /> : null}
+      {showManagerTryouts ? <PurchaseOperationalInbox mode="manager" /> : null}
       <div>
         <h2 className="mb-4 text-lg font-semibold text-foreground">Indicadores</h2>
         <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

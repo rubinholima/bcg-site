@@ -64,6 +64,7 @@ export function QuoteEntryDialog({
       quantity: number;
       unit?: string;
       unitPrice: number;
+      productUrl?: string;
     }>;
     pricingBreakdown: { tax?: number; shipping?: number; discount?: number; otherCosts?: number };
     totalAmount: number;
@@ -71,6 +72,8 @@ export function QuoteEntryDialog({
     paymentTerms?: string;
     validUntil?: string;
     notes?: string;
+    marketplace?: string;
+    cartUrl?: string;
     attachmentUrl?: string;
   }) => Promise<void>;
 }) {
@@ -85,6 +88,9 @@ export function QuoteEntryDialog({
   const [paymentTerms, setPaymentTerms] = useState("");
   const [validUntil, setValidUntil] = useState("");
   const [notes, setNotes] = useState("");
+  const [marketplace, setMarketplace] = useState("");
+  const [cartUrl, setCartUrl] = useState("");
+  const [lineLinks, setLineLinks] = useState<string[]>([]);
   const [attachmentKey, setAttachmentKey] = useState("");
 
   useEffect(() => {
@@ -100,6 +106,9 @@ export function QuoteEntryDialog({
     setPaymentTerms("");
     setValidUntil("");
     setNotes("");
+    setMarketplace("");
+    setCartUrl("");
+    setLineLinks(requisitionItems.map(() => ""));
     setAttachmentKey("");
   }, [open, requisitionItems]);
 
@@ -117,11 +126,12 @@ export function QuoteEntryDialog({
 
   const handleSave = async () => {
     if (!supplierName.trim()) return;
-    const items = lines.map((l) => ({
+    const items = lines.map((l, index) => ({
       description: l.description,
       quantity: l.quantity,
       unit: l.unit ?? "un",
       unitPrice: parseFloat(l.unitPrice.replace(",", ".")) || 0,
+      productUrl: lineLinks[index]?.trim() || undefined,
     }));
     await onSubmit({
       supplierId: supplierId || undefined,
@@ -138,6 +148,8 @@ export function QuoteEntryDialog({
       paymentTerms: paymentTerms.trim() || undefined,
       validUntil: validUntil || undefined,
       notes: notes.trim() || undefined,
+      marketplace: marketplace.trim() || undefined,
+      cartUrl: cartUrl.trim() || undefined,
       attachmentUrl: attachmentKey ? getPublicImageUrl(attachmentKey) : undefined,
     });
   };
@@ -185,6 +197,15 @@ export function QuoteEntryDialog({
                 <div className="grid gap-2 sm:grid-cols-2">
                   <div>
                     <Label>Preço unitário</Label>
+                    <Input
+                      placeholder="Link do produto"
+                      value={lineLinks[i] ?? ""}
+                      onChange={(e) => {
+                        const next = [...lineLinks];
+                        next[i] = e.target.value;
+                        setLineLinks(next);
+                      }}
+                    />
                     <Input
                       inputMode="decimal"
                       value={linePrices[i] ?? ""}
@@ -258,6 +279,16 @@ export function QuoteEntryDialog({
           <div className="grid gap-2">
             <Label>Condições de pagamento</Label>
             <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} />
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label>Marketplace</Label>
+              <Input value={marketplace} onChange={(e) => setMarketplace(e.target.value)} placeholder="Mercado Livre" />
+            </div>
+            <div className="grid gap-2">
+              <Label>Link do carrinho</Label>
+              <Input value={cartUrl} onChange={(e) => setCartUrl(e.target.value)} />
+            </div>
           </div>
           <div className="grid gap-2">
             <Label>Observações</Label>

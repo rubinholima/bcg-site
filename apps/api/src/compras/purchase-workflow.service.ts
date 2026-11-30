@@ -22,6 +22,13 @@ import {
   computeQuoteGrandTotal,
   type QuotePricingBreakdown,
 } from './procurement-quote-totals.util';
+import {
+  FOOTBALL_MANAGER_MISSING,
+  FOOTBALL_MANUAL_STATUS_BLOCKED,
+  PURCHASE_EXECUTOR_MISSING,
+  hasFootballManagerApproval,
+  isFootballPurchaseDepartment,
+} from './purchase-football-gate.util';
 
 interface RequisitionItem {
   productId?: string;
@@ -54,6 +61,7 @@ export class PurchaseWorkflowService {
       ...DEFAULT_PURCHASE_SETTINGS,
       tenantId,
       id: null,
+      purchaseExecutorUserId: null as string | null,
     };
   }
 
@@ -83,6 +91,7 @@ export class PurchaseWorkflowService {
         tiNotifyPhone: row?.tiNotifyPhone ?? null,
         diretoriaNotifyEmail: row?.diretoriaNotifyEmail ?? null,
         diretoriaNotifyPhone: row?.diretoriaNotifyPhone ?? null,
+        purchaseExecutorUserId: row?.purchaseExecutorUserId ?? null,
         hasSavedSettings: !!row,
       };
     });
@@ -102,6 +111,7 @@ export class PurchaseWorkflowService {
       tiNotifyPhone?: string | null;
       diretoriaNotifyEmail?: string | null;
       diretoriaNotifyPhone?: string | null;
+      purchaseExecutorUserId?: string | null;
     },
   ) {
     const notifyFields = {
@@ -128,6 +138,9 @@ export class PurchaseWorkflowService {
       }),
       ...(data.diretoriaNotifyPhone !== undefined && {
         diretoriaNotifyPhone: data.diretoriaNotifyPhone?.trim() || null,
+      }),
+      ...(data.purchaseExecutorUserId !== undefined && {
+        purchaseExecutorUserId: data.purchaseExecutorUserId?.trim() || null,
       }),
     };
     return this.prisma.purchaseSetting.upsert({
@@ -162,16 +175,22 @@ export class PurchaseWorkflowService {
     status?: string;
     requestType?: string;
     requestedByUserId?: string;
+    procurementInbox?: boolean;
   }) {
     const where: Record<string, unknown> = {};
     if (filters?.tenantId) where.tenantId = filters.tenantId;
     if (filters?.status) where.status = filters.status;
     if (filters?.requestType) where.requestType = filters.requestType;
     if (filters?.requestedByUserId) where.requestedByUserId = filters.requestedByUserId;
-    return this.prisma.purchaseRequisition.findMany({
+    const rows = await this.prisma.purchaseRequisition.findMany({
       where,
       orderBy: [{ requestedAt: 'desc' }],
       include: requisitionInclude,
+    });
+    if (!filters?.procurementInbox) return rows;
+    return rows.filter((row) => {
+      if (!isFootballPurchaseDepartment(row.departmentName)) return true;
+      return hasFootballManagerApproval(row.approvals);
     });
   }
 
@@ -268,28 +287,53 @@ export class PurchaseWorkflowService {
 
   async submitRequisition(id: string, userId?: string) {
     const req = await this.findRequisition(id);
-    if (req.status !== REQUISITION_STATUS.RASCUNHO) {
+    const resubmit = req.status === REQUISITION_STATUS.AGUARDANDO_INFORMACAO;
+    if (req.status !== REQUISITION_STATUS.RASCUNHO && !resubmit) {
       throw new BadRequestException('Requisição já foi enviada.');
     }
     if (userId && req.requestedByUserId && req.requestedByUserId !== userId) {
       throw new ForbiddenException('Você não pode enviar esta requisição.');
     }
+    if (userId) await this.assertActorTenant(userId, req.tenantId);
+    const football = isFootballPurchaseDepartment(req.departmentName);
     const updated = await this.prisma.purchaseRequisition.update({
       where: { id },
-      data: { status: REQUISITION_STATUS.ENVIADA },
+      data: {
+        status: football ? REQUISITION_STATUS.AGUARDANDO_GERENTE : REQUISITION_STATUS.ENVIADA,
+      },
       include: requisitionInclude,
     });
-    void this.notify
-      .notifyNewRequisition({
-        tenantId: updated.tenantId,
-        tenantName: updated.tenant.name,
-        requisitionId: updated.id,
-        requestedByName: updated.requestedByName ?? 'Solicitante',
-        requestType: updated.requestType,
-        departmentName: updated.departmentName,
-        justification: updated.justification,
-      })
-      .catch(() => undefined);
+    if (!football) {
+      void this.notify
+        .notifyNewRequisition({
+          tenantId: updated.tenantId,
+          tenantName: updated.tenant.name,
+          requisitionId: updated.id,
+          requestedByName: updated.requestedByName ?? 'Solicitante',
+          requestType: updated.requestType,
+          departmentName: updated.departmentName,
+          justification: updated.justification,
+        })
+        .catch(() => undefined);
+      return updated;
+    }
+    const managers = await this.resolveFootballManagers(req.tenantId);
+    if (!managers.length) {
+      return { ...updated, configurationIssue: FOOTBALL_MANAGER_MISSING };
+    }
+    await this.notify.expirePurchaseNotices(updated.id);
+    for (const manager of managers) {
+      await this.notify.notifyPurchaseUserOnce({
+        userId: manager.id,
+        title: 'Nova requisição de compra',
+        message: [
+          'Uma nova requisição do Futebol aguarda sua aprovação.',
+          `Abrir: /dashboard/futebol/aprovacoes-compras`,
+          this.notify.purchaseMarker(updated.id),
+        ].join('\n'),
+        createdByUserId: userId ?? manager.id,
+      });
+    }
     return updated;
   }
 
@@ -311,6 +355,8 @@ export class PurchaseWorkflowService {
     if (status === REQUISITION_STATUS.REPROVADA && !reason?.trim()) {
       throw new BadRequestException('Informe o motivo da reprovação.');
     }
+    await this.assertActorTenant(actor.userId, req.tenantId);
+    this.assertFootballManualStatus(req, status);
 
     const data: {
       status: string;
@@ -352,8 +398,10 @@ export class PurchaseWorkflowService {
     });
   }
 
-  async startQuotation(id: string) {
+  async startQuotation(id: string, actorUserId?: string) {
     const req = await this.findRequisition(id);
+    if (actorUserId) await this.assertActorTenant(actorUserId, req.tenantId);
+    this.assertFootballManagerApproved(req);
     if (req.status !== REQUISITION_STATUS.ENVIADA && req.status !== REQUISITION_STATUS.EM_COTACAO) {
       throw new BadRequestException('Requisição não está disponível para cotação.');
     }
@@ -374,6 +422,7 @@ export class PurchaseWorkflowService {
         quantity: number;
         unit?: string;
         unitPrice: number;
+        productUrl?: string;
         tax?: number;
         shipping?: number;
         discount?: number;
@@ -381,6 +430,8 @@ export class PurchaseWorkflowService {
       totalAmount: number;
       deliveryDays?: number;
       notes?: string;
+      marketplace?: string;
+      cartUrl?: string;
       attachmentUrl?: string;
       paymentTerms?: string;
       validUntil?: string;
@@ -393,6 +444,7 @@ export class PurchaseWorkflowService {
     },
   ) {
     const req = await this.findRequisition(requisitionId);
+    this.assertFootballManagerApproved(req);
     if (req.status !== REQUISITION_STATUS.EM_COTACAO) {
       throw new BadRequestException('Requisição não está em cotação.');
     }
@@ -425,7 +477,9 @@ export class PurchaseWorkflowService {
         items: normalizedItems as object,
         totalAmount,
         deliveryDays: input.deliveryDays ?? null,
-        notes: input.notes ?? null,
+        notes: [input.notes?.trim(), input.marketplace ? `Marketplace: ${input.marketplace}` : null, input.cartUrl ? `Carrinho: ${input.cartUrl}` : null]
+          .filter(Boolean)
+          .join('\n') || null,
         attachmentUrl: input.attachmentUrl ?? null,
         paymentTerms: input.paymentTerms?.trim() || null,
         validUntil: input.validUntil ? new Date(input.validUntil) : null,
@@ -466,6 +520,7 @@ export class PurchaseWorkflowService {
     actor?: { userId?: string; name?: string },
   ) {
     const req = await this.findRequisition(requisitionId);
+    this.assertFootballManagerApproved(req);
     if (req.status !== REQUISITION_STATUS.EM_COTACAO) {
       throw new BadRequestException('Selecione a cotação vencedora durante a fase de cotação.');
     }
@@ -616,6 +671,12 @@ export class PurchaseWorkflowService {
     if (!req.selectedQuoteId) {
       throw new BadRequestException('Selecione a cotação vencedora antes de enviar para aprovação.');
     }
+    if (isFootballPurchaseDepartment(req.departmentName)) {
+      this.assertFootballManagerApproved(req);
+      throw new BadRequestException(
+        'Requisição de futebol segue para efetivação da compra, não para uma nova aprovação do gerente.',
+      );
+    }
     const total = req.approvedTotal ?? req.selectedQuote?.totalAmount ?? 0;
     const threshold = settings.approvalThresholdBrl ?? DEFAULT_PURCHASE_SETTINGS.approvalThresholdBrl;
     const updated = await this.prisma.purchaseRequisition.update({
@@ -651,6 +712,9 @@ export class PurchaseWorkflowService {
       if (req.status !== REQUISITION_STATUS.AGUARDANDO_GERENTE) {
         throw new BadRequestException('Requisição não aguarda aprovação do gerente.');
       }
+      const football = isFootballPurchaseDepartment(req.departmentName);
+      const actor = await this.assertActorTenant(approver.userId, req.tenantId);
+      if (football) this.assertFootballManagerActor(actor);
       await this.prisma.purchaseApproval.create({
         data: {
           requisitionId,
@@ -661,6 +725,19 @@ export class PurchaseWorkflowService {
           notes: notes ?? null,
         },
       });
+      if (football) {
+        const updated = await this.prisma.purchaseRequisition.update({
+          where: { id: requisitionId },
+          data: {
+            status: req.selectedQuoteId
+              ? REQUISITION_STATUS.EM_COTACAO
+              : REQUISITION_STATUS.ENVIADA,
+          },
+          include: requisitionInclude,
+        });
+        await this.notifyProcurementHandoff(updated, approver.userId);
+        return updated;
+      }
       const updated = await this.prisma.purchaseRequisition.update({
         where: { id: requisitionId },
         data: { status: REQUISITION_STATUS.AGUARDANDO_FINANCEIRO },
@@ -679,6 +756,11 @@ export class PurchaseWorkflowService {
     }
 
     if (role === APPROVAL_ROLE.FINANCEIRO) {
+      if (isFootballPurchaseDepartment(req.departmentName)) {
+        throw new ForbiddenException(
+          'Requisição de futebol não segue para aprovação financeira neste fluxo.',
+        );
+      }
       if (req.status !== REQUISITION_STATUS.AGUARDANDO_FINANCEIRO) {
         throw new BadRequestException('Requisição não aguarda aprovação financeira.');
       }
@@ -714,6 +796,9 @@ export class PurchaseWorkflowService {
       return updated;
     }
 
+    if (isFootballPurchaseDepartment(req.departmentName)) {
+      throw new ForbiddenException('Requisição de futebol não segue para aprovação da diretoria neste fluxo.');
+    }
     if (req.status !== REQUISITION_STATUS.AGUARDANDO_DIRETORIA) {
       throw new BadRequestException('Requisição não aguarda aprovação da diretoria.');
     }
@@ -759,6 +844,13 @@ export class PurchaseWorkflowService {
     if (!validStatuses.includes(req.status)) {
       throw new BadRequestException('Requisição não está aguardando aprovação.');
     }
+    if (!reason?.trim()) {
+      throw new BadRequestException('Informe o motivo da reprovação.');
+    }
+    if (isFootballPurchaseDepartment(req.departmentName) && role === APPROVAL_ROLE.GERENTE) {
+      const actor = await this.assertActorTenant(approver.userId, req.tenantId);
+      this.assertFootballManagerActor(actor);
+    }
     await this.prisma.purchaseApproval.create({
       data: {
         requisitionId,
@@ -786,11 +878,18 @@ export class PurchaseWorkflowService {
       actorName: approver.name,
       metadata: { role, reason },
     });
+    await this.notifyRequesterDecision(rejected, approver.userId, 'Sua requisição de compra não foi aprovada.');
     return rejected;
   }
 
   async createOrder(requisitionId: string) {
     const req = await this.findRequisition(requisitionId);
+    if (isFootballPurchaseDepartment(req.departmentName)) {
+      this.assertFootballManagerApproved(req);
+      throw new BadRequestException(
+        'A compra de futebol é confirmada pelo responsável da efetivação, não pela ordem automática.',
+      );
+    }
     if (req.status !== REQUISITION_STATUS.APROVADA) {
       throw new BadRequestException('Requisição precisa estar aprovada para gerar ordem de compra.');
     }
@@ -852,17 +951,22 @@ export class PurchaseWorkflowService {
       receivedByName: string;
       assetCategoryId?: string;
       location?: string;
+      partial?: boolean;
+      receivedQuantities?: Array<{ description: string; quantity: number }>;
     },
   ) {
     const req = await this.findRequisition(requisitionId);
-    if (req.status !== REQUISITION_STATUS.EM_COMPRA) {
+    if (
+      req.status !== REQUISITION_STATUS.EM_COMPRA &&
+      req.status !== REQUISITION_STATUS.RECEBIMENTO_PARCIAL
+    ) {
       throw new BadRequestException('Requisição deve estar em compra para registrar recebimento.');
     }
     const items = parseRequisitionItems(req.items);
     const order = req.purchaseOrders[0];
     const totalValue = req.approvedTotal ?? req.selectedQuote?.totalAmount ?? null;
 
-    if (req.isPatrimonial) {
+    if (!input.partial && req.isPatrimonial) {
       if (!input.assetCategoryId) {
         throw new BadRequestException('Informe a categoria patrimonial para bens patrimoniais.');
       }
@@ -892,7 +996,7 @@ export class PurchaseWorkflowService {
           },
         });
       }
-    } else {
+    } else if (!input.partial) {
       for (const item of items) {
         if (!item.productId) continue;
         await this.stockMovements.create({
@@ -907,31 +1011,48 @@ export class PurchaseWorkflowService {
       }
     }
 
-    if (order) {
+    if (order && !input.partial) {
       await this.prisma.purchaseOrder.update({
         where: { id: order.id },
         data: { status: 'received' },
       });
     }
 
+    const receiptMetadata = input.partial
+      ? { partial: true, receivedQuantities: input.receivedQuantities ?? [] }
+      : undefined;
     await this.prisma.purchaseReceipt.upsert({
       where: { requisitionId },
       create: {
         requisitionId,
         receivedByName: cadastroUpperRequired(input.receivedByName),
         signatureStatus: 'pending',
+        metadata: receiptMetadata,
       },
       update: {
         receivedByName: cadastroUpperRequired(input.receivedByName),
         receivedAt: new Date(),
+        ...(receiptMetadata ? { metadata: receiptMetadata } : {}),
       },
     });
 
-    return this.prisma.purchaseRequisition.update({
+    const received = await this.prisma.purchaseRequisition.update({
       where: { id: requisitionId },
-      data: { status: REQUISITION_STATUS.RECEBIDA_COMPRAS },
+      data: {
+        status: input.partial
+          ? REQUISITION_STATUS.RECEBIMENTO_PARCIAL
+          : REQUISITION_STATUS.RECEBIDA_COMPRAS,
+      },
       include: requisitionInclude,
     });
+    if (!input.partial) {
+      await this.notifyRequesterDecision(
+        received,
+        undefined,
+        'O material da sua requisição foi recebido.',
+      );
+    }
+    return received;
   }
 
   async sendReceiptSignature(requisitionId: string, signerEmail: string, signerName?: string) {
@@ -999,13 +1120,440 @@ export class PurchaseWorkflowService {
         where: { requisitionId },
         data: { signatureStatus: 'signed', signedAt: new Date() },
       });
-      return this.prisma.purchaseRequisition.update({
+      const completed = await this.prisma.purchaseRequisition.update({
         where: { id: requisitionId },
         data: { status: REQUISITION_STATUS.CONCLUIDA },
         include: requisitionInclude,
       });
+      await this.notifyRequesterDecision(
+        completed,
+        undefined,
+        'Sua requisição de compra foi concluída.',
+      );
+      return completed;
     }
     return req;
+  }
+
+  async requestMoreInfo(
+    requisitionId: string,
+    approver: { userId?: string; name: string },
+    explanation: string,
+  ) {
+    const reason = explanation?.trim();
+    if (!reason) throw new BadRequestException('Informe o que falta na requisição.');
+    const req = await this.findRequisition(requisitionId);
+    if (!isFootballPurchaseDepartment(req.departmentName)) {
+      throw new BadRequestException('A solicitação de informações deste fluxo vale para requisições de futebol.');
+    }
+    if (req.status !== REQUISITION_STATUS.AGUARDANDO_GERENTE) {
+      throw new BadRequestException('Requisição não aguarda aprovação do gerente.');
+    }
+    const actor = await this.assertActorTenant(approver.userId, req.tenantId);
+    this.assertFootballManagerActor(actor);
+    await this.prisma.purchaseApproval.create({
+      data: {
+        requisitionId,
+        role: APPROVAL_ROLE.GERENTE,
+        approverUserId: approver.userId ?? null,
+        approverName: cadastroUpperRequired(approver.name),
+        decision: 'info_requested',
+        notes: reason,
+      },
+    });
+    const updated = await this.prisma.purchaseRequisition.update({
+      where: { id: requisitionId },
+      data: { status: REQUISITION_STATUS.AGUARDANDO_INFORMACAO },
+      include: requisitionInclude,
+    });
+    await this.notify.expirePurchaseNotices(requisitionId);
+    await this.notifyRequesterDecision(
+      updated,
+      approver.userId,
+      `O gerente de futebol pediu informações adicionais. ${reason}`,
+    );
+    return updated;
+  }
+
+  async sendToExecution(requisitionId: string, actor: { userId?: string; name: string }) {
+    const req = await this.findRequisition(requisitionId);
+    await this.assertActorTenant(actor.userId, req.tenantId);
+    if (!isFootballPurchaseDepartment(req.departmentName)) {
+      throw new BadRequestException('Os demais departamentos seguem o fluxo de aprovação já existente.');
+    }
+    this.assertFootballManagerApproved(req);
+    if (
+      req.status !== REQUISITION_STATUS.EM_COTACAO &&
+      req.status !== REQUISITION_STATUS.ENVIADA
+    ) {
+      throw new BadRequestException('A requisição precisa estar em análise do Compras.');
+    }
+    if (!req.selectedQuote) {
+      throw new BadRequestException('Selecione a cotação antes de enviar para efetivação.');
+    }
+    const estimated = Number(req.selectedQuote.totalAmount);
+    if (!Number.isFinite(estimated)) {
+      throw new BadRequestException('Informe o total estimado da compra.');
+    }
+    const updated = await this.prisma.purchaseRequisition.update({
+      where: { id: requisitionId },
+      data: {
+        status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO,
+        approvedTotal: estimated,
+      },
+      include: requisitionInclude,
+    });
+    await this.prisma.purchaseApproval.create({
+      data: {
+        requisitionId,
+        role: 'compras',
+        approverUserId: actor.userId ?? null,
+        approverName: cadastroUpperRequired(actor.name),
+        decision: 'prepared',
+        notes: `Preparado para efetivação. Total estimado: ${estimated}`,
+      },
+    });
+    const executor = await this.resolvePurchaseExecutor(req.tenantId);
+    await this.notify.expirePurchaseNotices(requisitionId);
+    if (!executor) {
+      return { ...updated, configurationIssue: PURCHASE_EXECUTOR_MISSING };
+    }
+    await this.notify.notifyPurchaseUserOnce({
+      userId: executor.id,
+      title: 'Compra aguardando efetivação',
+      message: [
+        'O departamento de Compras concluiu a preparação de uma requisição que aguarda sua decisão.',
+        'Abrir: /dashboard/adm/compras',
+        this.notify.purchaseMarker(requisitionId),
+      ].join('\n'),
+      createdByUserId: actor.userId ?? executor.id,
+    });
+    return updated;
+  }
+
+  async confirmPurchase(
+    requisitionId: string,
+    actor: { userId?: string; name: string },
+    input: {
+      actualAmount: number;
+      purchasedAt?: string;
+      supplierName?: string;
+      marketplace?: string;
+      orderReference?: string;
+      expectedDelivery?: string;
+      notes?: string;
+      items?: Array<{ description: string; quantity: number; unitPrice?: number }>;
+    },
+  ) {
+    const req = await this.findRequisition(requisitionId);
+    if (req.status !== REQUISITION_STATUS.AGUARDANDO_EFETIVACAO) {
+      throw new BadRequestException('A requisição não está aguardando efetivação.');
+    }
+    if (req.approvals.some((item) => item.role === 'efetivacao' && item.decision === 'purchased')) {
+      throw new BadRequestException('A compra já foi confirmada.');
+    }
+    const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
+    await this.assertPurchaseExecutor(actorUser, req.tenantId);
+    const actualAmount = Number(input.actualAmount);
+    if (!Number.isFinite(actualAmount) || actualAmount < 0) {
+      throw new BadRequestException('Informe o valor real da compra.');
+    }
+    const estimated = req.selectedQuote?.totalAmount ?? req.totalEstimated ?? null;
+    await this.prisma.purchaseApproval.create({
+      data: {
+        requisitionId,
+        role: 'efetivacao',
+        approverUserId: actor.userId ?? null,
+        approverName: cadastroUpperRequired(actor.name),
+        decision: 'purchased',
+        notes: [
+          input.notes?.trim(),
+          input.supplierName ? `Fornecedor: ${input.supplierName}` : null,
+          input.marketplace ? `Marketplace: ${input.marketplace}` : null,
+          input.orderReference ? `Pedido: ${input.orderReference}` : null,
+          estimated != null ? `Valor estimado: ${estimated}` : null,
+          `Valor real: ${actualAmount}`,
+          input.expectedDelivery ? `Entrega prevista: ${input.expectedDelivery}` : null,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      },
+    });
+    const supplierId = req.selectedQuote?.supplierId;
+    if (supplierId) {
+      await this.prisma.purchaseOrder.create({
+        data: {
+          tenantId: req.tenantId,
+          requisitionId,
+          quoteId: req.selectedQuoteId,
+          supplierId,
+          items: (input.items ?? req.selectedQuote?.items ?? req.items) as object,
+          totalAmount: actualAmount,
+          status: 'sent',
+          orderNumber: input.orderReference?.trim() || `OP-${Date.now().toString().slice(-8)}`,
+          expectedDelivery: input.expectedDelivery ? new Date(input.expectedDelivery) : null,
+        },
+      });
+    }
+    const updated = await this.prisma.purchaseRequisition.update({
+      where: { id: requisitionId },
+      data: { status: REQUISITION_STATUS.EM_COMPRA },
+      include: requisitionInclude,
+    });
+    await this.notifyProcurementHandoff(updated, actor.userId, 'Compra realizada', false);
+    return updated;
+  }
+
+  async returnPurchaseForRevision(
+    requisitionId: string,
+    actor: { userId?: string; name: string },
+    reason: string,
+  ) {
+    const note = reason?.trim();
+    if (!note) throw new BadRequestException('Informe o motivo da devolução.');
+    const req = await this.findRequisition(requisitionId);
+    if (req.status !== REQUISITION_STATUS.AGUARDANDO_EFETIVACAO) {
+      throw new BadRequestException('A requisição não está aguardando efetivação.');
+    }
+    const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
+    await this.assertPurchaseExecutor(actorUser, req.tenantId);
+    await this.prisma.purchaseApproval.create({
+      data: {
+        requisitionId,
+        role: 'efetivacao',
+        approverUserId: actor.userId ?? null,
+        approverName: cadastroUpperRequired(actor.name),
+        decision: 'returned',
+        notes: note,
+      },
+    });
+    const updated = await this.prisma.purchaseRequisition.update({
+      where: { id: requisitionId },
+      data: { status: REQUISITION_STATUS.EM_COTACAO },
+      include: requisitionInclude,
+    });
+    await this.notifyProcurementHandoff(updated, actor.userId, 'Compra devolvida para revisão', false);
+    return updated;
+  }
+
+  async decidePendingPurchase(
+    requisitionId: string,
+    actor: { userId?: string; name: string },
+    decision: 'reject' | 'cancel' | 'keep',
+    reason?: string,
+  ) {
+    const req = await this.findRequisition(requisitionId);
+    if (req.status !== REQUISITION_STATUS.AGUARDANDO_EFETIVACAO) {
+      throw new BadRequestException('A requisição não está aguardando efetivação.');
+    }
+    const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
+    await this.assertPurchaseExecutor(actorUser, req.tenantId);
+    if (decision === 'keep') return req;
+    const note = reason?.trim();
+    if (!note) throw new BadRequestException('Informe o motivo.');
+    const next =
+      decision === 'cancel' ? REQUISITION_STATUS.CANCELADA : REQUISITION_STATUS.REPROVADA;
+    await this.prisma.purchaseApproval.create({
+      data: {
+        requisitionId,
+        role: 'efetivacao',
+        approverUserId: actor.userId ?? null,
+        approverName: cadastroUpperRequired(actor.name),
+        decision,
+        notes: note,
+      },
+    });
+    const updated = await this.prisma.purchaseRequisition.update({
+      where: { id: requisitionId },
+      data: { status: next, rejectionReason: note },
+      include: requisitionInclude,
+    });
+    await this.notifyRequesterDecision(updated, actor.userId, 'A efetivação da compra não foi concluída.');
+    return updated;
+  }
+
+  async executionInbox(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true, userTenants: { select: { tenantId: true } } },
+    });
+    if (!user) return { count: 0, items: [], configurationIssue: null };
+    const rows = await this.findAll({ status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO });
+    const tenantIds = new Set(user.userTenants.map((link) => link.tenantId));
+    const items: Array<Awaited<ReturnType<PurchaseWorkflowService['findAll']>>[number]> = [];
+    let configurationIssue: string | null = null;
+    for (const row of rows) {
+      if (user.role !== 'super_admin' && !tenantIds.has(row.tenantId)) continue;
+      const executor = await this.resolvePurchaseExecutor(row.tenantId);
+      if (!executor) {
+        configurationIssue = PURCHASE_EXECUTOR_MISSING;
+        continue;
+      }
+      if (user.role === 'super_admin' || executor.id === user.id) items.push(row);
+    }
+    return { count: items.length, items, configurationIssue };
+  }
+
+  private assertFootballManagerApproved(req: {
+    departmentName?: string | null;
+    approvals?: Array<{ role?: string | null; decision?: string | null }>;
+  }) {
+    if (!isFootballPurchaseDepartment(req.departmentName)) return;
+    if (!hasFootballManagerApproval(req.approvals)) {
+      throw new ForbiddenException(
+        'Requisição de futebol aguarda aprovação do gerente. O Compras não pode avançar antes dessa aprovação.',
+      );
+    }
+  }
+
+  private assertFootballManualStatus(
+    req: {
+      departmentName?: string | null;
+      approvals?: Array<{ role?: string | null; decision?: string | null }>;
+    },
+    status: string,
+  ) {
+    if (!isFootballPurchaseDepartment(req.departmentName)) return;
+    if (!hasFootballManagerApproval(req.approvals)) {
+      throw new ForbiddenException(
+        'Requisição de futebol aguarda aprovação do gerente. O Compras não pode avançar antes dessa aprovação.',
+      );
+    }
+    if (FOOTBALL_MANUAL_STATUS_BLOCKED.has(status)) {
+      throw new ForbiddenException('Esta etapa da requisição de futebol não pode ser alterada manualmente.');
+    }
+  }
+
+  private assertFootballManagerActor(actor?: { role?: string | null } | null) {
+    if (actor?.role === 'super_admin' || actor?.role === 'gerente' || actor?.role === 'gestor') return;
+    throw new ForbiddenException('Somente o gerente de futebol pode decidir esta requisição.');
+  }
+
+  private async assertPurchaseExecutor(
+    actor: { id?: string; role?: string | null } | null | undefined,
+    tenantId: string,
+  ) {
+    const executor = await this.resolvePurchaseExecutor(tenantId);
+    if (!executor) throw new BadRequestException(PURCHASE_EXECUTOR_MISSING);
+    if (actor?.role === 'super_admin' || actor?.id === executor.id) return executor;
+    throw new ForbiddenException('Somente o responsável pela efetivação pode decidir esta compra.');
+  }
+
+  private async assertActorTenant(userId: string | undefined, tenantId: string) {
+    if (!userId) return null;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true },
+    });
+    if (!user) throw new ForbiddenException('Usuário não encontrado.');
+    if (user.role === 'super_admin') return user;
+    const link = await this.prisma.userTenant.findFirst({ where: { userId, tenantId } });
+    if (!link) throw new ForbiddenException('Requisição de outro clube.');
+    return user;
+  }
+
+  private resolveFootballManagers(tenantId: string) {
+    return this.prisma.user.findMany({
+      where: {
+        blocked: false,
+        role: { in: ['gerente', 'gestor'] },
+        userTenants: { some: { tenantId } },
+      },
+      select: { id: true, name: true, role: true },
+    });
+  }
+
+  private async resolvePurchaseExecutor(tenantId: string) {
+    const settings = await this.getSettings(tenantId);
+    const userId = settings.purchaseExecutorUserId;
+    if (!userId) return null;
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, blocked: false },
+      select: { id: true, name: true, role: true, userTenants: { select: { tenantId: true } } },
+    });
+    if (!user) return null;
+    if (user.role !== 'super_admin' && !user.userTenants.some((link) => link.tenantId === tenantId)) {
+      return null;
+    }
+    return user;
+  }
+
+  private async notifyProcurementHandoff(
+    req: {
+      id: string;
+      tenantId: string;
+      tenant: { name: string };
+      requestedByName: string | null;
+      requestedByUserId?: string | null;
+      requestType?: string | null;
+      departmentName?: string | null;
+      justification?: string | null;
+    },
+    actorUserId?: string,
+    title = 'Nova requisição aprovada para compras',
+    notifyRequester = true,
+  ) {
+    await this.notify.expirePurchaseNotices(req.id);
+    void this.notify
+      .notifyNewRequisition({
+        tenantId: req.tenantId,
+        tenantName: req.tenant.name,
+        requisitionId: req.id,
+        requestedByName: req.requestedByName ?? 'Solicitante',
+        requestType: req.requestType,
+        departmentName: req.departmentName,
+        justification: req.justification,
+      })
+      .catch(() => undefined);
+    const buyers = await this.prisma.user.findMany({
+      where: {
+        blocked: false,
+        role: 'compras',
+        userTenants: { some: { tenantId: req.tenantId } },
+      },
+      select: { id: true },
+    });
+    for (const buyer of buyers) {
+      await this.notify.notifyPurchaseUserOnce({
+        userId: buyer.id,
+        title,
+        message: [
+          title === 'Nova requisição aprovada para compras'
+            ? 'Uma requisição de futebol aprovada pelo gerente aguarda o Compras.'
+            : title,
+          'Abrir: /dashboard/adm/compras',
+          this.notify.purchaseMarker(req.id),
+        ].join('\n'),
+        createdByUserId: actorUserId ?? buyer.id,
+      });
+    }
+    if (notifyRequester && req.requestedByUserId) {
+      await this.notify.notifyPurchaseUserOnce({
+        userId: req.requestedByUserId,
+        title: 'Requisição aprovada pelo gerente',
+        message: [
+          'Sua requisição foi aprovada pelo gerente e seguiu para o Compras.',
+          'Abrir: /dashboard/requisicoes',
+          this.notify.purchaseMarker(req.id),
+        ].join('\n'),
+        createdByUserId: actorUserId ?? req.requestedByUserId,
+      });
+    }
+  }
+
+  private async notifyRequesterDecision(
+    req: { id: string; requestedByUserId?: string | null },
+    actorUserId: string | undefined,
+    message: string,
+  ) {
+    if (!req.requestedByUserId) return;
+    await this.notify.expirePurchaseNotices(req.id);
+    await this.notify.notifyPurchaseUserOnce({
+      userId: req.requestedByUserId,
+      title: 'Atualização da requisição de compra',
+      message: [message, 'Abrir: /dashboard/requisicoes', this.notify.purchaseMarker(req.id)].join('\n'),
+      createdByUserId: actorUserId ?? req.requestedByUserId,
+    });
   }
 
   private async buildReceiptPdf(req: Awaited<ReturnType<PurchaseWorkflowService['findRequisition']>>) {

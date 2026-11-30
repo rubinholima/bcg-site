@@ -2,7 +2,11 @@ export const REQUISITION_STATUS_LABELS: Record<string, string> = {
   rascunho: "Rascunho",
   enviada: "Enviada",
   em_cotacao: "Em cotação",
-  aguardando_gerente: "Aguardando gerente",
+  aguardando_gerente: "Aguardando aprovação do gerente",
+  aguardando_informacao: "Aguardando informações",
+  aguardando_efetivacao: "Aguardando efetivação da compra",
+  recebimento_parcial: "Recebimento parcial",
+  cancelada: "Cancelado",
   aguardando_financeiro: "Aguardando financeiro",
   aguardando_diretoria: "Aguardando diretoria",
   aprovada: "Aprovada",
@@ -126,6 +130,8 @@ export interface PurchaseRequisitionWorkflowRow {
   departmentName: string | null;
   status: string;
   justification: string | null;
+  quoteDeadline?: string | null;
+  title?: string | null;
   items: unknown;
   totalEstimated: number | null;
   approvedTotal: number | null;
@@ -174,12 +180,49 @@ export interface PurchaseSettingsRow {
   tiNotifyPhone?: string | null;
   diretoriaNotifyEmail?: string | null;
   diretoriaNotifyPhone?: string | null;
+  purchaseExecutorUserId?: string | null;
 }
 
 export interface PurchaseSettingsSummaryRow extends PurchaseSettingsRow {
   tenantName: string;
   tenantSlug: string;
   hasSavedSettings?: boolean;
+}
+
+export function isFootballPurchaseDepartment(departmentName?: string | null): boolean {
+  const normalized = (departmentName ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+  return normalized.includes("FUTEBOL");
+}
+
+const FOOTBALL_REQUESTER_LABELS: Record<string, string> = {
+  rascunho: "Rascunho",
+  enviada: "Em análise pelo Compras",
+  aguardando_gerente: "Aguardando aprovação do gerente",
+  aguardando_informacao: "Aguardando informações",
+  em_cotacao: "Em cotação",
+  aguardando_efetivacao: "Aguardando efetivação da compra",
+  em_compra: "Compra realizada",
+  recebida_compras: "Recebido",
+  recebimento_parcial: "Recebimento parcial",
+  aguardando_assinatura: "Aguardando entrega",
+  concluida: "Concluído",
+  reprovada: "Não aprovada pelo gerente",
+  cancelada: "Cancelado",
+};
+
+export function purchaseStatusLabel(
+  status: string,
+  departmentName?: string | null,
+  requesterView = false,
+): string {
+  if (requesterView && isFootballPurchaseDepartment(departmentName)) {
+    return FOOTBALL_REQUESTER_LABELS[status] ?? REQUISITION_STATUS_LABELS[status] ?? status;
+  }
+  return REQUISITION_STATUS_LABELS[status] ?? status;
 }
 
 export function statusBadgeClass(status: string): string {

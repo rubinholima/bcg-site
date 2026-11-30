@@ -43,6 +43,8 @@ import { Tenant } from "@/types/tenant";
 import {
   PurchaseRequisitionWorkflowRow,
   REQUISITION_STATUS_LABELS,
+  isFootballPurchaseDepartment,
+  purchaseStatusLabel,
   statusBadgeClass,
   type PurchaseSettingsRow,
   type QuoteComparisonResult,
@@ -142,6 +144,7 @@ export function PurchaseRequisitionWorkflowPanel({
   const [inviteExpiresDays, setInviteExpiresDays] = useState("7");
   const [inviteSendEmail, setInviteSendEmail] = useState(true);
   const [cancelInviteId, setCancelInviteId] = useState<string | null>(null);
+  const [quoteToRemove, setQuoteToRemove] = useState<string | null>(null);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparison, setComparison] = useState<QuoteComparisonResult | null>(null);
   const [comparisonLoading, setComparisonLoading] = useState(false);
@@ -210,7 +213,7 @@ export function PurchaseRequisitionWorkflowPanel({
       setStatusDraft(data.status);
       setStatusReason("");
     } catch {
-      alert("Erro ao carregar requisição");
+      setFeedback({ open: true, title: "Erro", message: "Erro ao carregar requisição" });
     } finally {
       setDetailLoading(false);
     }
@@ -245,10 +248,17 @@ export function PurchaseRequisitionWorkflowPanel({
       setFormOpen(false);
       await load();
       if (submitAfterSave) {
-        alert("Requisição enviada para a equipe de Compras.");
+        const football = isFootballPurchaseDepartment(formDepartment);
+        setFeedback({
+          open: true,
+          title: "Requisição enviada",
+          message: football
+            ? "A requisição do Futebol aguarda a aprovação do gerente. Ela não segue para o Compras antes dessa aprovação."
+            : "Requisição enviada para a equipe de Compras.",
+        });
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao criar");
+      setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro ao criar" });
     } finally {
       setActionLoading(false);
     }
@@ -258,7 +268,7 @@ export function PurchaseRequisitionWorkflowPanel({
     if (!selected) return;
     const nextStatus = forcedStatus ?? statusDraft;
     if (nextStatus === "reprovada" && !statusReason.trim()) {
-      alert("Informe o motivo da reprovação.");
+      setFeedback({ open: true, title: "Motivo obrigatório", message: "Informe o motivo da reprovação." });
       return;
     }
     setActionLoading(true);
@@ -269,7 +279,7 @@ export function PurchaseRequisitionWorkflowPanel({
       });
       await refreshSelected();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao atualizar status");
+      setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro ao atualizar status" });
     } finally {
       setActionLoading(false);
     }
@@ -287,16 +297,23 @@ export function PurchaseRequisitionWorkflowPanel({
       await api.post(`${base}${suffix}`, body ?? {});
       await refreshSelected();
       if (path === "submit" && mode === "requester") {
-        alert(
-          "Requisição enviada. A equipe de Compras foi notificada por e-mail (se configurado em Configurações → Requisições).",
-        );
-      } else if (path === "submit-for-approval" && mode === "compras") {
-        alert(
-          "Enviada para o gerente de futebol. Após aprovação dele, segue para o Financeiro.",
-        );
+        const football = isFootballPurchaseDepartment(selected.departmentName);
+        setFeedback({
+          open: true,
+          title: "Requisição enviada",
+          message: football
+            ? "A requisição do Futebol aguarda a aprovação do gerente."
+            : "Requisição enviada para a equipe de Compras.",
+        });
+      } else if (path === "send-to-execution" && mode === "compras") {
+        setFeedback({
+          open: true,
+          title: "Enviada para efetivação",
+          message: "A compra aguarda a decisão de quem efetiva. Nenhum pagamento foi lançado.",
+        });
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro na operação");
+      setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro na operação" });
     } finally {
       setActionLoading(false);
     }
@@ -451,13 +468,15 @@ export function PurchaseRequisitionWorkflowPanel({
   const handleAddQuote = async (payload: {
     supplierId?: string;
     supplierName: string;
-    items: Array<{ description: string; quantity: number; unit?: string; unitPrice: number }>;
+    items: Array<{ description: string; quantity: number; unit?: string; unitPrice: number; productUrl?: string }>;
     pricingBreakdown: { tax?: number; shipping?: number; discount?: number; otherCosts?: number };
     totalAmount: number;
     deliveryDays?: number;
     paymentTerms?: string;
     validUntil?: string;
     notes?: string;
+    marketplace?: string;
+    cartUrl?: string;
     attachmentUrl?: string;
   }) => {
     if (!selected) return;
@@ -467,7 +486,7 @@ export function PurchaseRequisitionWorkflowPanel({
       setQuoteOpen(false);
       await refreshSelected();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao adicionar cotação");
+      setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro ao adicionar cotação" });
     } finally {
       setActionLoading(false);
     }
@@ -485,7 +504,7 @@ export function PurchaseRequisitionWorkflowPanel({
       setReceiveOpen(false);
       await refreshSelected();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro no recebimento");
+      setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro no recebimento" });
     } finally {
       setActionLoading(false);
     }
@@ -577,7 +596,7 @@ export function PurchaseRequisitionWorkflowPanel({
                       <TableCell className="uppercase text-xs">{r.requestType}</TableCell>
                       <TableCell>
                         <span className={statusBadgeClass(r.status)}>
-                          {REQUISITION_STATUS_LABELS[r.status] ?? r.status}
+                          {purchaseStatusLabel(r.status, r.departmentName, mode === "requester")}
                         </span>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -607,7 +626,7 @@ export function PurchaseRequisitionWorkflowPanel({
               <DialogHeader>
                 <DialogTitle>Requisição — {formatRequesterDisplay(selected.requestedByName, selected.requesterEmail).name}</DialogTitle>
                 <p className="text-sm text-muted-foreground">
-                  {selected.tenant.name} · {REQUISITION_STATUS_LABELS[selected.status] ?? selected.status}
+                  {selected.tenant.name} · {purchaseStatusLabel(selected.status, selected.departmentName, mode === "requester")}
                 </p>
                 <p className="text-sm pt-1">
                   <span className="text-muted-foreground">Solicitante:</span>{" "}
@@ -751,18 +770,9 @@ export function PurchaseRequisitionWorkflowPanel({
                               variant="ghost"
                               className="h-8 w-8"
                               disabled={actionLoading}
-                              onClick={async (e) => {
+                              onClick={(e) => {
                                 e.stopPropagation();
-                                if (!confirm("Remover cotação?")) return;
-                                setActionLoading(true);
-                                try {
-                                  await api.delete(`/compras/workflow/requisitions/${selected.id}/quotes/${q.id}`);
-                                  await refreshSelected();
-                                } catch (err) {
-                                  alert(err instanceof Error ? err.message : "Erro");
-                                } finally {
-                                  setActionLoading(false);
-                                }
+                                setQuoteToRemove(q.id);
                               }}
                             >
                               <Trash2 className="h-4 w-4 text-destructive" />
@@ -801,14 +811,12 @@ export function PurchaseRequisitionWorkflowPanel({
                         </option>
                       ))}
                     </NativeSelect>
-                    {statusDraft === "reprovada" ? (
-                      <Input
-                        value={statusReason}
-                        onChange={(e) => setStatusReason(e.target.value)}
-                        placeholder="Motivo da reprovação"
-                        disabled={actionLoading}
-                      />
-                    ) : null}
+                    <Input
+                      value={statusReason}
+                      onChange={(e) => setStatusReason(e.target.value)}
+                      placeholder="Motivo da reprovação"
+                      disabled={actionLoading}
+                    />
                     <div className="flex flex-wrap gap-2">
                       <Button
                         type="button"
@@ -819,6 +827,7 @@ export function PurchaseRequisitionWorkflowPanel({
                       >
                         Atualizar status
                       </Button>
+                      {!isFootballPurchaseDepartment(selected.departmentName) ? (
                       <Button
                         type="button"
                         size="sm"
@@ -828,25 +837,27 @@ export function PurchaseRequisitionWorkflowPanel({
                       >
                         Aprovar
                       </Button>
+                      ) : null}
                       <Button
                         type="button"
                         size="sm"
                         variant="destructive"
                         disabled={actionLoading}
                         onClick={() => {
-                          const reason = prompt("Motivo da reprovação:");
-                          if (!reason?.trim()) return;
-                          setStatusReason(reason.trim());
+                          if (!statusReason.trim()) {
+                            setFeedback({ open: true, title: "Motivo obrigatório", message: "Informe o motivo da reprovação." });
+                            return;
+                          }
                           void (async () => {
                             setActionLoading(true);
                             try {
                               await api.patch(`/compras/workflow/requisitions/${selected.id}/status`, {
                                 status: "reprovada",
-                                reason: reason.trim(),
+                                reason: statusReason.trim(),
                               });
                               await refreshSelected();
                             } catch (err) {
-                              alert(err instanceof Error ? err.message : "Erro ao reprovar");
+                              setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro ao reprovar" });
                             } finally {
                               setActionLoading(false);
                             }
@@ -897,13 +908,29 @@ export function PurchaseRequisitionWorkflowPanel({
                         Adicionar cotação
                       </Button>
                     ) : null}
-                    <Button type="button" disabled={actionLoading} onClick={() => runAction("submit-for-approval")}>
-                      Enviar para aprovação
-                    </Button>
+                    {isFootballPurchaseDepartment(selected.departmentName) ? (
+                      <Button
+                        type="button"
+                        disabled={actionLoading || !selected.selectedQuoteId}
+                        onClick={() => runAction("send-to-execution")}
+                      >
+                        Enviar para efetivação da compra
+                      </Button>
+                    ) : (
+                      <Button type="button" disabled={actionLoading} onClick={() => runAction("submit-for-approval")}>
+                        Enviar para aprovação
+                      </Button>
+                    )}
                   </>
                 )}
                 {(mode === "gerente" || mode === "financeiro" || mode === "diretoria") && (
                   <>
+                    <Input
+                      value={statusReason}
+                      onChange={(e) => setStatusReason(e.target.value)}
+                      placeholder="Motivo, se for rejeitar ou pedir informações"
+                      disabled={actionLoading}
+                    />
                     <Button type="button" disabled={actionLoading} onClick={() => runAction("approve", {
                       role: mode === "diretoria" ? "diretoria" : mode === "gerente" ? "gerente" : "financeiro",
                     })}>
@@ -911,15 +938,34 @@ export function PurchaseRequisitionWorkflowPanel({
                       Aprovar
                     </Button>
                     <Button type="button" variant="destructive" disabled={actionLoading} onClick={() => {
-                      const reason = prompt("Motivo da reprovação:");
-                      if (reason) runAction("reject", {
+                      if (!statusReason.trim()) {
+                        setFeedback({ open: true, title: "Motivo obrigatório", message: "Informe o motivo da reprovação." });
+                        return;
+                      }
+                      void runAction("reject", {
                         role: mode === "diretoria" ? "diretoria" : mode === "gerente" ? "gerente" : "financeiro",
-                        reason,
+                        reason: statusReason.trim(),
                       });
                     }}>
                       <X className="h-4 w-4 mr-1" />
                       Reprovar
                     </Button>
+                    {mode === "gerente" && isFootballPurchaseDepartment(selected.departmentName) ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={actionLoading}
+                        onClick={() => {
+                          if (!statusReason.trim()) {
+                            setFeedback({ open: true, title: "Explicação obrigatória", message: "Informe o que precisa ser complementado." });
+                            return;
+                          }
+                          void runAction("request-info", { explanation: statusReason.trim() });
+                        }}
+                      >
+                        Solicitar informações
+                      </Button>
+                    ) : null}
                   </>
                 )}
                 {mode === "compras" && selected.status === "aprovada" && (
@@ -1225,6 +1271,38 @@ export function PurchaseRequisitionWorkflowPanel({
           <AlertDialogFooter>
             <AlertDialogCancel>Voltar</AlertDialogCancel>
             <AlertDialogAction onClick={() => void confirmCancelInvite()}>Cancelar convite</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={quoteToRemove != null} onOpenChange={(open) => !open && setQuoteToRemove(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remover cotação?</AlertDialogTitle>
+            <AlertDialogDescription>A proposta deixa de aparecer nesta requisição.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const quoteId = quoteToRemove;
+                if (!selected || !quoteId) return;
+                setQuoteToRemove(null);
+                void (async () => {
+                  setActionLoading(true);
+                  try {
+                    await api.delete(`/compras/workflow/requisitions/${selected.id}/quotes/${quoteId}`);
+                    await refreshSelected();
+                  } catch (err) {
+                    setFeedback({ open: true, title: "Erro", message: err instanceof Error ? err.message : "Erro" });
+                  } finally {
+                    setActionLoading(false);
+                  }
+                })();
+              }}
+            >
+              Remover
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

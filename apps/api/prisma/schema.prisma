@@ -3382,6 +3382,8 @@ model PurchaseSetting {
   tiNotifyPhone         String?
   diretoriaNotifyEmail  String?
   diretoriaNotifyPhone  String?
+  /// Usuário autorizado a efetivar a compra. Não é o módulo financeiro.
+  purchaseExecutorUserId String?
   updatedAt             DateTime @updatedAt
 }
 

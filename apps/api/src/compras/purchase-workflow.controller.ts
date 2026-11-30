@@ -115,6 +115,7 @@ export class PurchaseWorkflowController {
       tiNotifyPhone?: string | null;
       diretoriaNotifyEmail?: string | null;
       diretoriaNotifyPhone?: string | null;
+      purchaseExecutorUserId?: string | null;
     },
   ) {
     return this.workflow.upsertSettings(tenantId, body);
@@ -147,6 +148,7 @@ export class PurchaseWorkflowController {
       status: status?.trim() || undefined,
       requestType: requestType?.trim() || undefined,
       requestedByUserId: mine === '1' || mine === 'true' ? req?.user.sub : undefined,
+      procurementInbox: mine !== '1' && mine !== 'true',
     });
   }
 
@@ -193,8 +195,8 @@ export class PurchaseWorkflowController {
 
   @Post('requisitions/:id/start-quotation')
   @RequireModule('adm_compras')
-  startQuotation(@Param('id') id: string) {
-    return this.workflow.startQuotation(id);
+  startQuotation(@Param('id') id: string, @Req() req: AuthedRequest) {
+    return this.workflow.startQuotation(id, req.user.sub);
   }
 
   @Post('requisitions/:id/quote-invites')
@@ -260,6 +262,7 @@ export class PurchaseWorkflowController {
         quantity: number;
         unit?: string;
         unitPrice: number;
+        productUrl?: string;
         tax?: number;
         shipping?: number;
         discount?: number;
@@ -267,6 +270,8 @@ export class PurchaseWorkflowController {
       totalAmount: number;
       deliveryDays?: number;
       notes?: string;
+      marketplace?: string;
+      cartUrl?: string;
       attachmentUrl?: string;
       paymentTerms?: string;
       validUntil?: string;
@@ -337,6 +342,69 @@ export class PurchaseWorkflowController {
       moduleSlugs: slugs,
     });
     return this.workflow.reject(id, role, requestActor(req.user), reason);
+  }
+
+  @Post('requisitions/:id/request-info')
+  @RequireModule(['futebol_logistica', 'requisicoes'])
+  requestInfo(
+    @Param('id') id: string,
+    @Body('explanation') explanation: string,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.workflow.requestMoreInfo(id, requestActor(req.user), explanation);
+  }
+
+  @Post('requisitions/:id/send-to-execution')
+  @RequireModule('adm_compras')
+  sendToExecution(@Param('id') id: string, @Req() req: AuthedRequest) {
+    return this.workflow.sendToExecution(id, requestActor(req.user));
+  }
+
+  @Get('execution-inbox')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  executionInbox(@Req() req: AuthedRequest) {
+    return this.workflow.executionInbox(req.user.sub);
+  }
+
+  @Post('requisitions/:id/confirm-purchase')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  confirmPurchase(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Body()
+    body: {
+      actualAmount: number;
+      purchasedAt?: string;
+      supplierName?: string;
+      marketplace?: string;
+      orderReference?: string;
+      expectedDelivery?: string;
+      notes?: string;
+      items?: Array<{ description: string; quantity: number; unitPrice?: number }>;
+    },
+  ) {
+    return this.workflow.confirmPurchase(id, requestActor(req.user), body);
+  }
+
+  @Post('requisitions/:id/return-to-procurement')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  returnToProcurement(
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.workflow.returnPurchaseForRevision(id, requestActor(req.user), reason);
+  }
+
+  @Post('requisitions/:id/execution-decision')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  executionDecision(
+    @Param('id') id: string,
+    @Body('decision') decision: 'reject' | 'cancel' | 'keep',
+    @Body('reason') reason: string | undefined,
+    @Req() req: AuthedRequest,
+  ) {
+    return this.workflow.decidePendingPurchase(id, requestActor(req.user), decision, reason);
   }
 
   @Post('requisitions/:id/create-order')
