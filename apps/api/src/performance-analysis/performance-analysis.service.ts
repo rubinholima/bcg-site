@@ -1749,21 +1749,43 @@ export class PerformanceAnalysisService {
     const plain = (value: string) =>
       value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '').slice(0, 90);
     page.drawText(plain(`Analise ${session.title}`), { x: 40, y: 800, size: 16, font });
-    page.drawText(`Eventos: ${events.length}`, { x: 40, y: 776, size: 11, font });
-    events.slice(0, 24).forEach((event, index) => {
-      const line = plain(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''}`);
-      page.drawText(line, { x: 40, y: 750 - index * 14, size: 9, font });
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: session.tenantId },
+      select: { name: true },
     });
-    const counts = new Map<string, number>();
-    for (const event of events) {
-      const label = event.tagDefinition?.label ?? 'tag';
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    let barY = 380;
-    for (const [label, total] of [...counts.entries()].slice(0, 8)) {
-      page.drawText(plain(label), { x: 40, y: barY, size: 8, font });
-      page.drawRectangle({ x: 180, y: barY - 2, width: Math.min(300, total * 18), height: 8 });
-      barY -= 16;
+    const stored = await this.prisma.analysisSession.findUnique({
+      where: { id: session.id },
+      select: { studioReport: true },
+    });
+    const report = stored?.studioReport as { title?: string; charts?: Array<{ title?: string; type?: string }> } | null;
+    page.drawText(plain(tenant?.name ?? 'CUP360'), { x: 40, y: 784, size: 11, font });
+    page.drawText(`Eventos: ${events.length}`, { x: 220, y: 784, size: 11, font });
+    events.slice(0, 16).forEach((event, index) => {
+      const line = plain(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''} ${event.eventQualifier ?? ''}`);
+      page.drawText(line, { x: 40, y: 760 - index * 14, size: 9, font });
+    });
+    const configured = report?.charts ?? [];
+    if (configured.length) {
+      configured.slice(0, 6).forEach((chart, index) => {
+        page.drawText(plain(`${chart.type ?? 'bar'}: ${chart.title ?? 'Grafico'}`), {
+          x: 40,
+          y: 480 - index * 16,
+          size: 10,
+          font,
+        });
+      });
+    } else {
+      const counts = new Map<string, number>();
+      for (const event of events) {
+        const label = event.tagDefinition?.label ?? 'tag';
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+      let barY = 480;
+      for (const [label, total] of [...counts.entries()].slice(0, 8)) {
+        page.drawText(plain(label), { x: 40, y: barY, size: 8, font });
+        page.drawRectangle({ x: 180, y: barY - 2, width: Math.min(300, total * 18), height: 8 });
+        barY -= 16;
+      }
     }
     const zones = new Map<string, number>();
     for (const event of events) {
