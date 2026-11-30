@@ -7,6 +7,7 @@ import {
   competitionContext,
   deliverScoutingNotice,
   groupIndicators,
+  selectDueNotices,
   scheduledSyncDecision,
   type ScoredMark,
 } from './competition-intelligence.logic';
@@ -80,6 +81,12 @@ describe('inteligência entre competições', () => {
     expect(scheduledSyncDecision({ environmentEnabled: false, syncEnabled: true, nextSyncAtMs: null, lockUntilMs: null, nowMs: 1, failed: false, intervalHours: 24 }).run).toBe(false);
     expect(scheduledSyncDecision({ environmentEnabled: true, syncEnabled: true, nextSyncAtMs: null, lockUntilMs: null, nowMs: 1, failed: true, intervalHours: 24 }).nextSyncAtMs).toBe(1 + 48 * 60 * 60 * 1000);
     expect(scheduledSyncDecision({ environmentEnabled: true, syncEnabled: true, nextSyncAtMs: null, lockUntilMs: 50, nowMs: 10, failed: false, intervalHours: 24 }).reason).toMatch(/andamento/);
+    const due = selectDueNotices([
+      { recipientUserId: 'u', kind: 'upcoming-assignment', subjectId: 'jogo', dueMs: 20, open: true },
+      { recipientUserId: 'u', kind: 'task-deadline', subjectId: 'tarefa', dueMs: 1, open: true },
+    ], 10, []);
+    expect(due.map((item) => item.kind)).toEqual(['upcoming-assignment', 'task-deadline-overdue']);
+    expect(due.every((item) => item.dispatch === false && item.delivered)).toBe(true);
     expect(buildFmfExternalId(1, { fmfJogoNumber: 3, homeName: 'A', awayName: 'B' } as never)).toBe('fmf-d1-j3');
     expect(TRYOUT_STAGES).toContain('tryout');
   });

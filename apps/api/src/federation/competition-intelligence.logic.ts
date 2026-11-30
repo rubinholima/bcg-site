@@ -146,6 +146,18 @@ export function deliverScoutingNotice(input: {
   return { ...plan, delivered: true, channel: 'in_app' as const, dispatch: false as const };
 }
 
+export function selectDueNotices(items: Array<{ recipientUserId: string; kind: string; subjectId: string; dueMs: number | null; open: boolean }>, nowMs: number, alreadySent: string[]) {
+  const windowMs = 24 * 60 * 60 * 1000;
+  return items.flatMap((item) => {
+    const upcoming = item.dueMs != null && item.dueMs >= nowMs && item.dueMs - nowMs <= windowMs;
+    const overdue = item.open && item.dueMs != null && item.dueMs < nowMs;
+    const immediate = item.kind === 'schedule-change' || item.kind === 'second-evaluation';
+    if (!upcoming && !overdue && !immediate) return [];
+    const kind = overdue && !immediate ? `${item.kind}-overdue` : item.kind;
+    return [{ ...deliverScoutingNotice({ recipientUserId: item.recipientUserId, kind, subjectId: item.subjectId, alreadySent, inApp: true, email: false, transport: 'mock' }), kind }];
+  });
+}
+
 export function scheduledSyncDecision(input: { environmentEnabled: boolean; syncEnabled: boolean; nextSyncAtMs: number | null; lockUntilMs: number | null; nowMs: number; failed: boolean; intervalHours: number }) {
   if (!input.environmentEnabled) return { run: false as const, reason: 'agenda desligada no ambiente' };
   if (!input.syncEnabled) return { run: false as const, reason: 'competição sem agenda' };

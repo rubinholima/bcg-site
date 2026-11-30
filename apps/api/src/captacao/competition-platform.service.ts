@@ -12,7 +12,7 @@ import {
   syncPlan,
 } from '../federation/competition-platform.logic';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
-import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, type GroupFact } from '../federation/competition-intelligence.logic';
+import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, selectDueNotices, type GroupFact } from '../federation/competition-intelligence.logic';
 import { assertCanManageOpportunity } from '../federation/talent-monitor.logic';
 
 @Injectable()
@@ -380,7 +380,14 @@ export class CompetitionPlatformService {
       });
       executed += fixtures >= 0 ? 1 : 0;
     }
-    return { executed, scheduled: environmentEnabled };
+    if (!environmentEnabled) return { executed, scheduled: false, notices: 0 };
+    const assignments = await this.prisma.externalMatchAssignment.findMany({ include: { fixture: true } });
+    const tasks = await this.prisma.talentTask.findMany();
+    const notices = selectDueNotices([
+      ...assignments.map((item) => ({ recipientUserId: item.userId, kind: item.targetAthleteId ? 'second-evaluation' : 'upcoming-assignment', subjectId: item.fixtureId, dueMs: item.deadlineAt?.getTime() ?? item.fixture.kickoffAt?.getTime() ?? null, open: item.status !== 'completed' })),
+      ...tasks.map((item) => ({ recipientUserId: item.assigneeUserId ?? '', kind: 'task-deadline', subjectId: item.id, dueMs: item.deadlineAt?.getTime() ?? null, open: item.status !== 'concluida' })),
+    ].filter((item) => item.recipientUserId), now.getTime(), []);
+    return { executed, scheduled: true, notices: notices.filter((item) => item.delivered).length };
   }
 
   noticeFor(input: { recipientUserId: string; kind: string; subjectId: string; alreadySent?: string[] }) {
