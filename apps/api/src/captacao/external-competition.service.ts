@@ -1,15 +1,24 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { parseFpfGroupBulletin } from '../federation/fpf/fpf-group.parser';
 import { parseFpfFixtureTable } from '../federation/fpf/fpf-fixture.parser';
 import { COPINHA_2027_GROUP_BULLETIN } from '../federation/fpf/copinha-2027-bulletin';
 import {
+  appendObservation,
+  appendRevision,
+  assertCanEvaluate,
   assignmentNotice,
   assertSeasonIsolation,
+  classifyRating,
   externalAthleteKey,
+  matchesAssignmentFilter,
+  nextAssignmentStatus,
+  normalizeScore,
   scheduleConflict,
   starsFromScore,
+  teamCoverage,
 } from '../federation/competition-monitor.logic';
 
 const COPINHA_2027 = {
@@ -209,60 +218,128 @@ export class ExternalCompetitionService {
     });
   }
 
-  async myAssignments(userId: string, allowed: string[] | null) {
+  async myAssignments(userId: string, allowed: string[] | null, filter = 'all') {
     const rows = await this.prisma.externalMatchAssignment.findMany({
       where: { userId },
-      include: { fixture: { include: { competition: true } } },
+      include: {
+        fixture: {
+          include: {
+            competition: true,
+            group: true,
+            homeClub: true,
+            awayClub: true,
+            roster: true,
+            evaluations: { where: { evaluatorUserId: userId } },
+          },
+        },
+      },
       orderBy: { assignedAt: 'desc' },
     });
-    return rows.filter((row) => this.tenants.canAccessTenant(allowed, row.fixture.competition.tenantId));
+    return rows
+      .filter((row) => this.tenants.canAccessTenant(allowed, row.fixture.competition.tenantId))
+      .filter((row) => matchesAssignmentFilter({
+        status: row.status,
+        kickoffMs: row.fixture.kickoffAt?.getTime() ?? null,
+      }, filter, Date.now()))
+      .map((row) => {
+        const coverage = teamCoverage(
+          row.fixture.roster.map((player) => player.athleteId),
+          row.fixture.evaluations.map((mark) => ({ athleteId: mark.athleteId, score: mark.score, status: mark.participation ?? mark.status })),
+        );
+        return { ...row, evaluatedCount: coverage.evaluated, remainingCount: coverage.untouched };
+      });
   }
 
   async saveEvaluation(body: {
     fixtureId: string;
     athleteId: string;
     clubId: string;
-    evaluatorUserId: string;
     score?: number | null;
     position?: string | null;
     observation?: string | null;
     recommendation?: string | null;
-    status?: 'draft' | 'completed';
-  }, allowed: string[] | null) {
+    technicalNotes?: string | null;
+    videoRef?: string | null;
+    matchMinute?: number | null;
+    participation?: string | null;
+    status?: string;
+  }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     const fixture = await this.prisma.externalCompetitionFixture.findUnique({
       where: { id: body.fixtureId },
-      include: { competition: true },
+      include: { competition: true, assignments: true },
     });
     if (!fixture) throw new NotFoundException('Jogo não encontrado.');
     this.guard(allowed, fixture.competition.tenantId);
-    const stars = starsFromScore(body.score ?? null);
-    return this.prisma.externalMatchEvaluation.upsert({
-      where: {
-        fixtureId_athleteId_evaluatorUserId: {
-          fixtureId: body.fixtureId,
-          athleteId: body.athleteId,
-          evaluatorUserId: body.evaluatorUserId,
-        },
+    try {
+      assertCanEvaluate({ actorId, assignedIds: fixture.assignments.map((row) => row.userId), coordinator });
+    } catch {
+      throw new ForbiddenException('Sem designação para este jogo.');
+    }
+    const own = fixture.assignments.find((row) => row.userId === actorId);
+    if (own?.status === 'completed' && !coordinator) {
+      throw new BadRequestException('A avaliação está concluída. Peça a reabertura.');
+    }
+    const participation = body.participation ?? null;
+    const score = participation === 'did_not_play' || participation === 'insufficient' ? null : normalizeScore(body.score ?? null);
+    const where = {
+      fixtureId_athleteId_evaluatorUserId: {
+        fixtureId: body.fixtureId,
+        athleteId: body.athleteId,
+        evaluatorUserId: actorId,
       },
+    };
+    const existing = await this.prisma.externalMatchEvaluation.findUnique({ where });
+    const changed = existing != null && (
+      existing.score !== score
+      || (existing.observation ?? '') !== (body.observation ?? '')
+      || (existing.participation ?? '') !== (participation ?? '')
+    );
+    const revisions = changed
+      ? appendRevision(existing.revisions, {
+        at: new Date().toISOString(),
+        evaluatorUserId: actorId,
+        score: existing.score,
+        observation: existing.observation,
+        participation: existing.participation,
+      }) as Prisma.InputJsonValue
+      : undefined;
+    const saved = await this.prisma.externalMatchEvaluation.upsert({
+      where,
       create: {
         fixtureId: body.fixtureId,
         athleteId: body.athleteId,
         clubId: body.clubId,
-        evaluatorUserId: body.evaluatorUserId,
-        score: body.score ?? null,
+        evaluatorUserId: actorId,
+        score,
         position: body.position ?? null,
         observation: body.observation ?? null,
         recommendation: body.recommendation ?? null,
+        technicalNotes: body.technicalNotes ?? null,
+        videoRef: body.videoRef ?? null,
+        matchMinute: body.matchMinute ?? null,
+        participation,
         status: body.status ?? 'draft',
       },
       update: {
-        score: body.score ?? null,
+        score,
         position: body.position ?? null,
         observation: body.observation ?? null,
         recommendation: body.recommendation ?? null,
+        technicalNotes: body.technicalNotes ?? null,
+        videoRef: body.videoRef ?? null,
+        matchMinute: body.matchMinute ?? null,
+        participation,
         status: body.status ?? 'draft',
+        ...(revisions ? { revisions } : {}),
       },
-    }).then((row) => ({ ...row, stars }));
+    });
+    if (own && (own.status === 'pending' || own.status === 'reopened')) {
+      await this.prisma.externalMatchAssignment.update({
+        where: { id: own.id },
+        data: { status: 'in_progress' },
+      });
+    }
+    return { ...saved, stars: starsFromScore(saved.score) };
   }
 
   async registerAthlete(tenantId: string, body: { registrationId?: string; sourceAthleteId?: string; name: string; currentClub?: string; position?: string }, allowed: string[] | null) {
@@ -294,5 +371,169 @@ export class ExternalCompetitionService {
     });
     await this.prisma.externalCompetitionAthlete.update({ where: { id: athlete.id }, data: { prospectId: prospect.id } });
     return { prospectId: prospect.id, created: true, playerId: null };
+  }
+
+  async workspace(fixtureId: string, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    const fixture = await this.prisma.externalCompetitionFixture.findUnique({
+      where: { id: fixtureId },
+      include: {
+        competition: true,
+        group: true,
+        homeClub: true,
+        awayClub: true,
+        assignments: { include: { user: { select: { id: true, name: true } } } },
+        roster: { include: { athlete: true, club: true }, orderBy: [{ role: 'asc' }, { shirtNumber: 'asc' }] },
+        evaluations: coordinator ? true : { where: { evaluatorUserId: actorId } },
+      },
+    });
+    if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+    this.guard(allowed, fixture.competition.tenantId);
+    try {
+      assertCanEvaluate({ actorId, assignedIds: fixture.assignments.map((row) => row.userId), coordinator });
+    } catch {
+      throw new ForbiddenException('Sem designação para este jogo.');
+    }
+    const mine = fixture.evaluations.filter((row) => row.evaluatorUserId === actorId);
+    const cover = (clubId: string | null) => teamCoverage(
+      fixture.roster.filter((row) => row.clubId === clubId).map((row) => row.athleteId),
+      mine.map((row) => ({ athleteId: row.athleteId, score: row.score, status: row.participation ?? row.status })),
+    );
+    return {
+      ...fixture,
+      officialReportAvailable: false,
+      transmissionUrl: null,
+      liveExternalFeed: false,
+      canCoordinate: coordinator,
+      myEvaluations: mine,
+      coverage: { home: cover(fixture.homeClubId), away: cover(fixture.awayClubId) },
+    };
+  }
+
+  async addProvisionalPlayer(fixtureId: string, body: {
+    clubId: string;
+    sourceAthleteId: string;
+    name: string;
+    shirtNumber?: number | null;
+    role: 'starter' | 'substitute';
+    position?: string | null;
+  }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    const fixture = await this.workspace(fixtureId, actorId, allowed, coordinator);
+    const club = await this.prisma.externalCompetitionClub.findUnique({
+      where: { id: body.clubId },
+      select: { name: true },
+    });
+    const athlete = await this.registerAthlete(fixture.competition.tenantId, {
+      sourceAthleteId: body.sourceAthleteId,
+      name: body.name,
+      currentClub: club?.name,
+      position: body.position ?? undefined,
+    }, allowed);
+    return this.prisma.externalCompetitionRosterEntry.upsert({
+      where: { fixtureId_athleteId: { fixtureId, athleteId: athlete.id } },
+      create: {
+        fixtureId,
+        clubId: body.clubId,
+        athleteId: athlete.id,
+        shirtNumber: body.shirtNumber ?? null,
+        role: body.role,
+        provisional: true,
+      },
+      update: { shirtNumber: body.shirtNumber ?? null, role: body.role, provisional: true },
+    });
+  }
+
+  async addObservation(fixtureId: string, athleteId: string, body: { minute: number; text: string }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    await this.workspace(fixtureId, actorId, allowed, coordinator);
+    const current = await this.prisma.externalMatchEvaluation.findUnique({
+      where: { fixtureId_athleteId_evaluatorUserId: { fixtureId, athleteId, evaluatorUserId: actorId } },
+    });
+    const roster = await this.prisma.externalCompetitionRosterEntry.findFirst({ where: { fixtureId, athleteId } });
+    if (!roster) throw new BadRequestException('Atleta fora da lista deste jogo.');
+    const history = Array.isArray(current?.observations) ? current.observations : [];
+    const observations = appendObservation(history, {
+      minute: body.minute,
+      text: body.text.trim(),
+      at: new Date().toISOString(),
+    }) as Prisma.InputJsonValue;
+    if (!current) {
+      return this.prisma.externalMatchEvaluation.create({
+        data: {
+          fixtureId,
+          athleteId,
+          clubId: roster.clubId,
+          evaluatorUserId: actorId,
+          score: null,
+          observations,
+          status: 'draft',
+        },
+      });
+    }
+    return this.prisma.externalMatchEvaluation.update({
+      where: { id: current.id },
+      data: { observations },
+    });
+  }
+
+  async setAssignmentStatus(fixtureId: string, action: 'start' | 'complete' | 'reopen', actorId: string, allowed: string[] | null, coordinator: boolean, targetUserId?: string) {
+    if (action === 'reopen' && !coordinator) throw new ForbiddenException('Só a coordenação reabre a avaliação.');
+    const assignment = await this.prisma.externalMatchAssignment.findFirst({
+      where: { fixtureId, userId: action === 'reopen' ? (targetUserId ?? actorId) : actorId },
+      include: { fixture: { include: { competition: true, roster: true } } },
+    });
+    if (!assignment) throw new NotFoundException('Designação não encontrada.');
+    this.guard(allowed, assignment.fixture.competition.tenantId);
+    const status = nextAssignmentStatus(assignment.status, action);
+    const history = Array.isArray(assignment.history) ? assignment.history : [];
+    return this.prisma.externalMatchAssignment.update({
+      where: { id: assignment.id },
+      data: {
+        status,
+        history: [...history, { at: new Date().toISOString(), actorId, action }],
+      },
+    });
+  }
+
+  async evaluationSummary(competitionId: string, allowed: string[] | null) {
+    const competition = await this.prisma.externalCompetition.findUnique({
+      where: { id: competitionId },
+      include: {
+        fixtures: {
+          include: {
+            assignments: { include: { user: { select: { id: true, name: true } } } },
+            roster: true,
+            evaluations: true,
+            homeClub: true,
+            awayClub: true,
+          },
+        },
+      },
+    });
+    if (!competition) throw new NotFoundException('Competição não encontrada.');
+    this.guard(allowed, competition.tenantId);
+    return competition.fixtures.map((fixture) => {
+      const bands = { above_7: 0, from_5_to_7: 0, below_5: 0, unevaluated: 0, did_not_play: 0, insufficient: 0 };
+      const seen = new Set<string>();
+      for (const mark of fixture.evaluations) {
+        const key = `${mark.evaluatorUserId}:${mark.athleteId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        bands[classifyRating({ athleteId: mark.athleteId, score: mark.score, status: mark.participation ?? mark.status })] += 1;
+      }
+      const listed = new Set(fixture.roster.map((row) => row.athleteId));
+      const touched = new Set(fixture.evaluations.map((row) => row.athleteId));
+      bands.unevaluated += [...listed].filter((id) => !touched.has(id)).length;
+      return {
+        fixtureId: fixture.id,
+        home: fixture.homeLabel ?? fixture.homeClub?.name ?? 'A definir',
+        away: fixture.awayLabel ?? fixture.awayClub?.name ?? 'A definir',
+        coaches: fixture.assignments.map((row) => ({ id: row.userId, name: row.user.name, status: row.status })),
+        bands,
+        coverage: teamCoverage(fixture.roster.map((row) => row.athleteId), fixture.evaluations.map((row) => ({
+          athleteId: row.athleteId,
+          score: row.score,
+          status: row.participation ?? row.status,
+        }))),
+      };
+    });
   }
 }

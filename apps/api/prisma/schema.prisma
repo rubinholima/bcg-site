@@ -9163,6 +9163,12 @@ model ExternalMatchEvaluation {
   position     String?
   observation  String?  @db.Text
   recommendation String?
+  technicalNotes String? @db.Text
+  videoRef     String?
+  matchMinute  Int?
+  observations Json?
+  revisions    Json?
+  participation String?
   status       String   @default("draft")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 type Competition = {
   id: string;
@@ -44,8 +46,45 @@ type Assignment = {
   id: string;
   status: string;
   deadlineAt?: string | null;
-  fixture: { dateLabel?: string | null; timeLabel?: string | null; homeLabel?: string | null; awayLabel?: string | null; competition: { name: string } };
+  evaluatedCount?: number;
+  remainingCount?: number;
+  fixture: {
+    id: string;
+    phase?: string;
+    status?: string;
+    venue?: string | null;
+    dateLabel?: string | null;
+    timeLabel?: string | null;
+    homeLabel?: string | null;
+    awayLabel?: string | null;
+    homeClub?: { name: string } | null;
+    awayClub?: { name: string } | null;
+    group?: { name?: string | null } | null;
+    competition: { name: string };
+  };
 };
+
+function assignmentLabel(status: string) {
+  if (status === "pending") return "Pendente";
+  if (status === "in_progress") return "Em avaliação";
+  if (status === "completed") return "Concluída";
+  if (status === "reopened") return "Reaberta para revisão";
+  return status;
+}
+
+function actionLabel(status: string) {
+  if (status === "in_progress" || status === "reopened") return "Continuar avaliação";
+  if (status === "completed") return "Ver avaliação";
+  return "Iniciar avaliação";
+}
+
+const FILTERS = [
+  ["upcoming", "Próximos"],
+  ["today", "Hoje"],
+  ["in_progress", "Em avaliação"],
+  ["pending", "Pendentes"],
+  ["completed", "Concluídos"],
+] as const;
 
 export function CompetitionMonitor() {
   const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
@@ -54,14 +93,13 @@ export function CompetitionMonitor() {
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [mine, setMine] = useState<Assignment[]>([]);
+  const [matchFilter, setMatchFilter] = useState("upcoming");
+  const [summary, setSummary] = useState<Array<{ fixtureId: string; home: string; away: string; coaches: Array<{ id: string; name: string | null; status: string }>; bands: Record<string, number> }>>([]);
+  const [reopen, setReopen] = useState<{ fixtureId: string; userId: string; name: string } | null>(null);
   const [message, setMessage] = useState("");
   const [fixtureId, setFixtureId] = useState("");
   const [coachId, setCoachId] = useState("");
   const [deadline, setDeadline] = useState("");
-  const [athleteKey, setAthleteKey] = useState("");
-  const [athleteName, setAthleteName] = useState("");
-  const [score, setScore] = useState("");
-  const [note, setNote] = useState("");
 
   useEffect(() => {
     void api.get<Array<{ id: string; name: string }>>("/tenants?clubsOnly=1").then((res) => {
@@ -69,8 +107,8 @@ export function CompetitionMonitor() {
       setTenants(list);
       if (list[0]) setTenantId(list[0].id);
     }).catch(() => setTenants([]));
-    void api.get<Assignment[]>("/captacao/competitions/mine").then((res) => setMine(res.data ?? [])).catch(() => setMine([]));
-  }, []);
+    void api.get<Assignment[]>(`/captacao/competitions/mine?filter=${matchFilter}`).then((res) => setMine(res.data ?? [])).catch(() => setMine([]));
+  }, [matchFilter]);
 
   useEffect(() => {
     if (!tenantId) return;
@@ -83,6 +121,7 @@ export function CompetitionMonitor() {
   useEffect(() => {
     if (!selectedId) return;
     void api.get<Detail>(`/captacao/competitions/${selectedId}`).then((res) => setDetail(res.data)).catch(() => setDetail(null));
+    void api.get<typeof summary>(`/captacao/competitions/${selectedId}/evaluation-summary`).then((res) => setSummary(res.data ?? [])).catch(() => setSummary([]));
   }, [selectedId]);
 
   async function sync() {
@@ -124,13 +163,26 @@ export function CompetitionMonitor() {
         {message ? <p className="mt-2 text-sm">{message}</p> : null}
       </PageSection>
 
-      <PageSection title="Meus jogos">
+      <PageSection title="Meus jogos" action={
+        <NativeSelect value={matchFilter} onChange={(event) => setMatchFilter(event.target.value)}>
+          {FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </NativeSelect>
+      }>
         {mine.length ? mine.map((item) => (
-          <p key={item.id} className="text-sm">
-            {item.fixture.competition.name}: {item.fixture.homeLabel ?? "A definir"} x {item.fixture.awayLabel ?? "A definir"} · {item.fixture.dateLabel ?? "sem data"} {item.fixture.timeLabel ?? ""} · {item.status}
-            {item.deadlineAt ? ` · prazo ${item.deadlineAt.slice(0, 10)}` : ""}
-          </p>
-        )) : <p className="text-sm text-muted-foreground">Nenhum jogo designado.</p>}
+          <div key={item.id} className="flex flex-col gap-2 rounded border border-border p-3 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="font-medium">{item.fixture.competition.name}</p>
+              <p>{item.fixture.homeClub?.name ?? item.fixture.homeLabel ?? "A definir"} x {item.fixture.awayClub?.name ?? item.fixture.awayLabel ?? "A definir"}</p>
+              <p className="text-muted-foreground">
+                {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}
+              </p>
+              <p>Avaliados {item.evaluatedCount ?? 0} · Restantes {item.remainingCount ?? 0}{item.deadlineAt ? ` · prazo ${item.deadlineAt.slice(0, 10)}` : ""}</p>
+            </div>
+            <Button type="button" className="min-h-11" asChild>
+              <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}`}>{actionLabel(item.status)}</Link>
+            </Button>
+          </div>
+        )) : <p className="text-sm text-muted-foreground">Nenhum jogo neste filtro.</p>}
       </PageSection>
 
       <PageSection title="Grupos e clubes">
@@ -162,38 +214,37 @@ export function CompetitionMonitor() {
         </div>
       </PageSection>
 
-      <PageSection title="Avaliação">
-        <div className="grid gap-2 md:grid-cols-2">
-          <Input value={athleteKey} onChange={(event) => setAthleteKey(event.target.value)} placeholder="Identificador da fonte" className="text-foreground" />
-          <Input value={athleteName} onChange={(event) => setAthleteName(event.target.value)} placeholder="Nome publicado" className="text-foreground" />
-          <Input value={score} onChange={(event) => setScore(event.target.value)} placeholder="Nota 0 a 10, vazio se não avaliado" className="text-foreground" />
-          <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="Observação" className="text-foreground" />
-        </div>
-        <Button
-          type="button"
-          className="mt-2"
-          disabled={!tenantId || !athleteKey || !athleteName}
-          onClick={() => void api.post<{ id: string }>("/captacao/competitions/athletes", { tenantId, sourceAthleteId: athleteKey, name: athleteName }).then(async (athlete) => {
-            if (!fixtureId) {
-              setMessage("Atleta externo registrado. Ele não entra no elenco do clube.");
-              return;
-            }
-            const clubId = detail?.groups[0]?.clubs[0]?.id;
-            if (!clubId) return;
-            await api.post("/captacao/competitions/evaluations", {
-              fixtureId,
-              athleteId: athlete.data.id,
-              clubId,
-              evaluatorUserId: coachId,
-              score: score === "" ? null : Number(score),
-              observation: note,
-              status: score === "" ? "draft" : "completed",
-            });
-            setMessage("Avaliação gravada sem nota padrão e sem substituir outro avaliador.");
-          })}
-        >
-          Salvar atleta externo
-        </Button>
+      <PageSection title="Acompanhamento">
+        {summary.length ? summary.map((row) => (
+          <div key={row.fixtureId} className="space-y-2 rounded border border-border p-3 text-sm">
+            <p>{row.home} x {row.away}</p>
+            <p>{row.coaches.map((coach) => `${coach.name ?? "Treinador"} (${assignmentLabel(coach.status)})`).join(", ") || "Sem designação"}</p>
+            <p>Acima de 7: {row.bands.above_7} · de 5 a 7: {row.bands.from_5_to_7} · abaixo de 5: {row.bands.below_5} · sem avaliação: {row.bands.unevaluated}</p>
+            <div className="flex flex-wrap gap-2">
+              {row.coaches.filter((coach) => coach.status === "completed").map((coach) => (
+                <Button key={coach.id} type="button" variant="outline" className="min-h-11" onClick={() => setReopen({ fixtureId: row.fixtureId, userId: coach.id, name: coach.name ?? "treinador" })}>Reabrir {coach.name ?? "avaliação"}</Button>
+              ))}
+            </div>
+          </div>
+        )) : <p className="text-sm text-muted-foreground">O resumo aparece quando houver jogos acompanhados.</p>}
+        <AlertDialog open={reopen != null} onOpenChange={(open) => { if (!open) setReopen(null); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Reabrir a avaliação?</AlertDialogTitle>
+              <AlertDialogDescription>A avaliação de {reopen?.name ?? "treinador"} volta para revisão. As notas já registradas permanecem.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Voltar</AlertDialogCancel>
+              <AlertDialogAction onClick={() => {
+                if (!reopen) return;
+                void api.post(`/captacao/competitions/fixtures/${reopen.fixtureId}/status`, { action: "reopen", userId: reopen.userId }).then(() => {
+                  setReopen(null);
+                  if (selectedId) void api.get<typeof summary>(`/captacao/competitions/${selectedId}/evaluation-summary`).then((res) => setSummary(res.data ?? []));
+                });
+              }}>Reabrir</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </PageSection>
     </Cup360PageShell>
   );

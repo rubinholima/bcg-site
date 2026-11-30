@@ -4,13 +4,23 @@ import { parseFpfGroupBulletin } from './fpf/fpf-group.parser';
 import { parseFpfFixtureTable } from './fpf/fpf-fixture.parser';
 import { parseFpfMatchReport } from './fpf/fpf-report.parser';
 import {
+  appendObservation,
+  appendRevision,
+  assertCanEvaluate,
   assertSeasonIsolation,
   assignmentNotice,
+  classifyRating,
   externalAthleteKey,
+  matchesAssignmentFilter,
+  mergeDraft,
+  nextAssignmentStatus,
+  normalizeScore,
   planRosterReconciliation,
   planUpsert,
   scheduleConflict,
   starsFromScore,
+  syntheticTestRoster,
+  teamCoverage,
 } from './competition-monitor.logic';
 import { buildFmfExternalId } from '../fmf-scraper/fmf-fixture.util';
 
@@ -68,6 +78,41 @@ describe('monitoramento de competição FPF', () => {
     expect(starsFromScore(null)).toBeNull();
     expect(starsFromScore(8)).toBe(4);
     expect(assignmentNotice({ matchLabel: 'Grupo 1', deadline: null }).dispatch).toBe(false);
+  });
+
+  it('avalia os dois times sem nota padrão e sem misturar treinadores', () => {
+    const home = syntheticTestRoster('home');
+    const away = syntheticTestRoster('away');
+    expect(home.synthetic).toBe(true);
+    expect(home.source).not.toBe('fpf');
+    expect(starsFromScore(7.5)).toBe(3.75);
+    expect(starsFromScore(null)).toBeNull();
+    expect(() => starsFromScore(7.2)).toThrow(/0,5/);
+    const marks = [
+      { athleteId: 'h9', score: 8, status: 'draft' },
+      { athleteId: 'a14', score: null, status: 'did_not_play' },
+    ];
+    expect(classifyRating(marks[0])).toBe('above_7');
+    expect(classifyRating({ athleteId: 'x', score: 6, status: 'draft' })).toBe('from_5_to_7');
+    expect(classifyRating({ athleteId: 'y', score: 4, status: 'draft' })).toBe('below_5');
+    expect(classifyRating(null)).toBe('unevaluated');
+    expect(teamCoverage(['h9', 'h14'], marks).untouched).toBe(1);
+    const draft = mergeDraft({ score: 8 }, { score: 7.5 }, true);
+    expect(draft?.score).toBe(7.5);
+    expect(appendObservation([{ minute: 15, text: 'Posicionamento' }], { minute: 38, text: 'Passe' })).toHaveLength(2);
+    expect(appendRevision([{ score: 6 }], { score: 7.5, evaluatorUserId: 'coach' })).toHaveLength(2);
+    expect(classifyRating({ athleteId: 'z', score: null, status: 'draft' })).toBe('unevaluated');
+    expect(normalizeScore(0)).toBe(0);
+    expect(starsFromScore(0)).toBe(0);
+    expect(nextAssignmentStatus('pending', 'start')).toBe('in_progress');
+    expect(nextAssignmentStatus('in_progress', 'complete')).toBe('completed');
+    expect(nextAssignmentStatus('completed', 'reopen')).toBe('reopened');
+    expect(() => assertCanEvaluate({ actorId: 'outro', assignedIds: ['coach'], coordinator: false })).toThrow(/designação/);
+    assertCanEvaluate({ actorId: 'coach', assignedIds: ['coach'], coordinator: false });
+    const now = new Date('2027-01-10T15:00:00').getTime();
+    expect(matchesAssignmentFilter({ status: 'pending', kickoffMs: null }, 'upcoming', now)).toBe(true);
+    expect(matchesAssignmentFilter({ status: 'completed', kickoffMs: now }, 'pending', now)).toBe(false);
+    expect(away.players.map((player) => player.role)).toEqual(['starter', 'substitute']);
   });
 
   it('mantém a identidade externa da FMF', () => {

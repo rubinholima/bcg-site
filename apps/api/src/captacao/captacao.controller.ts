@@ -21,6 +21,7 @@ import { RequireModule } from '../auth/require-module.decorator';
 import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
+import { ModulesService } from '../modules/modules.service';
 import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import type { Request } from 'express';
 import { CreateScoutDto } from './dto/create-scout.dto';
@@ -45,6 +46,7 @@ export class CaptacaoController {
     private readonly service: CaptacaoService,
     private readonly competitions: ExternalCompetitionService,
     private readonly tenantAccess: TenantAccessService,
+    private readonly modules: ModulesService,
   ) {}
 
   @Get('stats')
@@ -318,7 +320,8 @@ export class CaptacaoController {
     const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
     const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
     const userId = await this.tenantAccess.resolveInternalUserId(req.user.sub);
-    return { allowed, userId };
+    const slugs = role === 'super_admin' ? ['futebol_captacao'] : await this.modules.getSlugsForActor(req.user.sub, role);
+    return { allowed, userId, coordinator: role === 'super_admin' || slugs.includes('futebol_captacao') };
   }
 
   @Post('competitions/sync-groups')
@@ -338,10 +341,10 @@ export class CaptacaoController {
   }
 
   @Get('competitions/mine')
-  async myCompetitions(@Req() req: Request & { user: CognitoJwtPayload }) {
+  async myCompetitions(@Query('filter') filter: string | undefined, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId } = await this.scope(req);
     if (!userId) return [];
-    return this.competitions.myAssignments(userId, allowed);
+    return this.competitions.myAssignments(userId, allowed, filter ?? 'all');
   }
 
   @Get('competitions/:id')
@@ -381,21 +384,66 @@ export class CaptacaoController {
   }
 
   @Post('competitions/evaluations')
-  @UseGuards(ModuleAccessGuard)
-  @RequireModule('futebol_captacao')
   async saveCompetitionEvaluation(@Body() body: {
     fixtureId: string;
     athleteId: string;
     clubId: string;
-    evaluatorUserId: string;
     score?: number | null;
     position?: string | null;
     observation?: string | null;
     recommendation?: string | null;
-    status?: 'draft' | 'completed';
+    technicalNotes?: string | null;
+    videoRef?: string | null;
+    matchMinute?: number | null;
+    participation?: string | null;
+    status?: string;
   }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.saveEvaluation(body, userId, allowed, coordinator);
+  }
+
+  @Get('competitions/fixtures/:fixtureId/workspace')
+  async fixtureWorkspace(@Param('fixtureId') fixtureId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.workspace(fixtureId, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/roster')
+  async addRoster(@Param('fixtureId') fixtureId: string, @Body() body: {
+    clubId: string;
+    sourceAthleteId: string;
+    name: string;
+    shirtNumber?: number | null;
+    role: 'starter' | 'substitute';
+    position?: string | null;
+  }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.addProvisionalPlayer(fixtureId, body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/observations')
+  async addLiveObservation(@Param('fixtureId') fixtureId: string, @Body() body: { athleteId: string; minute: number; text: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.addObservation(fixtureId, body.athleteId, body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/status')
+  async assignmentStatus(@Param('fixtureId') fixtureId: string, @Body() body: { action: 'start' | 'complete' | 'reopen'; userId?: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.setAssignmentStatus(fixtureId, body.action, userId, allowed, coordinator, body.userId);
+  }
+
+  @Get('competitions/:id/evaluation-summary')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async evaluationSummary(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed } = await this.scope(req);
-    return this.competitions.saveEvaluation(body, allowed);
+    return this.competitions.evaluationSummary(id, allowed);
   }
 
   @Post('competitions/athletes')

@@ -210,7 +210,7 @@ function titleForDynamicSegment(pathname: string, lastSegment: string): string |
   const gameTitle = titleForGameDetailPath(pathname, lastSegment);
   if (gameTitle) return gameTitle;
   if (!isLikelyDbId(lastSegment)) return null;
-  if (pathname.includes("/boston-tv/playlists/")) return "Editar playlist";
+  if (pathname.includes("/futebol/captacao/competicoes/jogos/")) return "Avaliação do jogo";
   if (pathname.includes("/playlists/")) return "Editar playlist";
   return null;
 }
