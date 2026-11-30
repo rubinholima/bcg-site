@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -20,10 +21,11 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule } from '../auth/require-module.decorator';
 import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
+import { CompetitionRankingService } from './competition-ranking.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ModulesService } from '../modules/modules.service';
 import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { CreateScoutDto } from './dto/create-scout.dto';
 import { UpdateScoutDto } from './dto/update-scout.dto';
 import { CreateProspectDto } from './dto/create-prospect.dto';
@@ -45,6 +47,7 @@ export class CaptacaoController {
   constructor(
     private readonly service: CaptacaoService,
     private readonly competitions: ExternalCompetitionService,
+    private readonly ranking: CompetitionRankingService,
     private readonly tenantAccess: TenantAccessService,
     private readonly modules: ModulesService,
   ) {}
@@ -436,6 +439,52 @@ export class CaptacaoController {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
     return this.competitions.setAssignmentStatus(fixtureId, body.action, userId, allowed, coordinator, body.userId);
+  }
+
+  @Get('competitions/:id/ranking')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionRanking(@Param('id') id: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.ranking(id, query, allowed, coordinator);
+  }
+
+  @Get('competitions/:id/ranking/print')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionRankingPrint(@Param('id') id: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.printData(id, query, allowed, coordinator);
+  }
+
+  @Get('competitions/:id/ranking.csv')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionRankingCsv(@Param('id') id: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const csv = await this.ranking.exportCsv(id, query, allowed, coordinator);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="ranking-talentos.csv"');
+    res.send(csv);
+  }
+
+  @Get('competitions/:id/ranking.xlsx')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionRankingXlsx(@Param('id') id: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const file = await this.ranking.exportXlsx(id, query, allowed, coordinator);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="ranking-talentos.xlsx"');
+    res.send(file);
+  }
+
+  @Get('competitions/:id/athletes/:athleteId')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionAthlete(@Param('id') id: string, @Param('athleteId') athleteId: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.profile(id, athleteId, query, allowed, coordinator);
   }
 
   @Get('competitions/:id/evaluation-summary')

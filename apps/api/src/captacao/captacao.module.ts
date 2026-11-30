@@ -9,6 +9,7 @@ import { MailService } from '../common/mail.service';
 import { CaptacaoController } from './captacao.controller';
 import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
+import { CompetitionRankingService } from './competition-ranking.service';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 
 @Module({
@@ -21,7 +22,7 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
     S3Module,
   ],
   controllers: [CaptacaoController],
-  providers: [CaptacaoService, ExternalCompetitionService, ModuleAccessGuard, MailService],
+  providers: [CaptacaoService, ExternalCompetitionService, CompetitionRankingService, ModuleAccessGuard, MailService],
   exports: [CaptacaoService, ExternalCompetitionService],
 })
 export class CaptacaoModule {}

@@ -140,6 +140,9 @@ export function CompetitionMonitor() {
             {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
           </NativeSelect>
           <Button type="button" onClick={() => void sync()} disabled={!tenantId}>Sincronizar boletim</Button>
+          <Button type="button" variant="outline" asChild>
+            <Link href="/dashboard/futebol/captacao/competicoes/ranking">Ranking de talentos</Link>
+          </Button>
         </>
       }
     >

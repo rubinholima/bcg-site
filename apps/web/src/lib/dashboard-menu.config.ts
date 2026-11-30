@@ -877,6 +877,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             icon: Trophy,
             moduleSlug: "futebol_captacao",
           },
+          {
+            slug: "futebol_captacao_ranking",
+            label: "Ranking de talentos",
+            href: "/dashboard/futebol/captacao/competicoes/ranking",
+            icon: Trophy,
+            moduleSlug: "futebol_captacao",
+          },
         ],
       },
       {
