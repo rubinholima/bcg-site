@@ -23,6 +23,7 @@ import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
 import { CompetitionRankingService } from './competition-ranking.service';
 import { TalentMonitorService } from './talent-monitor.service';
+import { CompetitionPlatformService } from './competition-platform.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ModulesService } from '../modules/modules.service';
 import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
@@ -50,6 +51,7 @@ export class CaptacaoController {
     private readonly competitions: ExternalCompetitionService,
     private readonly ranking: CompetitionRankingService,
     private readonly monitoring: TalentMonitorService,
+    private readonly platform: CompetitionPlatformService,
     private readonly tenantAccess: TenantAccessService,
     private readonly modules: ModulesService,
   ) {}
@@ -335,6 +337,82 @@ export class CaptacaoController {
   async syncGroups(@Body() body: { tenantId: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed } = await this.scope(req);
     return this.competitions.syncOfficialGroups(body.tenantId, allowed);
+  }
+
+  @Get('competitions/internal')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async internalCompetitions(@Query('tenantId') tenantId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.platform.internalCompetitions(tenantId, allowed);
+  }
+
+  @Post('competitions/enable-internal')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async enableInternal(@Body() body: { tenantId: string; competition: string; season: number; category?: string | null; scope?: string | null; coordinatorUserId?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.enableInternal(body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/manual')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async createManual(@Body() body: { tenantId: string; name: string; season: string; country?: string | null; organizer?: string | null; category?: string | null; teams?: string[] }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.createManual(body, userId, allowed, coordinator);
+  }
+
+  @Get('competitions/selectors')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async selectors(@Query('tenantId') tenantId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.platform.selectors(tenantId, allowed, coordinator);
+  }
+
+  @Get('competitions/intelligence')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async intelligence(@Query('tenantId') tenantId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.platform.dashboard(tenantId, allowed, coordinator);
+  }
+
+  @Get('competitions/plan')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async dailyPlan(@Query('tenantId') tenantId: string, @Query('date') date: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.platform.dailyPlan(tenantId, date, allowed, coordinator);
+  }
+
+  @Post('competitions/bulk-assign')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async bulkAssign(@Body() body: { fixtureIds: string[]; userIds: string[]; confirm: boolean }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.bulkAssign(body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/:id/sync-manual')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async manualSync(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.platform.manualSync(id, allowed, coordinator);
+  }
+
+  @Post('competitions/athletes/:id/link-player')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async linkAthlete(@Param('id') id: string, @Body() body: { playerId: string; confirmed: boolean }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.linkAthlete({ athleteId: id, playerId: body.playerId, confirmed: body.confirmed }, userId, allowed, coordinator);
   }
 
   @Get('competitions')

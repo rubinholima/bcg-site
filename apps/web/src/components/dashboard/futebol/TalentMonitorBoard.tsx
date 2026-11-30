@@ -73,6 +73,7 @@ export function TalentMonitorBoard() {
   const [category, setCategory] = useState("");
   const [coachId, setCoachId] = useState("");
   const [fixtureId, setFixtureId] = useState("");
+  const [selectors, setSelectors] = useState<{ coaches: Array<{ id: string; label: string }>; matches: Array<{ id: string; label: string }> }>({ coaches: [], matches: [] });
   const [objectives, setObjectives] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [message, setMessage] = useState("");
@@ -94,6 +95,11 @@ export function TalentMonitorBoard() {
   }
 
   useEffect(() => { load(); }, [tenantId, params]);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    void api.get<typeof selectors>(`/captacao/competitions/selectors?tenantId=${tenantId}`).then((res) => setSelectors(res.data ?? { coaches: [], matches: [] })).catch(() => setSelectors({ coaches: [], matches: [] }));
+  }, [tenantId]);
 
   useEffect(() => {
     if (!selected) return;
@@ -232,8 +238,14 @@ export function TalentMonitorBoard() {
             <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.post(`/captacao/monitoring/${selected.id}/interests`, { interests: [{ kind: interest, targetTenantId: targetClub || null, targetCategory: category || null, justification: "Interesse interno" }] }).then(() => load())}>Salvar interesse</Button>
             <Input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} placeholder="Tarefa interna" className="h-11 text-foreground" />
             <Button type="button" variant="outline" className="min-h-11" disabled={!taskTitle.trim()} onClick={() => void api.post(`/captacao/monitoring/${selected.id}/tasks`, { title: taskTitle }).then(() => { setTaskTitle(""); load(); })}>Criar tarefa</Button>
-            <Input value={coachId} onChange={(event) => setCoachId(event.target.value)} placeholder="Id do treinador" className="h-11 text-foreground" />
-            <Input value={fixtureId} onChange={(event) => setFixtureId(event.target.value)} placeholder="Id do jogo oficial" className="h-11 text-foreground" />
+            <NativeSelect value={coachId} onChange={(event) => setCoachId(event.target.value)}>
+              <option value="">Treinador</option>
+              {selectors.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.label}</option>)}
+            </NativeSelect>
+            <NativeSelect value={fixtureId} onChange={(event) => setFixtureId(event.target.value)}>
+              <option value="">Jogo</option>
+              {selectors.matches.map((match) => <option key={match.id} value={match.id}>{match.label}</option>)}
+            </NativeSelect>
             <Input value={objectives} onChange={(event) => setObjectives(event.target.value)} placeholder="Objetivo da observação" className="h-11 text-foreground" />
             <Button type="button" variant="outline" className="min-h-11" disabled={!coachId || !fixtureId || !objectives.trim()} onClick={() => void api.post(`/captacao/monitoring/${selected.id}/second-evaluation`, { userId: coachId, fixtureId, objectives }).then(() => setFeedback({ open: true, title: "Segunda avaliação", message: "Pedido registrado. Nenhuma notificação foi enviada." })).catch((reason: Error) => setFeedback({ open: true, title: "Não foi possível pedir", message: reason.message }))}>Pedir segunda avaliação</Button>
             <Button type="button" className="min-h-11" disabled={!targetClub} onClick={() => void api.post(`/captacao/monitoring/${selected.id}/handoff`, { targetTenantId: targetClub, targetCategory: category || null }).then(() => { load(); setFeedback({ open: true, title: "Captação", message: "Encaminhado no prospecto existente, sem aprovar admissão." }); })}>Encaminhar para captação</Button>

@@ -102,6 +102,13 @@ export function CompetitionMonitor() {
   const [fixtureId, setFixtureId] = useState("");
   const [coachId, setCoachId] = useState("");
   const [deadline, setDeadline] = useState("");
+  const [coaches, setCoaches] = useState<Array<{ id: string; label: string }>>([]);
+  const [internal, setInternal] = useState<Array<{ competition: string; season: number; category: string; matches: number }>>([]);
+  const [manualName, setManualName] = useState("");
+  const [manualSeason, setManualSeason] = useState("2027");
+  const [planDate, setPlanDate] = useState("");
+  const [plan, setPlan] = useState<Array<{ id: string; competition: string; home: string | null; away: string | null; time: string | null; venue: string | null; evaluators: number; unassigned: boolean }>>([]);
+  const [readiness, setReadiness] = useState<Array<{ id: string; name: string; season: string; origin: string; teams: number; groups: number; fixtures: number; unassigned: number; evaluations: number; syncEnabled: boolean; fixturesPending: boolean }>>([]);
 
   useEffect(() => {
     void api.get<Array<{ id: string; name: string }>>("/tenants?clubsOnly=1").then((res) => {
@@ -118,6 +125,8 @@ export function CompetitionMonitor() {
       setRows(res.data ?? []);
       if (res.data?.[0]) setSelectedId(res.data[0].id);
     }).catch(() => setRows([]));
+    void api.get<{ coaches: Array<{ id: string; label: string }> }>(`/captacao/competitions/selectors?tenantId=${tenantId}`).then((res) => setCoaches(res.data?.coaches ?? [])).catch(() => setCoaches([]));
+    void api.get<typeof internal>(`/captacao/competitions/internal?tenantId=${tenantId}`).then((res) => setInternal(res.data ?? [])).catch(() => setInternal([]));
   }, [tenantId]);
 
   useEffect(() => {
@@ -213,11 +222,45 @@ export function CompetitionMonitor() {
           </button>
         )) : <p className="text-sm text-muted-foreground">Sem jogos datados. A fase eliminatória pode ser reservada antes dos clubes serem definidos.</p>}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Input value={coachId} onChange={(event) => setCoachId(event.target.value)} placeholder="Id do treinador" className="h-9 max-w-xs text-foreground" />
+          <NativeSelect value={coachId} onChange={(event) => setCoachId(event.target.value)} className="max-w-md">
+            <option value="">Treinador</option>
+            {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.label}</option>)}
+          </NativeSelect>
           <Input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} className="h-9 text-foreground" />
           <Button type="button" variant="outline" disabled={!fixtureId || !coachId} onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/assignments`, { userId: coachId, deadlineAt: deadline || null }).then(() => setMessage("Designação salva. Nenhuma notificação foi enviada."))}>Designar</Button>
           <Button type="button" variant="outline" disabled={!selectedId} onClick={() => void api.post(`/captacao/competitions/${selectedId}/fixtures/knockout`, { label: "Fase eliminatória" }).then(() => setMessage("Vaga de mata-mata reservada, sem data inventada."))}>Reservar mata-mata</Button>
         </div>
+      </PageSection>
+
+      <PageSection title="Ativar monitoramento de atletas">
+        {internal.map((row) => (
+          <div key={`${row.season}-${row.competition}-${row.category}`} className="flex flex-col gap-2 rounded border border-border p-2 text-sm sm:flex-row sm:items-center">
+            <p className="flex-1">{row.competition} · {row.season} · {row.category} · {row.matches} jogos já importados</p>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.post("/captacao/competitions/enable-internal", { tenantId, competition: row.competition, season: row.season, category: row.category, scope: "both" }).then(() => setMessage("Monitoramento ligado aos jogos existentes. Nenhum dado da FMF foi reimportado."))}>Ativar monitoramento de atletas</Button>
+          </div>
+        ))}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder="Competição manual" className="h-11 max-w-xs text-foreground" />
+          <Input value={manualSeason} onChange={(event) => setManualSeason(event.target.value)} placeholder="Temporada" className="h-11 w-28 text-foreground" />
+          <Button type="button" variant="outline" className="min-h-11" disabled={!manualName.trim()} onClick={() => void api.post("/captacao/competitions/manual", { tenantId, name: manualName, season: manualSeason }).then(() => setMessage("Competição manual registrada. Não é dado verificado por federação."))}>Registrar competição manual</Button>
+        </div>
+      </PageSection>
+
+      <PageSection title="Planejamento do dia">
+        <div className="flex flex-wrap gap-2">
+          <Input type="date" value={planDate} onChange={(event) => setPlanDate(event.target.value)} className="h-11 text-foreground" />
+          <Button type="button" variant="outline" className="min-h-11" disabled={!planDate} onClick={() => void api.get<{ matches: typeof plan }>(`/captacao/competitions/plan?tenantId=${tenantId}&date=${planDate}`).then((res) => setPlan(res.data?.matches ?? []))}>Ver jogos do dia</Button>
+        </div>
+        {plan.map((match) => (
+          <p key={match.id} className="text-sm">{match.competition} · {match.home ?? "A definir"} x {match.away ?? "A definir"} · {match.time ?? "Horário não publicado"} · {match.venue ?? "Local não publicado"} · {match.unassigned ? "sem avaliador" : `${match.evaluators} avaliadores`}</p>
+        ))}
+      </PageSection>
+
+      <PageSection title="Prontidão">
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.get<{ readiness: typeof readiness }>(`/captacao/competitions/intelligence?tenantId=${tenantId}`).then((res) => setReadiness(res.data?.readiness ?? []))}>Atualizar indicadores</Button>
+        {readiness.map((row) => (
+          <p key={row.id} className="text-sm">{row.name} · {row.season} · {row.origin} · times {row.teams} · grupos {row.groups} · jogos {row.fixtures} · sem designação {row.unassigned} · avaliações {row.evaluations} · agenda automática {row.syncEnabled ? "ligada" : "desligada"}{row.fixturesPending ? " · tabela oficial pendente" : ""}</p>
+        ))}
       </PageSection>
 
       <PageSection title="Acompanhamento">

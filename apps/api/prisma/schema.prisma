@@ -2498,6 +2498,7 @@ model Player {
   id              String   @id @default(cuid())
   tenantId        String   // clube/empresa
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  externalIdentities ExternalCompetitionAthlete[]
   category        String?  // principal, sub20, sub17, sub15, feminino
   // Dados base (mesmos do Times por Categorias / Google Sheets)
   name            String
@@ -9025,6 +9026,17 @@ model ExternalCompetition {
   endsOn         DateTime?
   sourceUrl      String?
   provenance     Json?
+  origin         String   @default("external")
+  category       String?
+  country        String?
+  organizer      String?
+  monitoringScope String?
+  coordinatorUserId String?
+  methodologyNote String? @db.Text
+  syncEnabled    Boolean  @default(false)
+  syncIntervalHours Int?
+  syncLockUntil  DateTime?
+  nextSyncAt     DateTime?
   lastSyncAt     DateTime?
   lastSyncStatus String?
   lastSyncError  String?  @db.Text
@@ -9091,6 +9103,7 @@ model ExternalCompetitionFixture {
   awayScore     Int?
   status        String   @default("scheduled")
   sourceUrl     String?
+  fmfMatchReportId String? @unique
   roster        ExternalCompetitionRosterEntry[]
   assignments   ExternalMatchAssignment[]
   evaluations   ExternalMatchEvaluation[]
@@ -9110,6 +9123,9 @@ model ExternalCompetitionAthlete {
   currentClub      String?
   position         String?
   prospectId       String?
+  playerId         String?
+  player           Player?  @relation(fields: [playerId], references: [id], onDelete: SetNull)
+  identityHistory  Json?
   roster           ExternalCompetitionRosterEntry[]
   evaluations      ExternalMatchEvaluation[]
   targetedAssignments ExternalMatchAssignment[] @relation("TargetedObservation")
@@ -9119,6 +9135,7 @@ model ExternalCompetitionAthlete {
 
   @@unique([tenantId, federation, sourceIdentity])
   @@index([tenantId])
+  @@index([playerId])
 }
 
 model ExternalCompetitionRosterEntry {
