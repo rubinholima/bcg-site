@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
   Loader2,
   Maximize2,
   Minimize2,
@@ -47,6 +45,7 @@ import {
 } from "@/lib/performance-analysis-types";
 import { AnalysisTacticalDrawDialog } from "./AnalysisTacticalDrawDialog";
 import { AnalysisPitchMap } from "./AnalysisPitchMap";
+import { AnalysisPitchHeatmap } from "./AnalysisPitchHeatmap";
 import {
   AnalysisVideoTelestrationCanvas,
   AnalysisVideoTelestrationToolbar,
@@ -58,6 +57,16 @@ import {
   type AnalysisPitchZoneKey,
 } from "@/lib/analysis-pitch-zones";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_STUDIO_LAYOUT,
+  parseStudioLayout,
+  serializeStudioLayout,
+  STUDIO_LAYOUT_STORAGE_KEY,
+  switchStudioMode,
+  type StudioLayout,
+  type StudioMode,
+} from "@/lib/analysis-studio-layout";
+import { virtualClipBounds } from "@/lib/analysis-virtual-clip";
 
 type RosterPlayer = {
   id: string;
@@ -146,7 +155,9 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [resetOpen, setResetOpen] = useState(false);
   const [queueTick, setQueueTick] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [showSidePanel, setShowSidePanel] = useState(false);
+  const [studioLayout, setStudioLayout] = useState<StudioLayout>(DEFAULT_STUDIO_LAYOUT);
+  const [videoTimeMs, setVideoTimeMs] = useState(0);
+  const [listOutcome, setListOutcome] = useState("");
   const [playbackRate, setPlaybackRate] = useState(1);
   const [pendingCapture, setPendingCapture] = useState<PendingCapture | null>(null);
   const [selectedQualifier, setSelectedQualifier] = useState("");
@@ -197,6 +208,14 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   useEffect(() => {
     void reloadAll();
   }, [reloadAll]);
+
+  useEffect(() => {
+    setStudioLayout(parseStudioLayout(window.localStorage.getItem(STUDIO_LAYOUT_STORAGE_KEY)));
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(STUDIO_LAYOUT_STORAGE_KEY, serializeStudioLayout(studioLayout));
+  }, [studioLayout]);
 
   useEffect(() => {
     const unsub = analysisEventQueue.subscribe(() => setQueueTick((n) => n + 1));
@@ -509,8 +528,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     <div
       ref={workspaceRef}
       className={cn(
-        "flex min-h-0 flex-col gap-3",
-        expanded && "fixed inset-0 z-50 bg-background p-3",
+        "flex h-[calc(100dvh-6.5rem)] min-h-0 flex-col overflow-hidden bg-[#0b1220]",
+        expanded && "fixed inset-0 z-50 h-dvh bg-[#0b1220] p-2",
       )}
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
@@ -556,31 +575,212 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         ) : null}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+<div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/10 px-2 py-1">
+        {(
+          [
+            ["compact", "Tagueamento"],
+            ["codeboard", "Quadro"],
+            ["drawing", "Desenho"],
+            ["stats", "Estatísticas"],
+          ] as Array<[StudioMode, string]>
+        ).map(([id, label]) => (
+          <Button
+            key={id}
+            type="button"
+            size="sm"
+            variant={studioLayout.mode === id ? "default" : "ghost"}
+            onClick={() => setStudioLayout((current) => switchStudioMode(current, id))}
+          >
+            {label}
+          </Button>
+        ))}
         {(["1T", "INT", "2T", "PR"] as const).map((p) => (
           <Button
             key={p}
             size="sm"
-            variant={clock?.period === p ? "default" : "outline"}
+            variant={clock?.period === p ? "secondary" : "outline"}
             type="button"
             onClick={() => void clockCmd({ action: "set_period", period: p })}
           >
             {PERIOD_LABELS[p]}
           </Button>
         ))}
-        <Button size="sm" variant="outline" type="button" onClick={() => setShowSidePanel((v) => !v)}>
-          {showSidePanel ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          Métricas / timeline
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            setStudioLayout((current) => ({
+              ...current,
+              maximized: current.maximized === "video" ? "none" : "video",
+            }))
+          }
+        >
+          Vídeo
         </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, leftWidth: Math.max(300, current.leftWidth - 48) }))}>Painel −</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, leftWidth: Math.min(720, current.leftWidth + 48) }))}>Painel +</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, collapsedTimeline: !current.collapsedTimeline }))}>Timeline</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout(DEFAULT_STUDIO_LAYOUT)}>
+            Layout padrão
+          </Button>
       </div>
 
-      <div className="space-y-2">
-        <div
-          className={cn(
-            "relative w-full overflow-hidden rounded-lg border border-border bg-black",
-            expanded ? "min-h-[55vh]" : "aspect-video max-h-[62vh] min-h-[280px]",
-          )}
-        >
+      {pendingCapture ? (
+        <div className="shrink-0 border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs">
+          Completar: {pendingCapture.tag.label} · {formatClockDisplay(pendingCapture.stampedMatchClock)}
+          {pendingCapture.needsOutcome ? (
+            <span className="ml-2 inline-flex gap-1">
+              {parseTagOutcomes(pendingCapture.tag.outcomes).map((o) => (
+                <Button key={o} size="sm" type="button" variant={selectedOutcome === o ? "default" : "outline"} onClick={() => setSelectedOutcome(o)}>
+                  {labelOutcome(o)}
+                </Button>
+              ))}
+            </span>
+          ) : null}
+          <Button className="ml-2" size="sm" type="button" onClick={() => void finishPendingCapture(selectedOutcome || undefined)}>
+            Concluir
+          </Button>
+        </div>
+      ) : null}
+
+      <div
+        className="grid min-h-0 flex-1"
+        style={{
+          gridTemplateColumns:
+            studioLayout.maximized === "video"
+              ? "minmax(0,1fr)"
+              : `${studioLayout.collapsedLeft ? 36 : studioLayout.leftWidth}px minmax(0,1fr) ${studioLayout.collapsedRight ? 36 : studioLayout.rightWidth}px`,
+          gridTemplateRows:
+            studioLayout.collapsedTimeline || studioLayout.maximized === "video"
+              ? "minmax(0,1fr)"
+              : `minmax(0,1fr) ${studioLayout.timelineHeight}px`,
+        }}
+      >
+        {studioLayout.maximized !== "video" ? (
+          <aside className="min-h-0 overflow-hidden border-r border-white/10">
+            {studioLayout.mode === "stats" ? (
+              <div className="h-full space-y-2 overflow-y-auto p-2 text-xs">
+                <p className="font-semibold uppercase text-muted-foreground">Estatísticas</p>
+                {metrics ? (
+                  <div className="grid grid-cols-3 gap-1">
+                    <KpiCard label="Passes" value={`${metrics.passSuccess}/${metrics.passAttempts}`} />
+                    <KpiCard label="Finalizações" value={metrics.shots} />
+                    <KpiCard label="Gols" value={metrics.goals ?? 0} />
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground">Sem eventos confirmados.</p>
+                )}
+                <AnalysisPitchHeatmap
+                  title="Mapa manual das ações"
+                  counts={events.reduce<Partial<Record<AnalysisPitchZoneKey, number>>>((acc, ev) => {
+                    if (!ev.fieldZoneKey) return acc;
+                    const key = ev.fieldZoneKey as AnalysisPitchZoneKey;
+                    acc[key] = (acc[key] ?? 0) + 1;
+                    return acc;
+                  }, {})}
+                />
+              </div>
+            ) : studioLayout.mode === "drawing" ? (
+              <div className="h-full space-y-2 overflow-y-auto p-2">
+                <p className="text-xs font-semibold uppercase text-muted-foreground">Desenho</p>
+                <p className="text-xs text-muted-foreground">O traço fica sobre o quadro do vídeo e não altera o arquivo.</p>
+                {streamPath && activeVideo?.id ? (
+                  <AnalysisVideoTelestrationToolbar
+                    sessionId={sessionId}
+                    videoSourceId={activeVideo.id}
+                    videoRef={videoRef}
+                    toolActive={drawToolActive}
+                    setToolActive={setDrawToolActive}
+                    strokes={drawStrokes}
+                    setStrokes={setDrawStrokes}
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <div className="grid h-full min-h-0 grid-cols-2 grid-rows-2">
+                <section className="min-h-0 overflow-y-auto border-b border-r border-white/10 p-2">
+                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Tags</p>
+                  <div className={cn("grid gap-1", studioLayout.mode === "codeboard" ? "grid-cols-1" : "grid-cols-2")}>
+                    {tagsByGroup.flatMap(([, tags]) => tags).map((tag) => (
+                      <Button
+                        key={tag.id}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className={cn("h-auto justify-start text-left text-xs", studioLayout.mode === "codeboard" && "min-h-14 text-sm")}
+                        style={tag.color ? { borderColor: tag.color, backgroundColor: `${tag.color}22` } : undefined}
+                        onClick={() => void captureTagStamp(tag, teamSide)}
+                      >
+                        <span className="truncate">{tag.label}</span>
+                        {tag.shortcutKey ? <span className="ml-auto text-[10px] opacity-70">{tag.shortcutKey.toUpperCase()}</span> : null}
+                      </Button>
+                    ))}
+                  </div>
+                </section>
+                <section className="min-h-0 overflow-y-auto border-b border-white/10 p-2">
+                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Etiquetas</p>
+                  <div className="flex flex-wrap gap-1">
+                    {Array.from(new Set(detail?.tags.flatMap((tag) => parseStringList(tag.qualifiers)) ?? [])).map((q) => (
+                      <Button key={q} type="button" size="sm" variant={selectedQualifier === q ? "default" : "outline"} onClick={() => setSelectedQualifier(q)}>
+                        {labelQualifier(q)}
+                      </Button>
+                    ))}
+                    {["certo", "errado"].map((o) => (
+                      <Button key={o} type="button" size="sm" variant={selectedOutcome === o ? "default" : "outline"} onClick={() => setSelectedOutcome(o)}>
+                        {labelOutcome(o)}
+                      </Button>
+                    ))}
+                  </div>
+                </section>
+                <section className="min-h-0 overflow-y-auto border-r border-white/10 p-2">
+                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Jogadores</p>
+                  <div className="mb-1 flex gap-1">
+                    <Button type="button" size="sm" variant={teamSide === "proprio" ? "default" : "outline"} onClick={() => setTeamSide("proprio")}>Nosso</Button>
+                    <Button type="button" size="sm" variant={teamSide === "adversario" ? "default" : "outline"} onClick={() => setTeamSide("adversario")}>Adv.</Button>
+                  </div>
+                  <Input value={teamSide === "proprio" ? playerSearch : opponentSearch} onChange={(e) => (teamSide === "proprio" ? setPlayerSearch(e.target.value) : setOpponentSearch(e.target.value))} placeholder="Buscar" className="mb-1 h-8 text-foreground" />
+                  <div className="space-y-1">
+                    {(teamSide === "proprio" ? filteredRoster : filteredOpponent).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={cn("block w-full rounded px-1 py-1 text-left text-xs", (teamSide === "proprio" ? selectedPlayerId : selectedOpponentPlayerId) === p.id && "bg-primary/20")}
+                        onClick={() => (teamSide === "proprio" ? setSelectedPlayerId(p.id) : setSelectedOpponentPlayerId(p.id))}
+                      >
+                        <span className="font-bold text-amber-300">{p.jerseyNumber ?? "—"}</span> {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                <section className="min-h-0 overflow-y-auto p-2">
+                  <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">Campo</p>
+                  <AnalysisPitchMap
+                    className="max-w-none w-full"
+                    points={events.filter((e) => e.fieldX != null && e.fieldY != null).slice(-12).map((e) => ({
+                      eventId: e.id,
+                      x: e.fieldX!,
+                      y: e.fieldY!,
+                      fieldZoneKey: e.fieldZoneKey,
+                      label: e.tagDefinition?.label,
+                    }))}
+                    selectedZone={selectedZone}
+                    onPickZone={(zone) => {
+                      setSelectedZone(zone);
+                      setFieldXY(null);
+                    }}
+                    onPick={(x, y) => {
+                      setFieldXY({ x, y });
+                      setSelectedZone(resolvePitchZoneFromXY(x, y));
+                    }}
+                  />
+                </section>
+              </div>
+            )}
+          </aside>
+        ) : null}
+
+        <section className="relative min-h-0 min-w-0 bg-black">
           {youtubeVideoId ? (
             <div ref={youtubeContainerRef} className="h-full w-full" />
           ) : streamPath ? (
@@ -590,375 +790,99 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 ref={videoRef}
                 src={streamPath}
                 className="h-full w-full"
+                onTimeUpdate={(e) => setVideoTimeMs(Math.round(e.currentTarget.currentTime * 1000))}
                 onRateChange={(e) => setPlaybackRate(e.currentTarget.playbackRate)}
               />
               <AnalysisVideoTelestrationCanvas
                 videoRef={videoRef}
-                toolActive={drawToolActive}
+                toolActive={drawToolActive || studioLayout.mode === "drawing"}
                 strokes={drawStrokes}
                 setStrokes={setDrawStrokes}
               />
             </>
           ) : (
-            <div className="flex h-full min-h-[200px] items-center justify-center p-4 text-center text-xs text-muted-foreground">
-              Live Tag funciona sem vídeo. Use o relógio de partida para marcar tempo.
+            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
+              Sem vídeo nesta sessão. O relógio da partida continua valendo para o tagueamento.
             </div>
           )}
-        </div>
+          <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
+            <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause}>Play</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
+            <span className="rounded bg-black/70 px-2 py-1 text-xs text-white">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
+          </div>
+        </section>
 
-        {streamPath || youtubeVideoId ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause} disabled={!videoCaps.canPlayPause}>
-              <Play className="mr-1 h-3 w-3" />
-              Play / Pause
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!videoCaps.canSeek}
-              onClick={() => {
-                const cur = captureVideoMs();
-                if (cur == null) return;
-                seekVideoMs(Math.max(0, cur - 5000));
-              }}
-            >
-              −5s
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!videoCaps.canSeek}
-              onClick={() => {
-                const cur = captureVideoMs();
-                if (cur == null) return;
-                seekVideoMs(cur + 5000);
-              }}
-            >
-              +5s
-            </Button>
-            {streamPath ? (
-              <NativeSelectPlaybackRate
-                value={playbackRate}
-                onChange={(rate) => {
-                  const el = videoRef.current;
-                  if (el) el.playbackRate = rate;
-                  setPlaybackRate(rate);
-                }}
-              />
-            ) : null}
-            <span className="text-xs text-muted-foreground tabular-nums">
-              Vídeo:{" "}
-              {(() => {
-                const v = captureVideoMs();
-                return v != null
-                  ? formatClockDisplay(Math.floor(v / 1000))
-                  : videoCaps.unavailableReason ?? "Sem tempo de vídeo";
-              })()}
-            </span>
-            {streamPath && activeVideo?.id ? (
-              <>
-                <AnalysisVideoTelestrationToolbar
-                  sessionId={sessionId}
-                  videoSourceId={activeVideo.id}
-                  videoRef={videoRef}
-                  toolActive={drawToolActive}
-                  setToolActive={setDrawToolActive}
-                  strokes={drawStrokes}
-                  setStrokes={setDrawStrokes}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setDrawEvent(null);
-                    setDrawOpen(true);
-                  }}
-                >
-                  Desenho tático
+        {studioLayout.maximized !== "video" ? (
+          <aside className="min-h-0 overflow-y-auto border-l border-white/10 p-2">
+            <p className="mb-2 text-[10px] font-semibold uppercase text-muted-foreground">Eventos / clipes</p>
+            <div className="mb-2 flex gap-1">
+              {["", "certo", "errado"].map((outcome) => (
+                <Button key={outcome || "todos"} type="button" size="sm" variant={listOutcome === outcome ? "default" : "outline"} onClick={() => setListOutcome(outcome)}>
+                  {outcome ? labelOutcome(outcome) : "Todos"}
                 </Button>
-              </>
-            ) : null}
+              ))}
+            </div>
+            {tagsByGroup.map(([group, tags]) => {
+              const rows = events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId) && (!listOutcome || ev.outcome === listOutcome));
+              if (!rows.length) return null;
+              return (
+                <div key={group} className="mb-2">
+                  <p className="text-xs font-medium">{group} ({rows.length})</p>
+                  {rows.map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      className="block w-full truncate rounded px-1 py-1 text-left text-xs hover:bg-white/5"
+                      onClick={() => {
+                        const tag = detail?.tags.find((item) => item.id === ev.tagDefinitionId);
+                        const bounds = virtualClipBounds(
+                          ev.startMs,
+                          tag?.autoClipPreMs ?? 8000,
+                          tag?.autoClipPostMs ?? 4000,
+                          activeVideo?.durationMs,
+                        );
+                        seekVideoMs(bounds.startMs);
+                      }}
+                    >
+                      {ev.tagDefinition?.label} · {formatClockDisplay(Math.floor(ev.startMs / 1000))}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </aside>
+        ) : null}
+
+        {!studioLayout.collapsedTimeline && studioLayout.maximized !== "video" ? (
+          <div className="col-span-3 min-h-0 overflow-x-auto border-t border-white/10 bg-[#0b1220] p-2">
+            {tagsByGroup.slice(0, 6).map(([group, tags]) => {
+              const span = Math.max(activeVideo?.durationMs ?? 0, videoTimeMs, 1);
+              return (
+                <div key={group} className="relative mb-1 h-6">
+                  <span className="absolute left-0 z-10 w-24 truncate bg-[#0b1220] pr-1 text-[10px] text-muted-foreground">{group}</span>
+                  {events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId)).map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      className="absolute top-1 h-4 rounded"
+                      style={{
+                        left: `calc(6rem + ${(ev.startMs / span) * 70}%)`,
+                        width: "2.5rem",
+                        background: detail?.tags.find((tag) => tag.id === ev.tagDefinitionId)?.color || "#7c3aed",
+                      }}
+                      onClick={() => seekVideoMs(ev.startMs)}
+                    />
+                  ))}
+                  <span className="absolute top-0 h-full w-px bg-amber-300" style={{ left: `calc(6rem + ${(videoTimeMs / span) * 70}%)` }} />
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </div>
 
-      {pendingCapture ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">
-            Completar: {pendingCapture.tag.label} ·{" "}
-            {formatClockDisplay(pendingCapture.stampedMatchClock)}
-          </p>
-          {pendingCapture.needsPlayer ? (
-            <p className="text-xs text-muted-foreground">Selecione o jogador abaixo.</p>
-          ) : null}
-          {pendingCapture.needsField ? (
-            <p className="text-xs text-muted-foreground">Selecione o campo abaixo.</p>
-          ) : null}
-          {pendingCapture.needsOutcome ? (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {parseTagOutcomes(pendingCapture.tag.outcomes).map((o) => (
-                <Button
-                  key={o}
-                  size="sm"
-                  type="button"
-                  variant={selectedOutcome === o ? "default" : "outline"}
-                  onClick={() => setSelectedOutcome(o)}
-                >
-                  {labelOutcome(o)}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {pendingCapture.needsQualifier ? (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {parseStringList(pendingCapture.tag.qualifiers).map((q) => (
-                <Button
-                  key={q}
-                  size="sm"
-                  type="button"
-                  variant={selectedQualifier === q ? "default" : "outline"}
-                  onClick={() => setSelectedQualifier(q)}
-                >
-                  {labelQualifier(q)}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {(pendingCapture.needsOutcome || pendingCapture.needsQualifier) &&
-          !(pendingCapture.needsPlayer || pendingCapture.needsField) ? (
-            <Button
-              className="mt-2"
-              size="sm"
-              type="button"
-              disabled={
-                (pendingCapture.needsOutcome && !selectedOutcome) ||
-                (pendingCapture.needsQualifier && !selectedQualifier)
-              }
-              onClick={() => void finishPendingCapture(selectedOutcome || "neutro")}
-            >
-              Concluir
-            </Button>
-          ) : !pendingCapture.needsOutcome && !pendingCapture.needsQualifier ? (
-            <Button className="mt-2" size="sm" type="button" onClick={() => void finishPendingCapture()}>
-              Concluir
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="grid gap-3 lg:grid-cols-3">
-        <section className="rounded-lg border border-border p-3 space-y-2 min-h-[220px]">
-          <p className="text-xs font-semibold uppercase text-muted-foreground">Jogadores</p>
-          <div className="flex gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={teamSide === "proprio" ? "default" : "outline"}
-              className="flex-1"
-              onClick={() => setTeamSide("proprio")}
-            >
-              {ourTeamLabel}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={teamSide === "adversario" ? "default" : "outline"}
-              className="flex-1"
-              onClick={() => setTeamSide("adversario")}
-            >
-              {opponentTeamLabel}
-            </Button>
-          </div>
-          {teamSide === "proprio" ? (
-            <>
-              <Input
-                placeholder="Buscar ou nº…"
-                value={playerSearch}
-                onChange={(e) => setPlayerSearch(e.target.value)}
-                className="text-foreground h-9"
-              />
-              <div className="max-h-44 overflow-y-auto grid grid-cols-2 gap-1">
-                {filteredRoster.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={cn(
-                      "rounded border px-2 py-2 text-left text-xs min-h-[44px]",
-                      selectedPlayerId === p.id ? "border-primary bg-primary/10" : "border-border",
-                    )}
-                    onClick={() => {
-                      setSelectedPlayerId(p.id);
-                      if (pendingCapture?.needsPlayer && !pendingCapture.needsOutcome) void finishPendingCapture();
-                    }}
-                  >
-                    <span className="font-bold text-amber-400">{p.jerseyNumber ?? "—"}</span> {p.name}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <Input
-                placeholder="Buscar adversário…"
-                value={opponentSearch}
-                onChange={(e) => setOpponentSearch(e.target.value)}
-                className="text-foreground h-9"
-              />
-              <div className="max-h-44 overflow-y-auto grid grid-cols-2 gap-1">
-                {filteredOpponent.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={cn(
-                      "rounded border px-2 py-2 text-left text-xs min-h-[44px]",
-                      selectedOpponentPlayerId === p.id ? "border-primary bg-primary/10" : "border-border",
-                    )}
-                    onClick={() => {
-                      setSelectedOpponentPlayerId(p.id);
-                      if (pendingCapture?.needsPlayer && !pendingCapture.needsOutcome) void finishPendingCapture();
-                    }}
-                  >
-                    <span className="font-bold text-amber-400">{p.jerseyNumber ?? "—"}</span> {p.name}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          <Button type="button" size="sm" variant="ghost" className="w-full" onClick={() => {
-            setSelectedPlayerId("");
-            setSelectedOpponentPlayerId("");
-          }}>
-            Limpar seleção
-          </Button>
-        </section>
-
-        <section className="rounded-lg border border-border p-3 space-y-2 min-h-[220px] max-h-[360px] overflow-y-auto">
-          <p className="text-xs font-semibold uppercase text-muted-foreground">Ações / tags</p>
-          {tagsByGroup.map(([group, tags]) => (
-            <div key={group} className="space-y-1">
-              <p className="text-[10px] text-muted-foreground">{group}</p>
-              <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
-                {tags.map((tag) => (
-                  <Button
-                    key={tag.id}
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-auto min-h-[44px] flex-col py-2 text-xs"
-                    style={tag.color ? { borderColor: tag.color } : undefined}
-                    onClick={() => void captureTagStamp(tag, teamSide)}
-                  >
-                    <span>{tag.label}</span>
-                    {tag.shortcutKey ? (
-                      <span className="text-[10px] opacity-70">{tag.shortcutKey.toUpperCase()}</span>
-                    ) : null}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-1 pt-2 border-t border-border">
-            <Button type="button" size="sm" onClick={() => void transitionPossession("our")}>
-              1 · {ourTeamLabel}
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => void transitionPossession("opponent")}>
-              2 · {opponentTeamLabel}
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => void transitionPossession("out")}>
-              3 · Bola parada
-            </Button>
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-border p-3 space-y-2 min-h-[220px]">
-          <p className="text-xs font-semibold uppercase text-muted-foreground">Campo</p>
-          <AnalysisPitchMap
-            className="max-w-none w-full"
-            points={events
-              .filter((e) => e.fieldX != null && e.fieldY != null)
-              .slice(-8)
-              .map((e) => ({
-                eventId: e.id,
-                x: e.fieldX!,
-                y: e.fieldY!,
-                fieldZoneKey: e.fieldZoneKey,
-                label: e.tagDefinition?.label,
-              }))}
-            selectedZone={selectedZone}
-            onPickZone={(zone) => {
-              setSelectedZone(zone);
-              setFieldXY(null);
-              if (pendingCapture?.needsField && !pendingCapture.needsOutcome) void finishPendingCapture();
-            }}
-            onPick={(x, y) => {
-              setFieldXY({ x, y });
-              setSelectedZone(resolvePitchZoneFromXY(x, y));
-              if (pendingCapture?.needsField && !pendingCapture.needsOutcome) void finishPendingCapture();
-            }}
-            showZoneLabels
-          />
-          {selectedZone ? (
-            <p className="text-xs text-muted-foreground">Zona: {labelPitchZone(selectedZone)}</p>
-          ) : null}
-        </section>
-      </div>
-
-      {showSidePanel ? (
-        <div className="grid gap-3 lg:grid-cols-[1fr_280px]">
-          {metrics ? (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              <KpiCard label="Passes" value={`${metrics.passSuccess}/${metrics.passAttempts}`} />
-              <KpiCard label="Finalizações" value={metrics.shots} />
-              <KpiCard label="Gols" value={metrics.goals ?? 0} />
-            </div>
-          ) : null}
-          {failed.length > 0 ? (
-            <div className="rounded border border-destructive/40 bg-destructive/10 p-2 text-xs lg:col-span-2">
-              {failed.map((f) => (
-                <div key={f.clientEventKey} className="flex items-center justify-between gap-2 py-1">
-                  <span className="truncate">{f.error}</span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => analysisEventQueue.retry(f.clientEventKey)}>
-                    Reenviar
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          <div className="max-h-48 overflow-y-auto rounded-lg border border-border lg:col-span-2">
-            <p className="sticky top-0 border-b border-border bg-background px-3 py-2 text-xs font-medium uppercase text-muted-foreground">
-              Timeline
-            </p>
-            <ul className="divide-y divide-border">
-              {[...events].reverse().slice(0, 40).map((ev) => (
-                <li key={ev.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
-                  <span className="font-medium">
-                    {ev.matchClockSeconds != null ? formatClockDisplay(ev.matchClockSeconds) : "—"} ·{" "}
-                    {ev.tagDefinition?.label}
-                    {eventAnnotationIds[ev.id] ? " · ✎" : ""}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2"
-                    onClick={() => {
-                      seekVideoMs(ev.startMs);
-                      setDrawEvent(ev);
-                      setDrawOpen(true);
-                    }}
-                  >
-                    Desenhar jogada
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      ) : null}
-
+      {/* STUDIO_END */}
       {activeVideo?.id ? (
         <AnalysisTacticalDrawDialog
           open={drawOpen}

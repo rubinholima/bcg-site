@@ -35,6 +35,8 @@ export type AnalysisTagDefinition = {
   color?: string | null;
   icon?: string | null;
   autoClipEnabled?: boolean;
+  autoClipPreMs?: number;
+  autoClipPostMs?: number;
 };
 
 export type AnalysisVideoSourcePublic = {
