@@ -885,6 +885,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             moduleSlug: "futebol_captacao",
           },
           {
+            slug: "futebol_captacao_grupo",
+            label: "Inteligência do grupo",
+            href: "/dashboard/futebol/captacao/competicoes/grupo",
+            icon: Trophy,
+            moduleSlug: "futebol_captacao",
+          },
+          {
             slug: "futebol_captacao_monitorados",
             label: "Atletas monitorados",
             href: "/dashboard/futebol/captacao/monitorados",

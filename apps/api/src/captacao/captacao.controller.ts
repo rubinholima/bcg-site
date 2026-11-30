@@ -373,6 +373,58 @@ export class CaptacaoController {
     return this.platform.selectors(tenantId, allowed, coordinator);
   }
 
+  @Get('competitions/ranking.csv')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async crossCsv(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const csv = await this.ranking.consolidatedCsv(query.tenantId ?? '', query, allowed, coordinator);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.send(csv);
+  }
+
+  @Get('competitions/ranking.xlsx')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async crossXlsx(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const { allowed, coordinator } = await this.scope(req);
+    const file = await this.ranking.consolidatedXlsx(query.tenantId ?? '', query, allowed, coordinator);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(file);
+  }
+
+  @Get('competitions/ranking/print')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async crossPrint(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.consolidatedPrint(query.tenantId ?? '', query, allowed, coordinator);
+  }
+
+  @Get('competitions/ranking')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async crossRanking(@Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.consolidated(query.tenantId ?? '', query, allowed, coordinator);
+  }
+
+  @Get('competitions/group')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async groupBoard(@Query() query: { tenantId?: string; tenantIds?: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.platform.group(query, allowed, coordinator);
+  }
+
+  @Get('competitions/athletes/:athleteId/dossier')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async dossier(@Param('athleteId') athleteId: string, @Query() query: Record<string, string | undefined>, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, coordinator } = await this.scope(req);
+    return this.ranking.dossier(query.tenantId ?? '', athleteId, query, allowed, coordinator);
+  }
+
   @Get('competitions/intelligence')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')

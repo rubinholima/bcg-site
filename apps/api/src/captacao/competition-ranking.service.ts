@@ -13,7 +13,9 @@ import {
   type RankingMode,
   type RankingQuery,
   type RosterAthlete,
+  type AthleteRanking,
 } from '../federation/competition-ranking.logic';
+import { collapseMarks, competitionContext, pageContext, type ScoredMark } from '../federation/competition-intelligence.logic';
 
 type QueryInput = Record<string, string | undefined>;
 
@@ -253,6 +255,302 @@ export class CompetitionRankingService {
       sort: (input.sort as RankingQuery['sort']) || 'average',
       page: numberOrNull(input.page) ?? 1,
       pageSize: numberOrNull(input.pageSize) ?? 25,
+    };
+  }
+
+  async consolidated(tenantId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    const report = await this.crossReport(tenantId, input, allowed, coordinator);
+    return this.publicReport(report);
+  }
+
+  async consolidatedPrint(tenantId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    const report = await this.crossReport(tenantId, input, allowed, coordinator);
+    return {
+      competition: report.competition,
+      methodology: report.methodology,
+      mode: report.mode,
+      preliminary: report.preliminary,
+      rows: this.crossRows(report.dataset),
+    };
+  }
+
+  async consolidatedCsv(tenantId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    const report = await this.crossReport(tenantId, input, allowed, coordinator);
+    const rows = this.crossRows(report.dataset);
+    const header = Object.keys(rows[0] ?? { atleta: '' });
+    const body = rows.map((row) => header.map((key) => JSON.stringify(row[key as keyof typeof row] ?? '')).join(','));
+    return [`"${report.methodology.replace(/"/g, '""')}"`, header.join(','), ...body].join('\n');
+  }
+
+  async consolidatedXlsx(tenantId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    const report = await this.crossReport(tenantId, input, allowed, coordinator);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(this.crossRows(report.dataset)), 'Ranking');
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[report.methodology], [report.competition.name, report.mode, report.preliminary ? 'preliminar' : 'consolidado']]), 'Metodologia');
+    return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  async dossier(tenantId: string, athleteId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    const report = await this.crossReport(tenantId, { ...input, page: '1', pageSize: '100' }, allowed, coordinator);
+    const athlete = report.dataset.find((row) => row.athleteId === athleteId) as (AthleteRanking & { competitionAverages?: Array<{ id: string; name: string; season: string | null; category: string | null; displayAverage: string | null; matches: number }> }) | undefined;
+    const record = await this.prisma.externalCompetitionAthlete.findFirst({
+      where: { id: athleteId, tenantId },
+      include: { player: { select: { id: true, name: true } }, talentMonitors: { include: { interests: true, tasks: true } } },
+    });
+    if (!athlete || !record) throw new NotFoundException('Atleta externo não encontrado neste recorte.');
+    const clubs = [...new Set(athlete.matchRatings.map((match) => match.opponent).filter(Boolean))];
+    return {
+      competition: report.competition,
+      methodology: report.methodology,
+      mode: report.mode,
+      preliminary: report.preliminary,
+      athlete,
+      identity: {
+        federation: record.federation,
+        sourceIdentity: record.sourceIdentity,
+        prospectId: record.prospectId,
+        playerId: record.playerId,
+        playerName: record.player?.name ?? null,
+        clubs: [record.currentClub, ...clubs].filter(Boolean),
+      },
+      competitions: athlete.competitionAverages,
+      monitoring: record.talentMonitors.map((item) => ({
+        id: item.id,
+        stage: item.stage,
+        kinds: item.interests.map((interest) => interest.kind),
+        tasks: item.tasks.map((task) => ({ id: task.id, title: task.title, status: task.status })),
+        nextAction: item.nextAction,
+      })),
+      threshold: numberOrNull(input.divergence) ?? 2,
+      flaggedMatches: athlete.matchRatings.filter((match) => match.spread != null && match.spread >= (numberOrNull(input.divergence) ?? 2)).map((match) => match.fixtureId),
+    };
+  }
+
+  private crossRows(rows: Array<AthleteRanking & { competitions?: number; competitionAverages?: Array<{ name: string; season: string | null; displayAverage: string | null }> }>) {
+    return rows.map((row) => ({
+      ...exportRows([row])[0],
+      competicoes: row.competitions ?? 0,
+      medias: (row.competitionAverages ?? []).map((item) => `${item.name} ${item.season ?? ''} ${item.displayAverage ?? '—'}`).join(' | '),
+    }));
+  }
+
+  private publicReport(report: Awaited<ReturnType<CompetitionRankingService['crossReport']>>) {
+    return {
+      competition: report.competition,
+      methodology: report.methodology,
+      mode: report.mode,
+      preliminary: report.preliminary,
+      total: report.total,
+      page: report.page,
+      pageSize: report.pageSize,
+      rows: (report.rows as Array<AthleteRanking & { positionRank: number; competitionAverages?: Array<{ name: string; season: string | null; category: string | null; displayAverage: string | null }> }>).map(({ matchRatings: _matches, competitionAverages, ...row }) => ({
+        ...row,
+        competitionAverages,
+      })),
+      metrics: report.metrics,
+      charts: report.charts,
+      coverage: report.coverage,
+      highlights: report.highlights,
+      evaluators: report.evaluators,
+    };
+  }
+
+  private async crossReport(tenantId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
+    try {
+      assertCanReadRanking(coordinator);
+    } catch {
+      throw new ForbiddenException('Avaliação consolidada restrita à coordenação.');
+    }
+    this.tenants.assertCanAccessTenant(allowed, tenantId);
+    const ids = (input.competitions ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+    const seasons = (input.seasons ?? input.season ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+    const competitions = await this.prisma.externalCompetition.findMany({
+      where: {
+        tenantId,
+        ...(ids.length ? { id: { in: ids } } : {}),
+        ...(seasons.length ? { season: { in: seasons } } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        ...(input.category ? { category: input.category } : {}),
+      },
+      include: {
+        fixtures: {
+          include: {
+            group: true,
+            homeClub: true,
+            awayClub: true,
+            assignments: { include: { user: { select: { id: true, name: true } } } },
+            roster: { include: { athlete: true, club: true } },
+            evaluations: { include: { evaluator: { select: { id: true, name: true } }, athlete: true } },
+          },
+        },
+      },
+    });
+    const roster: RosterAthlete[] = [];
+    const marks: ScoredMark[] = [];
+    const fixtures: CoverageFixture[] = [];
+    const reportIds = competitions.flatMap((competition) => competition.fixtures.map((fixture) => fixture.fmfMatchReportId).filter((id): id is string => Boolean(id)));
+    const operational = reportIds.length
+      ? await this.prisma.coachMatchReport.findMany({
+        where: { fmfMatchReportId: { in: reportIds }, status: { in: ['rascunho', 'finalizado'] } },
+        include: { playerRatings: { include: { player: true } } },
+      })
+      : [];
+    const athleteByPlayer = new Map<string, string>();
+    for (const competition of competitions) {
+      for (const fixture of competition.fixtures) {
+        for (const slot of fixture.roster) {
+          if (slot.athlete.playerId) athleteByPlayer.set(slot.athlete.playerId, slot.athleteId);
+        }
+      }
+    }
+    for (const competition of competitions) {
+      for (const fixture of competition.fixtures) {
+        const home = fixture.homeClub?.name ?? fixture.homeLabel ?? 'A definir';
+        const away = fixture.awayClub?.name ?? fixture.awayLabel ?? 'A definir';
+        const matchKey = fixture.fmfMatchReportId ? `fmf:${fixture.fmfMatchReportId}` : fixture.sourceKey;
+        for (const slot of fixture.roster) {
+          if (input.athleteKind === 'internal' && !slot.athlete.playerId) continue;
+          if (input.athleteKind === 'external' && slot.athlete.playerId) continue;
+          roster.push({
+            athleteId: slot.athleteId,
+            name: slot.athlete.name,
+            clubName: slot.club.name,
+            position: slot.athlete.position,
+            birthDate: slot.athlete.birthDate,
+            fixtureId: matchKey,
+            phase: fixture.phase,
+            groupName: fixture.group?.name ?? null,
+            kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+          });
+        }
+        for (const evaluation of fixture.evaluations) {
+          if (input.athleteKind === 'internal' && !evaluation.athlete.playerId) continue;
+          if (input.athleteKind === 'external' && evaluation.athlete.playerId) continue;
+          const slot = fixture.roster.find((item) => item.athleteId === evaluation.athleteId);
+          marks.push({
+            athleteId: evaluation.athleteId,
+            athleteName: slot?.athlete.name ?? evaluation.athlete.name,
+            clubName: slot?.club.name ?? evaluation.athlete.currentClub,
+            position: slot?.athlete.position ?? evaluation.position,
+            birthDate: slot?.athlete.birthDate ?? evaluation.athlete.birthDate,
+            fixtureId: fixture.id,
+            canonicalMatchKey: matchKey,
+            competitionId: competition.id,
+            competitionName: competition.name,
+            season: competition.season,
+            category: competition.category,
+            source: 'scouting',
+            internalAthlete: Boolean(evaluation.athlete.playerId),
+            phase: fixture.phase,
+            groupName: fixture.group?.name ?? null,
+            matchLabel: `${home} x ${away}`,
+            opponent: (slot?.club.name ?? '') === (fixture.homeClub?.name ?? '') ? away : home,
+            kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+            dateLabel: fixture.dateLabel,
+            homeScore: fixture.homeScore,
+            awayScore: fixture.awayScore,
+            evaluatorUserId: evaluation.evaluatorUserId,
+            evaluatorName: evaluation.evaluator.name,
+            score: evaluation.score,
+            participation: evaluation.participation,
+            evaluationStatus: evaluation.status,
+            assignmentStatus: fixture.assignments.find((item) => item.userId === evaluation.evaluatorUserId)?.status ?? null,
+            updatedAtMs: evaluation.updatedAt.getTime(),
+            observation: evaluation.observation,
+            technicalNotes: evaluation.technicalNotes,
+            observations: notes(evaluation.observations),
+            videoNote: publicVideoNote(evaluation.videoRef),
+          });
+        }
+        for (const report of operational.filter((item) => item.fmfMatchReportId === fixture.fmfMatchReportId)) {
+          for (const rating of report.playerRatings) {
+            const athleteId = athleteByPlayer.get(rating.playerId);
+            if (!athleteId) continue;
+            marks.push({
+              athleteId,
+              athleteName: rating.player.name,
+              clubName: fixture.homeLabel,
+              position: null,
+              birthDate: rating.player.birthDate,
+              fixtureId: fixture.id,
+              canonicalMatchKey: matchKey,
+              competitionId: competition.id,
+              competitionName: competition.name,
+              season: competition.season,
+              category: competition.category,
+              source: 'operational',
+              internalAthlete: true,
+              phase: fixture.phase,
+              groupName: fixture.group?.name ?? null,
+              matchLabel: `${home} x ${away}`,
+              opponent: away,
+              kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+              dateLabel: fixture.dateLabel,
+              homeScore: fixture.homeScore,
+              awayScore: fixture.awayScore,
+              evaluatorUserId: report.authorUserId ?? report.staffId ?? `relatorio:${report.id}`,
+              evaluatorName: 'Relatório operacional',
+              score: rating.rating,
+              participation: null,
+              evaluationStatus: null,
+              assignmentStatus: report.status === 'finalizado' ? 'completed' : 'in_progress',
+              updatedAtMs: report.updatedAt.getTime(),
+              observation: rating.individualReport,
+              technicalNotes: null,
+              observations: null,
+              videoNote: null,
+            });
+          }
+        }
+        fixtures.push({
+          fixtureId: matchKey,
+          official: fixture.status !== 'pending_teams',
+          phase: fixture.phase,
+          groupName: fixture.group?.name ?? null,
+          kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+          label: `${home} x ${away}`,
+          assignments: fixture.assignments.map((assignment) => ({ userId: assignment.userId, name: assignment.user.name, status: assignment.status })),
+        });
+      }
+    }
+    const collapsed = collapseMarks(marks);
+    let built;
+    try {
+      built = buildRanking(roster, collapsed, fixtures, { ...this.toQuery('all', { ...input, season: undefined }), competitionSeason: 'all', season: null });
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'Filtro inválido.');
+    }
+    const contextual = competitionContext(built.dataset, collapsed, input.mode === 'preliminary' ? 'preliminary' : 'finalized', numberOrNull(input.minCompetitions));
+    const paged = pageContext(contextual, numberOrNull(input.page) ?? 1, numberOrNull(input.pageSize) ?? 25);
+    const monitors = await this.prisma.talentMonitor.findMany({
+      where: { tenantId, athleteId: { in: paged.dataset.map((row) => row.athleteId) } },
+      select: { athleteId: true, stage: true, status: true },
+    });
+    const monitoring = new Map(monitors.map((item) => [item.athleteId, item.status === 'archived' ? 'arquivado' : item.stage]));
+    return {
+      competition: {
+        id: competitions.map((item) => item.id).join(','),
+        name: competitions.map((item) => item.name).join(', ') || 'Competições autorizadas',
+        season: [...new Set(competitions.map((item) => item.season))].join(', '),
+        tenantId,
+      },
+      methodology: built.methodology,
+      mode: built.mode,
+      preliminary: built.preliminary,
+      total: paged.total,
+      page: paged.page,
+      pageSize: paged.pageSize,
+      rows: paged.rows.map((row) => ({ ...row, monitoring: monitoring.get(row.athleteId) ?? 'sem monitoramento' })),
+      dataset: paged.dataset,
+      metrics: { ...built.metrics, above7: paged.bands.above_7, from5to7: paged.bands.from_5_to_7, below5: paged.bands.below_5, unevaluated: paged.bands.unevaluated, athletesEvaluated: paged.dataset.filter((row) => row.average != null).length },
+      charts: built.charts,
+      coverage: built.coverage,
+      highlights: {
+        position: this.top(paged.dataset, (row) => row.position ?? 'Posição não informada'),
+        club: this.top(paged.dataset, (row) => row.clubName ?? 'Clube não informado'),
+        age: this.top(paged.dataset, (row) => row.age == null ? 'Idade não verificada' : String(row.age)),
+      },
+      evaluators: built.evaluators,
     };
   }
 }

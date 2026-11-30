@@ -20,6 +20,7 @@ import {
   starsFromScore,
   teamCoverage,
 } from '../federation/competition-monitor.logic';
+import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
 
 const COPINHA_2027 = {
   sourceKey: 'fpf:copinha-sil:2027',
@@ -193,12 +194,21 @@ export class ExternalCompetitionService {
       { userId: body.userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null },
     );
     if (conflict) throw new BadRequestException('O avaliador já tem outro jogo nesse horário.');
-    const notice = assignmentNotice({
-      matchLabel: `${fixture.homeLabel ?? 'Mandante'} x ${fixture.awayLabel ?? 'Visitante'}`,
-      deadline: body.deadlineAt ?? null,
-    });
     const current = existing.find((row) => row.fixtureId === fixtureId);
     const history = Array.isArray(current?.history) ? current.history : [];
+    const sent = current?.notice && typeof current.notice === 'object' && !Array.isArray(current.notice) && Array.isArray((current.notice as { sentKeys?: unknown }).sentKeys)
+      ? (current.notice as { sentKeys: string[] }).sentKeys
+      : [];
+    const delivery = deliverScoutingNotice({
+      recipientUserId: body.userId,
+      kind: current ? 'reassignment' : 'assignment',
+      subjectId: fixtureId,
+      alreadySent: sent,
+      inApp: true,
+      email: false,
+      transport: 'mock',
+    });
+    const notice = { ...assignmentNotice({ matchLabel: `${fixture.homeLabel ?? 'Mandante'} x ${fixture.awayLabel ?? 'Visitante'}`, deadline: body.deadlineAt ?? null }), ...delivery, sentKeys: delivery.duplicate ? sent : [...sent, delivery.key] };
     return this.prisma.externalMatchAssignment.upsert({
       where: { fixtureId_userId: { fixtureId, userId: body.userId } },
       create: {

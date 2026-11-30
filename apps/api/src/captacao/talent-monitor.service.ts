@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
 import * as XLSX from 'xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
@@ -217,7 +218,7 @@ export class TalentMonitorService {
           deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
           status: 'pending',
           history,
-          notice: { channel: 'in_app', dispatch: false },
+          notice: deliverScoutingNotice({ recipientUserId: body.userId, kind: 'second-evaluation', subjectId: body.fixtureId, alreadySent: [], inApp: true, email: false, transport: 'mock' }) as Prisma.InputJsonValue,
         },
       });
     await this.prisma.talentMonitor.update({

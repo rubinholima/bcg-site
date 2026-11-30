@@ -7,7 +7,7 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recha
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { NativeSelect, nativeSelectClassName } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -37,6 +37,9 @@ type RankingResponse = {
     evaluators: number;
     displayAverage: string | null;
     stars: number | null;
+    competitions?: number;
+    competitionAverages?: Array<{ name: string; season: string | null; category: string | null; displayAverage: string | null }>;
+    monitoring?: string;
     highest: number | null;
     lowest: number | null;
     latest: number | null;
@@ -91,17 +94,20 @@ export function TalentRankingBoard() {
     if (!tenantId) return;
     void api.get<Array<{ id: string; name: string; season: string }>>(`/captacao/competitions?tenantId=${tenantId}`).then((res) => {
       setCompetitions(res.data ?? []);
-      if (!competitionId && res.data?.[0]) replace({ competition: res.data[0].id });
     }).catch(() => setCompetitions([]));
   }, [tenantId]);
 
   useEffect(() => {
-    if (!competitionId) return;
-    void api.get<RankingResponse>(`/captacao/competitions/${competitionId}/ranking?${query}`).then((res) => {
+    if (!tenantId) return;
+    const search = new URLSearchParams(params.toString());
+    search.set("tenantId", tenantId);
+    const selected = params.get("competitions") || competitionId;
+    if (selected) search.set("competitions", selected);
+    void api.get<RankingResponse>(`/captacao/competitions/ranking?${search.toString()}`).then((res) => {
       setData(res.data);
       setError("");
     }).catch((reason: Error) => setError(reason.message));
-  }, [competitionId, query]);
+  }, [competitionId, query, tenantId]);
 
   function replace(patch: Record<string, string | null>) {
     const next = new URLSearchParams(params.toString());
@@ -117,8 +123,11 @@ export function TalentRankingBoard() {
   const suffix = query ? `?${query}` : "";
 
   async function printReport() {
-    if (!competitionId) return;
-    const res = await api.get<{ competition: { name: string; season: string }; methodology: string; preliminary: boolean; rows: Array<Record<string, string | number>> }>(`/captacao/competitions/${competitionId}/ranking/print?${query}`);
+    if (!tenantId) return;
+    const search = new URLSearchParams(params.toString());
+    search.set('tenantId', tenantId);
+    if (competitionId) search.set('competitions', params.get('competitions') || competitionId);
+    const res = await api.get<{ competition: { name: string; season: string }; methodology: string; preliminary: boolean; rows: Array<Record<string, string | number>> }>(`/captacao/competitions/ranking/print?${search.toString()}`);
     const body = res.data.rows.map((row) => `<tr><td>${escapeHtml(String(row.posicao))}</td><td>${escapeHtml(String(row.atleta))}</td><td>${escapeHtml(String(row.clube))}</td><td>${escapeHtml(String(row.posicaoCampo))}</td><td>${escapeHtml(String(row.jogos))}</td><td>${escapeHtml(String(row.avaliacoes))}</td><td>${escapeHtml(String(row.media))}</td></tr>`).join("");
     printReportDocument(wrapPrintRootDocument({
       title: res.data.competition.name,
@@ -132,7 +141,12 @@ export function TalentRankingBoard() {
   }
 
   async function download(kind: "csv" | "xlsx") {
-    const res = await fetch(`/api/captacao/competitions/${competitionId}/ranking.${kind}?${query}`, { credentials: "include" });
+    if (!tenantId) return;
+    const search = new URLSearchParams(params.toString());
+    search.set("tenantId", tenantId);
+    const selected = params.get("competitions") || competitionId;
+    if (selected) search.set("competitions", selected);
+    const res = await fetch(`/api/captacao/competitions/ranking.${kind}?${search.toString()}`, { credentials: "include" });
     if (!res.ok) return;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -149,9 +163,17 @@ export function TalentRankingBoard() {
         <NativeSelect value={tenantId} onChange={(event) => setTenantId(event.target.value)}>
           {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
         </NativeSelect>
-        <NativeSelect value={competitionId} onChange={(event) => replace({ competition: event.target.value })}>
-          {competitions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </NativeSelect>
+        <select
+          multiple
+          className={nativeSelectClassName("h-28 max-w-md")}
+          value={(params.get("competitions") || competitionId).split(",").filter(Boolean)}
+          onChange={(event) => {
+            const values = Array.from(event.target.selectedOptions).map((option) => option.value);
+            replace({ competitions: values.join(",") || null, competition: values.length === 1 ? values[0] : null });
+          }}
+        >
+          {competitions.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.season}</option>)}
+        </select>
         <Button type="button" variant="outline" onClick={() => void printReport()}>PDF</Button>
         <Button type="button" variant="outline" onClick={() => void download("xlsx")}>XLSX</Button>
         <Button type="button" variant="outline" onClick={() => void download("csv")}>CSV</Button>
@@ -202,6 +224,20 @@ export function TalentRankingBoard() {
             <option value="knockout">Mata-mata</option>
           </NativeSelect>
           <Input value={params.get("season") ?? ""} onChange={(event) => replace({ season: event.target.value || null })} placeholder="Temporada" className="h-11 text-foreground" />
+          <Input value={params.get("seasons") ?? ""} onChange={(event) => replace({ seasons: event.target.value || null })} placeholder="Temporadas, separadas por vírgula" className="h-11 text-foreground" />
+          <Input value={params.get("category") ?? ""} onChange={(event) => replace({ category: event.target.value || null })} placeholder="Categoria" className="h-11 text-foreground" />
+          <Input value={params.get("minCompetitions") ?? ""} onChange={(event) => replace({ minCompetitions: event.target.value || null })} placeholder="Mínimo de competições" className="h-11 text-foreground" />
+          <NativeSelect value={params.get("athleteKind") ?? ""} onChange={(event) => replace({ athleteKind: event.target.value || null })}>
+            <option value="">Atletas internos e externos</option>
+            <option value="internal">Atletas internos</option>
+            <option value="external">Atletas externos</option>
+          </NativeSelect>
+          <NativeSelect value={params.get("origin") ?? ""} onChange={(event) => replace({ origin: event.target.value || null })}>
+            <option value="">Origem da competição</option>
+            <option value="internal">Interna</option>
+            <option value="external">Externa</option>
+            <option value="manual">Manual</option>
+          </NativeSelect>
           <NativeSelect value={params.get("evaluatorId") ?? ""} onChange={(event) => replace({ evaluatorId: event.target.value || null })}>
             <option value="">Todos os avaliadores</option>
             {data?.evaluators.map((person) => <option key={person.id} value={person.id}>{person.name ?? "Treinador"}</option>)}
@@ -260,6 +296,7 @@ export function TalentRankingBoard() {
               <TableHead>Clube</TableHead>
               <TableHead>Idade</TableHead>
               <TableHead>Posição</TableHead>
+              <TableHead>Competições</TableHead>
               <TableHead>Jogos</TableHead>
               <TableHead>Avaliações</TableHead>
               <TableHead>Avaliadores</TableHead>
@@ -267,16 +304,18 @@ export function TalentRankingBoard() {
               <TableHead>Maior</TableHead>
               <TableHead>Menor</TableHead>
               <TableHead>Última</TableHead>
+              <TableHead>Monitoramento</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {data?.rows.map((row) => (
               <TableRow key={row.athleteId}>
                 <TableCell>{row.positionRank}</TableCell>
-                <TableCell><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}${suffix}`}>{row.name}</Link>{row.review ? " · em revisão" : ""} <button type="button" className="underline" onClick={() => void api.post("/captacao/monitoring", { athleteId: row.athleteId })}>Monitorar</button></TableCell>
+                <TableCell><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}?tenantId=${tenantId}&competition=${competitionId}`}>{row.name}</Link>{row.review ? " · em revisão" : ""} <button type="button" className="underline" onClick={() => void api.post("/captacao/monitoring", { athleteId: row.athleteId })}>Monitorar</button></TableCell>
                 <TableCell>{row.clubName ?? "Clube não informado"}</TableCell>
                 <TableCell>{row.ageKnown ? row.age : "Idade não verificada"}</TableCell>
                 <TableCell>{row.positionKnown ? row.position : "Posição não informada"}</TableCell>
+                <TableCell>{row.competitions ?? "—"}{row.competitionAverages?.length ? ` · ${row.competitionAverages.map((item) => `${item.name} ${item.displayAverage ?? "—"}`).join(", ")}` : ""}</TableCell>
                 <TableCell>{row.matches}</TableCell>
                 <TableCell>{row.evaluations}</TableCell>
                 <TableCell>{row.evaluators}</TableCell>
@@ -284,6 +323,7 @@ export function TalentRankingBoard() {
                 <TableCell>{row.highest?.toFixed(2) ?? "—"}</TableCell>
                 <TableCell>{row.lowest?.toFixed(2) ?? "—"}</TableCell>
                 <TableCell>{row.latest?.toFixed(2) ?? "—"}{row.lastEvaluationMs ? ` · ${new Date(row.lastEvaluationMs).toLocaleDateString("pt-BR")}` : ""}</TableCell>
+                <TableCell>{row.monitoring ?? "sem monitoramento"}</TableCell>
               </TableRow>
             ))}
           </TableBody>

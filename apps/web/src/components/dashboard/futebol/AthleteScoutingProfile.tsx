@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { DEFAULT_REPORT_PRINT_CONFIG, printReportDocument } from "@/lib/report-print-engine";
@@ -18,7 +19,8 @@ type Profile = {
   preliminary: boolean;
   threshold: number;
   flaggedMatches: string[];
-  identity: { prospectId: string | null; federation: string; sourceIdentity: string };
+  identity: { prospectId: string | null; federation: string; sourceIdentity: string; playerName?: string | null; clubs?: Array<string | null> };
+  competitions?: Array<{ id: string; name: string; season: string | null; category: string | null; displayAverage: string | null; matches: number }>;
   athlete: {
     athleteId: string;
     name: string;
@@ -45,7 +47,7 @@ type Profile = {
       average: number;
       spread: number | null;
       review: boolean;
-      scores: Array<{ evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: Array<{ minute: number; text: string }> | null; videoNote: string | null; assignmentStatus: string | null }>;
+      scores: Array<{ evaluatorUserId?: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: Array<{ minute: number; text: string }> | null; videoNote: string | null; assignmentStatus: string | null }>;
     }>;
   };
 };
@@ -56,6 +58,8 @@ function escapeHtml(value: string) {
 
 export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
   const params = useSearchParams();
+  const router = useRouter();
+  const tenantId = params.get("tenantId") ?? "";
   const competitionId = params.get("competition") ?? "";
   const [data, setData] = useState<Profile | null>(null);
   const [monitor, setMonitor] = useState<{ id: string; stage: string; kinds: string[]; tasks: Array<{ id: string; title: string; status: string }>; nextAction: string | null } | null>(null);
@@ -65,11 +69,18 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
   const [feedback, setFeedback] = useState<{ open: boolean; title: string; message: string }>({ open: false, title: "", message: "" });
 
   useEffect(() => {
-    if (!competitionId) return;
     const mode = params.get("mode") ?? "finalized";
-    void api.get<Profile>(`/captacao/competitions/${competitionId}/athletes/${athleteId}?mode=${mode}&divergence=${threshold}`).then((res) => {
+    const filters = params.toString();
+    const request = tenantId
+      ? api.get<Profile>(`/captacao/competitions/athletes/${athleteId}/dossier?tenantId=${tenantId}&${filters}`)
+      : competitionId
+        ? api.get<Profile>(`/captacao/competitions/${competitionId}/athletes/${athleteId}?mode=${mode}&divergence=${threshold}`)
+        : null;
+    if (!request) return;
+    void request.then((res) => {
       setData(res.data);
-      return api.get<{ rows: Array<{ id: string; stage: string; kinds: string[]; tasks: Array<{ id: string; title: string; status: string }>; nextAction: string | null }> }>(`/captacao/monitoring?tenantId=${res.data.competition.tenantId}&athleteId=${athleteId}`);
+      const owner = res.data.competition.tenantId;
+      return api.get<{ rows: Array<{ id: string; stage: string; kinds: string[]; tasks: Array<{ id: string; title: string; status: string }>; nextAction: string | null }> }>(`/captacao/monitoring?tenantId=${owner}&athleteId=${athleteId}`);
     }).then((res) => {
       if (!res) return;
       const row = res.data.rows[0] ?? null;
@@ -77,7 +88,14 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
       if (row) return api.get<typeof upcoming>(`/captacao/monitoring/${row.id}/upcoming`).then((next) => setUpcoming(next.data ?? []));
       setUpcoming([]);
     }).catch((reason: Error) => setError(reason.message));
-  }, [athleteId, competitionId, params, threshold]);
+  }, [athleteId, competitionId, params, threshold, tenantId]);
+
+  function updateFilter(key: string, value: string) {
+    const next = new URLSearchParams(params.toString());
+    if (value) next.set(key, value);
+    else next.delete(key);
+    router.replace(`/dashboard/futebol/captacao/competicoes/atletas/${athleteId}?${next.toString()}`);
+  }
 
   function printDossier() {
     if (!data) return;
@@ -99,9 +117,26 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
       {data ? (
         <>
           <PageSection title={data.athlete.name}>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <Input value={params.get("club") ?? ""} onChange={(event) => updateFilter("club", event.target.value)} placeholder="Clube" className="h-11 text-foreground" />
+              <Input value={params.get("category") ?? ""} onChange={(event) => updateFilter("category", event.target.value)} placeholder="Categoria" className="h-11 text-foreground" />
+              <Input value={params.get("seasons") ?? ""} onChange={(event) => updateFilter("seasons", event.target.value)} placeholder="Temporadas" className="h-11 text-foreground" />
+              <NativeSelect value={params.get("evaluatorId") ?? ""} onChange={(event) => updateFilter("evaluatorId", event.target.value)}>
+                <option value="">Avaliador</option>
+                {[...new Map(data.athlete.matchRatings.flatMap((match) => match.scores.filter((score) => score.evaluatorUserId).map((score) => [score.evaluatorUserId as string, score.evaluatorName ?? "Treinador"])))].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </NativeSelect>
+              <Input type="date" value={params.get("from") ?? ""} onChange={(event) => updateFilter("from", event.target.value)} className="h-11 text-foreground" />
+              <Input type="date" value={params.get("to") ?? ""} onChange={(event) => updateFilter("to", event.target.value)} className="h-11 text-foreground" />
+              <NativeSelect value={params.get("mode") ?? "finalized"} onChange={(event) => updateFilter("mode", event.target.value)}>
+                <option value="finalized">Consolidado</option>
+                <option value="preliminary">Preliminar</option>
+              </NativeSelect>
+            </div>
             <p className="text-sm">{data.competition.name} · {data.preliminary ? "Preliminar" : "Consolidado"}{data.athlete.review ? " · em revisão" : ""}</p>
             <p className="text-sm">{data.athlete.clubName ?? "Clube não informado"} · {data.athlete.positionKnown ? data.athlete.position : "Posição não informada"} · {data.athlete.ageKnown ? `${data.athlete.age} anos` : "Idade não verificada"}</p>
-            <p className="text-sm">{data.identity.federation}: {data.identity.sourceIdentity}</p>
+            <p className="text-sm">{data.identity.federation}: {data.identity.sourceIdentity}{data.identity.playerName ? ` · atleta interno ${data.identity.playerName}` : ""}</p>
+            {data.identity.clubs?.length ? <p className="text-sm">Clubes no recorte: {data.identity.clubs.filter(Boolean).join(", ")}</p> : null}
+            {data.competitions?.map((item) => <p key={item.id} className="text-sm">{item.name} · {item.season ?? "temporada não informada"} · {item.category ?? "categoria não informada"} · média {item.displayAverage ?? "—"} · {item.matches} jogos</p>)}
             <p className="text-sm">Média {data.athlete.displayAverage ?? "—"}{data.athlete.stars != null ? ` · ${data.athlete.stars.toFixed(2)}★` : ""} · maior {data.athlete.highest?.toFixed(2) ?? "—"} · menor {data.athlete.lowest?.toFixed(2) ?? "—"} · {data.athlete.evaluators} avaliadores</p>
             <p className="text-sm text-muted-foreground">{data.methodology}</p>
             {monitor ? <p className="text-sm">Monitoramento: {monitor.stage} · {monitor.kinds.join(", ") || "sem interesse classificado"} · {monitor.nextAction ?? "sem próxima ação"}</p> : null}

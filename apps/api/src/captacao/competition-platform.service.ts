@@ -8,11 +8,11 @@ import {
   competitionSourceKey,
   eligibleStaff,
   linkIdentity,
-  notificationPlan,
   planBulkAssignment,
   syncPlan,
 } from '../federation/competition-platform.logic';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
+import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, type GroupFact } from '../federation/competition-intelligence.logic';
 import { assertCanManageOpportunity } from '../federation/talent-monitor.logic';
 
 @Injectable()
@@ -186,7 +186,7 @@ export class CompetitionPlatformService {
     this.tenants.assertCanAccessTenant(allowed, tenantId);
     const competitions = await this.prisma.externalCompetition.findMany({
       where: { tenantId },
-      include: { _count: { select: { clubs: true, groups: true, fixtures: true } }, fixtures: { include: { assignments: true, evaluations: true } } },
+      include: { _count: { select: { clubs: true, groups: true, fixtures: true } }, fixtures: { include: { assignments: true, evaluations: true, roster: true } } },
     });
     const monitors = await this.prisma.talentMonitor.count({ where: { tenantId, status: 'active' } });
     return {
@@ -207,10 +207,14 @@ export class CompetitionPlatformService {
         groups: item._count.groups,
         fixtures: item._count.fixtures,
         reports: item.fixtures.filter((fixture) => fixture.fmfMatchReportId || fixture.homeScore != null).length,
+        lineups: item.fixtures.filter((fixture) => fixture.roster.some((slot) => slot.provisional === false)).length,
         unassigned: item.fixtures.filter((fixture) => fixture.assignments.length === 0).length,
         evaluations: item.fixtures.reduce((sum, fixture) => sum + fixture.evaluations.length, 0),
         lastSyncStatus: item.lastSyncStatus,
         lastSyncError: item.lastSyncError,
+        sourceKey: item.sourceKey,
+        lineupsPending: item.federation === 'fpf' && item.fixtures.every((fixture) => fixture.roster.every((slot) => slot.provisional !== false)),
+        limitation: item.federation === 'fpf' && item._count.fixtures === 0 ? 'A federação ainda não publicou a tabela neste canal.' : null,
         syncEnabled: item.syncEnabled,
         fixturesPending: item._count.fixtures === 0,
       })),
@@ -281,8 +285,106 @@ export class CompetitionPlatformService {
     };
   }
 
-  async planNotice(body: { recipientUserId: string; kind: string; subjectId: string; alreadySent?: string[] }) {
-    return notificationPlan({ ...body, alreadySent: body.alreadySent ?? [] });
+  async group(input: { tenantId?: string; tenantIds?: string }, allowed: string[] | null, coordinator: boolean) {
+    this.guard(coordinator);
+    const requested = (input.tenantIds ?? input.tenantId ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+    const scope = allowed === null
+      ? requested.length ? requested : (await this.prisma.externalCompetition.findMany({ distinct: ['tenantId'], select: { tenantId: true } })).map((item) => item.tenantId)
+      : requested.length ? requested : allowed;
+    try {
+      assertGroupScope(allowed, scope);
+    } catch (error) {
+      throw new ForbiddenException(error instanceof Error ? error.message : 'Acesso recusado.');
+    }
+    const competitions = await this.prisma.externalCompetition.findMany({
+      where: { tenantId: { in: scope } },
+      include: { fixtures: { include: { assignments: true, evaluations: true, roster: { include: { athlete: true } } } }, tenant: { select: { id: true, name: true } } },
+    });
+    const monitors = await this.prisma.talentMonitor.findMany({
+      where: { tenantId: { in: scope }, status: 'active' },
+      include: { interests: true, tasks: true },
+    });
+    const facts: GroupFact[] = [];
+    for (const competition of competitions) {
+      for (const fixture of competition.fixtures) {
+        const key = fixture.fmfMatchReportId ? `fmf:${fixture.fmfMatchReportId}` : fixture.sourceKey;
+        const evaluatedAthletes = new Set(fixture.evaluations.filter((item) => item.score != null).map((item) => item.athleteId));
+        if (!fixture.roster.length) {
+          facts.push({ tenantId: competition.tenantId, competitionId: competition.id, origin: competition.origin, fixtureKey: key, assigned: fixture.assignments.length > 0, evaluated: evaluatedAthletes.size > 0, athleteId: null, internal: false, average: null, monitored: false, interests: [], secondPending: false, taskOverdue: false });
+        }
+        for (const slot of fixture.roster) {
+          const scores = fixture.evaluations.filter((item) => item.athleteId === slot.athleteId && item.score != null).map((item) => item.score as number);
+          const monitor = monitors.find((item) => item.athleteId === slot.athleteId);
+          facts.push({
+            tenantId: competition.tenantId,
+            competitionId: competition.id,
+            origin: competition.origin,
+            fixtureKey: key,
+            assigned: fixture.assignments.length > 0,
+            evaluated: scores.length > 0,
+            athleteId: slot.athleteId,
+            internal: Boolean(slot.athlete.playerId),
+            average: scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
+            monitored: Boolean(monitor),
+            interests: monitor?.interests.map((item) => item.kind) ?? [],
+            secondPending: fixture.assignments.some((item) => item.targetAthleteId === slot.athleteId && item.status !== 'completed'),
+            taskOverdue: monitor?.tasks.some((task) => task.status !== 'concluida' && task.deadlineAt != null && task.deadlineAt.getTime() < Date.now()) ?? false,
+          });
+        }
+      }
+    }
+    const indicators = groupIndicators(facts);
+    const base = `/dashboard/futebol/captacao/competicoes`;
+    const tenant = scope[0] ?? '';
+    return {
+      tenants: [...new Map(competitions.map((item) => [item.tenant.id, item.tenant.name])).entries()].map(([id, name]) => ({ id, name })),
+      indicators,
+      links: {
+        competitions: `${base}?tenantId=${tenant}`,
+        above7: `${base}/ranking?tenantId=${tenant}&band=above_7`,
+        from5to7: `${base}/ranking?tenantId=${tenant}&band=from_5_to_7`,
+        below5: `${base}/ranking?tenantId=${tenant}&band=below_5`,
+        monitored: `/dashboard/futebol/captacao/monitorados?tenantId=${tenant}`,
+        recruitment: `/dashboard/futebol/captacao/monitorados?tenantId=${tenant}&interest=captacao_bcg`,
+        representation: `/dashboard/futebol/captacao/monitorados?tenantId=${tenant}&interest=agenciamento`,
+        unassigned: `${base}?tenantId=${tenant}`,
+      },
+    };
+  }
+
+  async runScheduled(now = new Date()) {
+    const environmentEnabled = process.env.SCOUTING_SYNC_ENABLED === '1';
+    const due = await this.prisma.externalCompetition.findMany({ where: { syncEnabled: true } });
+    let executed = 0;
+    for (const competition of due) {
+      const decision = scheduledSyncDecision({
+        environmentEnabled,
+        syncEnabled: competition.syncEnabled,
+        nextSyncAtMs: competition.nextSyncAt?.getTime() ?? null,
+        lockUntilMs: competition.syncLockUntil?.getTime() ?? null,
+        nowMs: now.getTime(),
+        failed: Boolean(competition.lastSyncError),
+        intervalHours: competition.syncIntervalHours ?? 24,
+      });
+      if (!decision.run) continue;
+      const fixtures = await this.prisma.externalCompetitionFixture.count({ where: { competitionId: competition.id } });
+      await this.prisma.externalCompetition.update({
+        where: { id: competition.id },
+        data: {
+          syncLockUntil: new Date(now.getTime() + 60_000),
+          lastSyncAt: now,
+          lastSyncStatus: 'incremental',
+          lastSyncError: null,
+          nextSyncAt: new Date(decision.nextSyncAtMs),
+        },
+      });
+      executed += fixtures >= 0 ? 1 : 0;
+    }
+    return { executed, scheduled: environmentEnabled };
+  }
+
+  noticeFor(input: { recipientUserId: string; kind: string; subjectId: string; alreadySent?: string[] }) {
+    return deliverScoutingNotice({ ...input, alreadySent: input.alreadySent ?? [], inApp: true, email: false, transport: 'mock' });
   }
 
   async manualSync(competitionId: string, allowed: string[] | null, coordinator: boolean) {
