@@ -28,7 +28,7 @@ import {
   readHtml5TimeMs,
   readYoutubeTimeMs,
 } from "@/lib/analysis-player-time";
-import { labelOutcome, labelQualifier, parseStringList } from "@/lib/analysis-tag-labels";
+import { labelOutcome, parseStringList } from "@/lib/analysis-tag-labels";
 import { createYoutubePlayer, extractYoutubeVideoId, type YoutubePlayerHandle } from "@/lib/youtube-iframe-player";
 import {
   DEFAULT_POSSESSION_SHORTCUTS,
@@ -66,7 +66,8 @@ import {
 } from "@/lib/analysis-studio-layout";
 import { virtualClipBounds } from "@/lib/analysis-virtual-clip";
 import { clipShouldStop, editClipBounds, filterStudioEvents, type EventFilter } from "@/lib/analysis-studio-completion";
-import { applyHandleDrag, moveItem, nextQueueIndex, pointerToTimelineMs } from "@/lib/analysis-studio-082";
+import { applyHandleDrag, applyLabelSelection, joinLabels, moveItem, nextQueueIndex, pointerToTimelineMs, splitLabels } from "@/lib/analysis-studio-082";
+import { freezeReview, readLabels } from "@/lib/analysis-studio-083";
 import { AnalysisVideoFrameLayer } from "./AnalysisVideoFrameLayer";
 import { dragStudioDivider, toggleStudioPanel } from "@/lib/analysis-studio-layout";
 import { AnalysisStudioTools } from "./AnalysisStudioTools";
@@ -490,6 +491,23 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }
   clipEndHandlerRef.current = advanceClip;
 
+  function previousClip() {
+    const queue = queueRef.current;
+    if (!queue || queueIndexRef.current <= 0) return;
+    queueIndexRef.current -= 1;
+    playEventClip(queue[queueIndexRef.current]);
+  }
+
+  function freezeSelected() {
+    const event = events.find((item) => item.id === selectedEventId);
+    const plan = freezeReview(event?.startMs ?? videoTimeMs);
+    seekVideoMs(plan.seekMs);
+    videoRef.current?.pause();
+    youtubePlayer?.pause();
+    setShowDrawings(plan.showDrawing);
+    setStudioLayout((current) => ({ ...current, mode: "drawing" }));
+  }
+
   function playMany(eventIds: string[]) {
     const ids = eventIds.filter((id) => events.some((event) => event.id === id));
     if (!ids.length) return;
@@ -890,11 +908,15 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                   <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "labels"))}>Etiquetas</button>
                   {studioLayout.collapsedPanels.labels ? null : (
                   <div className="flex flex-wrap gap-1">
-                    {Array.from(new Set(detail?.tags.flatMap((tag) => parseStringList(tag.qualifiers)) ?? [])).map((q) => (
-                      <Button key={q} type="button" size="sm" variant={selectedQualifier === q ? "default" : "outline"} onClick={() => setSelectedQualifier(q)}>
-                        {labelQualifier(q)}
+                    {(detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((label) => !label.archived).map((label) => {
+                      const catalog = (detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((item) => !item.archived);
+                      const active = splitLabels(selectedQualifier).includes(label.name);
+                      return (
+                      <Button key={label.id} type="button" size="sm" variant={active ? "default" : "outline"} style={{ borderColor: label.color }} onClick={() => setSelectedQualifier(joinLabels(applyLabelSelection(splitLabels(selectedQualifier), label, catalog)))}>
+                        {label.name}
                       </Button>
-                    ))}
+                      );
+                    })}
                     {["certo", "errado"].map((o) => (
                       <Button key={o} type="button" size="sm" variant={selectedOutcome === o ? "default" : "outline"} onClick={() => setSelectedOutcome(o)}>
                         {labelOutcome(o)}
@@ -1001,6 +1023,9 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
             <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause}>Play</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { queueRef.current = null; clipEndRef.current = null; }}>Contínuo</Button>
+            <Button type="button" size="sm" variant="outline" onClick={previousClip}>Anterior</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => advanceClip(() => videoRef.current?.pause())}>Próximo</Button>
+            <Button type="button" size="sm" variant="outline" onClick={freezeSelected}>Congelar quadro</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => selectedEventId && playEventClip(selectedEventId)}>Repetir</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => setShowDrawings((value) => !value)}>{showDrawings ? "Ocultar desenho" : "Ver desenho"}</Button>
             <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
@@ -1044,6 +1069,12 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 <option value="cross">Cruzamento</option>
                 <option value="pass">Passe</option>
               </select>
+              <select value={eventFilter.qualifier ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, qualifier: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+                <option value="">Etiqueta</option>
+                {Array.from(new Set((detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((label) => !label.archived).map((label) => label.name))).map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
             </div>
             {clipDraft ? (
               <div className="mb-2 space-y-1">
@@ -1068,6 +1099,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                   playerName: ev.player?.name,
                   outcome: ev.outcome,
                   period: ev.matchPeriod,
+                  qualifier: "eventQualifier" in ev ? (ev as { eventQualifier?: string | null }).eventQualifier : null,
                   startMs: ev.startMs,
                   fieldX: ev.fieldX,
                   fieldY: ev.fieldY,
@@ -1108,7 +1140,19 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
               return (
                 <div key={group} className="relative mb-1 h-6">
                   <span className="absolute left-0 z-10 w-24 truncate bg-[#0b1220] pr-1 text-[10px] text-muted-foreground">{group}</span>
-                  {events.filter((ev) => tags.some((tag) => tag.id === ev.tagDefinitionId) && (!eventFilter.tagId || ev.tagDefinitionId === eventFilter.tagId) && (!listOutcome || ev.outcome === listOutcome)).map((ev) => {
+                  {filterStudioEvents(
+                    events.map((ev) => ({
+                      id: ev.id,
+                      tagId: ev.tagDefinitionId,
+                      tagLabel: ev.tagDefinition?.label ?? "",
+                      startMs: ev.startMs,
+                      playerId: ev.playerId,
+                      outcome: ev.outcome,
+                      period: ev.matchPeriod,
+                      qualifier: "eventQualifier" in ev ? (ev as { eventQualifier?: string | null }).eventQualifier : null,
+                    })),
+                    { ...eventFilter, outcome: listOutcome || eventFilter.outcome },
+                  ).filter((ev) => tags.some((tag) => tag.id === ev.tagId)).map((ev) => {
                     const selected = selectedEventId === ev.id && clipDraft?.eventId === ev.id;
                     const start = selected ? Number(clipDraft?.startSec ?? 0) * 1000 : ev.startMs;
                     const end = selected ? Number(clipDraft?.endSec ?? 0) * 1000 : ev.startMs;
@@ -1122,7 +1166,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                       style={{
                         left,
                         width,
-                        background: detail?.tags.find((tag) => tag.id === ev.tagDefinitionId)?.color || "#7c3aed",
+                        background: detail?.tags.find((tag) => tag.id === ev.tagId)?.color || "#7c3aed",
                       }}
                       onClick={() => playEventClip(ev.id)}
                     >

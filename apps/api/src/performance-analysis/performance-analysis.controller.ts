@@ -340,7 +340,7 @@ export class PerformanceAnalysisController {
       tagGroup?: string;
       sortOrder?: number;
       outcomes?: string[];
-      qualifiers?: string[];
+      qualifiers?: Array<string | Record<string, unknown>>;
       color?: string;
       icon?: string;
       shortcutKey?: string;

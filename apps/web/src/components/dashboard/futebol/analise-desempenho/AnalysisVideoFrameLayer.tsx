@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { displayedVideoRect } from "@/lib/analysis-studio-completion";
+import { adjustLineEnd, adjustRect } from "@/lib/analysis-studio-083";
 import { clientToVideoNorm, resizeCircle } from "@/lib/analysis-studio-082";
 import type { TacticalVectorDocument, TacticalVectorObject } from "@/lib/analysis-tactical-vector";
 
@@ -51,16 +52,29 @@ export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChang
     if (!point) return;
     if (tool === "select" && selectedId) {
       const current = value.objects.find((item) => item.id === selectedId);
-      if (current && (current.type === "circle" || current.type === "ellipse")) {
-        onChange({
-          ...value,
-          objects: value.objects.map((item) =>
-            item.id === selectedId && (item.type === "circle" || item.type === "ellipse")
-              ? { ...item, ...resizeCircle(item, point) }
-              : item,
-          ),
-        });
-      }
+      if (!current) return;
+      onChange({
+        ...value,
+        objects: value.objects.map((item) => {
+          if (item.id !== selectedId) return item;
+          if (item.type === "circle" || item.type === "ellipse") return { ...item, ...resizeCircle(item, point) };
+          if (item.type === "line" || item.type === "arrow" || item.type === "dashedLine" || item.type === "curvedArrow" || item.type === "dashedArrow") {
+            const endDistance = Math.hypot(point.x - item.x2, point.y - item.y2);
+            const startDistance = Math.hypot(point.x - item.x1, point.y - item.y1);
+            return adjustLineEnd(item, endDistance < startDistance ? "end" : "start", point);
+          }
+          if (item.type === "rect" || item.type === "zone") return adjustRect(item, point);
+          if (item.type === "polygon") {
+            const index = item.points.reduce((best, vertex, currentIndex) => {
+              const distance = Math.hypot(point.x - vertex.x, point.y - vertex.y);
+              return distance < best.distance ? { index: currentIndex, distance } : best;
+            }, { index: 0, distance: Number.POSITIVE_INFINITY }).index;
+            return { ...item, points: item.points.map((vertex, currentIndex) => currentIndex === index ? point : vertex) };
+          }
+          if (item.type === "text") return { ...item, fontSize: Math.max(1.5, Math.abs(point.y - item.y) * 30) };
+          return item;
+        }),
+      });
       return;
     }
     const id = `v-${Date.now()}`;

@@ -39,7 +39,7 @@ export function filterStudioEvents(events: StudioEvent[], filter: EventFilter): 
     if (filter.playerId && event.playerId !== filter.playerId) return false;
     if (filter.period && event.period !== filter.period) return false;
     if (filter.outcome && event.outcome !== filter.outcome) return false;
-    if (filter.qualifier && event.qualifier !== filter.qualifier) return false;
+    if (filter.qualifier && event.qualifier !== filter.qualifier && !(event.qualifier ?? "").split(" | ").map((item) => item.trim()).includes(filter.qualifier)) return false;
     if (filter.kind && filter.kind !== "all") {
       const keys = KIND[filter.kind];
       const hay = `${event.tagLabel} ${event.tagGroup ?? ""}`.toLowerCase();

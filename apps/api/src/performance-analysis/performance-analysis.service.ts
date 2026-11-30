@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 import { S3Service } from '../s3/s3.service';
 import { PerformanceAnalysisAccessService } from './performance-analysis-access.service';
 import {
@@ -1075,7 +1076,7 @@ export class PerformanceAnalysisService {
       tagGroup?: string | null;
       sortOrder?: number;
       outcomes?: string[];
-      qualifiers?: string[];
+      qualifiers?: Array<string | Record<string, unknown>>;
       color?: string | null;
       icon?: string | null;
       shortcutKey?: string | null;
@@ -1131,7 +1132,7 @@ export class PerformanceAnalysisService {
           tagGroup: body.tagGroup?.trim() || null,
           sortOrder: body.sortOrder ?? row.sortOrder,
           outcomes: body.outcomes ?? undefined,
-          qualifiers: body.qualifiers ?? undefined,
+          qualifiers: (body.qualifiers as Prisma.InputJsonValue | undefined) ?? undefined,
           color: body.color ?? null,
           icon: body.icon ?? null,
           shortcutKey: body.shortcutKey?.trim() || null,
@@ -1161,7 +1162,7 @@ export class PerformanceAnalysisService {
         tagGroup: body.tagGroup?.trim() || null,
         sortOrder: body.sortOrder ?? 500,
         outcomes: body.outcomes ?? [],
-        qualifiers: body.qualifiers ?? undefined,
+        qualifiers: (body.qualifiers as Prisma.InputJsonValue | undefined) ?? undefined,
         color: body.color ?? null,
         icon: body.icon ?? null,
         shortcutKey: body.shortcutKey?.trim() || null,

@@ -7,13 +7,21 @@ import { Input } from "@/components/ui/input";
 import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
 import { api } from "@/lib/api";
 import { chartRows, chartSvg, heatmapCounts, moveItem, spatialPoints, teamTotals, type ChartConfig } from "@/lib/analysis-studio-082";
+import { analysisReportHtml, reorderCollection } from "@/lib/analysis-studio-083";
+import { printReportDocument } from "@/lib/report-print-engine";
+import { wrapPrintRootDocument } from "@/lib/report-print-layout";
 import type { StudioEvent } from "@/lib/analysis-studio-completion";
 import type { AnalysisTagDefinition, TeamMetrics } from "@/lib/performance-analysis-types";
 import { AnalysisPitchHeatmap } from "./AnalysisPitchHeatmap";
 import type { AnalysisPitchZoneKey } from "@/lib/analysis-pitch-zones";
 
-type TemplateRow = { id: string; name: string };
-type CollectionRow = { id: string; title: string; notes?: string | null; items: Array<{ id: string; clipId: string; sortOrder: number; clip?: { sourceEventId?: string | null } }> };
+type TemplateRow = { id: string; name: string; board?: unknown; shared?: boolean };
+type CollectionRow = {
+  id: string;
+  title: string;
+  notes?: string | null;
+  items: Array<{ id: string; clipId: string; sortOrder: number; groupKey?: string; clip?: { sourceEventId?: string | null; notes?: string | null } }>;
+};
 
 type Props = {
   tenantId: string;
@@ -37,12 +45,19 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
   const [crossTag, setCrossTag] = useState("");
   const [passTag, setPassTag] = useState("");
   const [message, setMessage] = useState("");
+  const [clubName, setClubName] = useState("CUP360");
+  const [clubLogo, setClubLogo] = useState("");
   const team = teamTotals(events);
   const zones = heatmapCounts(events);
 
   useEffect(() => {
     void api.get<TemplateRow[]>(`/performance-analysis/codeboard-templates?tenantId=${tenantId}`).then((res) => setTemplates(res.data ?? [])).catch(() => setTemplates([]));
     void api.get<CollectionRow[]>(`/performance-analysis/sessions/${sessionId}/collections`).then((res) => setCollections(res.data ?? [])).catch(() => setCollections([]));
+    void api.get<{ name?: string; logoUrl?: string | null }>(`/tenants/${tenantId}`).then((res) => {
+      if (res.data?.name) setClubName(res.data.name);
+      const logo = res.data?.logoUrl ?? "";
+      if (logo && !logo.includes("video")) setClubLogo(logo);
+    }).catch(() => undefined);
   }, [tenantId, sessionId]);
 
   async function saveReport() {
@@ -158,7 +173,18 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
       <p className="font-semibold uppercase text-muted-foreground">Modelos</p>
       {templates.map((template) => (
         <div key={template.id} className="flex flex-wrap gap-1">
-          <span>{template.name}</span>
+          <Input defaultValue={template.name} onBlur={(event) => {
+            const name = event.target.value.trim();
+            if (!name || name === template.name) return;
+            void api.post(`/performance-analysis/codeboard-templates`, {
+              id: template.id,
+              tenantId,
+              name,
+              board: template.board ?? { tags },
+              shared: Boolean(template.shared),
+            }).then(() => setTemplates((current) => current.map((item) => item.id === template.id ? { ...item, name } : item)));
+          }} className="h-8 text-foreground" />
+          <Button type="button" size="sm" variant="outline" onClick={() => void api.post(`/performance-analysis/codeboard-templates`, { id: template.id, tenantId, name: template.name, board: { tags }, shared: Boolean(template.shared) }).then(() => setMessage("Modelo atualizado sem alterar eventos antigos."))}>Salvar quadro</Button>
           <Button type="button" size="sm" variant="outline" onClick={() => void api.post(`/performance-analysis/codeboard-templates/${template.id}/apply`, {}).then(() => onChanged())}>Aplicar</Button>
           <Button type="button" size="sm" variant="outline" onClick={() => void api.post(`/performance-analysis/codeboard-templates/${template.id}/duplicate`, {})}>Duplicar</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => void api.post(`/performance-analysis/codeboard-templates/${template.id}/archive`, {})}>Arquivar</Button>
@@ -167,11 +193,61 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
 
       <p className="font-semibold uppercase text-muted-foreground">Coleções</p>
       {collections.map((collection) => (
-        <div key={collection.id}>
-          <p>{collection.title} ({collection.items.length})</p>
+        <div key={collection.id} className="space-y-1">
+          <Input defaultValue={collection.title} onBlur={(event) => void api.patch(`/performance-analysis/clip-collections/${collection.id}`, { title: event.target.value })} className="h-8 text-foreground" />
+          <Input defaultValue={collection.notes ?? ""} placeholder="Observação da coleção" onBlur={(event) => void api.patch(`/performance-analysis/clip-collections/${collection.id}`, { notes: event.target.value })} className="h-8 text-foreground" />
+          {collection.items.map((item, index) => (
+            <div
+              key={item.id}
+              draggable
+              onDragStart={(event) => event.dataTransfer.setData("text/plain", String(index))}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const next = reorderCollection(collection.items, Number(event.dataTransfer.getData("text/plain")), index);
+                setCollections((current) => current.map((row) => row.id === collection.id ? { ...row, items: next } : row));
+                void api.post(`/performance-analysis/clip-collections/${collection.id}/reorder`, {
+                  items: next.map((clip, order) => ({ id: clip.id, groupKey: clip.groupKey || "geral", sortOrder: order })),
+                });
+              }}
+              className="flex items-center gap-1"
+            >
+              <span className="flex-1 truncate">{item.clip?.notes || item.clipId}</span>
+              <Input
+                defaultValue={item.clip?.notes ?? ""}
+                placeholder="Nota do clipe"
+                onBlur={(event) => void api.patch(`/performance-analysis/clips/${item.clipId}`, { notes: event.target.value })}
+                className="h-8 text-foreground"
+              />
+              <Button type="button" size="sm" variant="ghost" onClick={() => {
+                void api.delete(`/performance-analysis/clip-collection-items/${item.id}`);
+                setCollections((current) => current.map((row) => row.id === collection.id ? { ...row, items: row.items.filter((clip) => clip.id !== item.id) } : row));
+              }}>Tirar</Button>
+            </div>
+          ))}
           <Button type="button" size="sm" variant="outline" onClick={() => onPlayMany(collection.items.map((item) => item.clip?.sourceEventId).filter((id): id is string => Boolean(id)))}>Reproduzir</Button>
         </div>
       ))}
+      <Button type="button" size="sm" variant="outline" onClick={() => {
+        const html = wrapPrintRootDocument({
+          title,
+          styles: "h3{margin:8px 0} td{padding:4px;border:1px solid #ccc}",
+          headerHtml: `${clubLogo ? `<img src="${clubLogo}" alt="" style="height:32px" />` : ""}<strong>${clubName}</strong>`,
+          metaHtml: "Mapa manual. Sem rastreamento contínuo.",
+          bodyHtml: analysisReportHtml({
+            clubName,
+            title,
+            analyst: "Analista da sessão",
+            date: new Date().toISOString().slice(0, 10),
+            filters: "Filtros ativos da estação",
+            observations: "",
+            charts: charts.map((chart) => ({ title: chart.title, type: chart.type, rows: chartRows(events, chart) })),
+            zones: Object.entries(zones).map(([zone, total]) => ({ zone, total })),
+          }),
+          footerHtml: "CUP360",
+        });
+        printReportDocument(html);
+      }}>Imprimir relatório</Button>
       {message ? <p className="text-amber-200">{message}</p> : null}
     </div>
   );

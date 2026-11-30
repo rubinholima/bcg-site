@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { adjustLineEnd, adjustPolygonVertex, adjustRect } from "@/lib/analysis-studio-083";
 import { cn } from "@/lib/utils";
 import {
   emptyTacticalDocument,
@@ -72,6 +73,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   const [draft, setDraft] = useState("");
   const [markerN, setMarkerN] = useState(1);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [handleDrag, setHandleDrag] = useState<{ id: string; handle: string } | null>(null);
   const [history, setHistory] = useState<TacticalVectorDocument[]>([]);
   const [redoStack, setRedoStack] = useState<TacticalVectorDocument[]>([]);
   const [clearOpen, setClearOpen] = useState(false);
@@ -216,6 +218,27 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const p = toNorm(e.clientX, e.clientY);
+    if (handleDrag) {
+      onChange({
+        ...value,
+        objects: objects.map((obj) => {
+          if (obj.id !== handleDrag.id) return obj;
+          if ((obj.type === "line" || obj.type === "arrow" || obj.type === "dashedLine" || obj.type === "curvedArrow" || obj.type === "dashedArrow") && (handleDrag.handle === "start" || handleDrag.handle === "end" || handleDrag.handle === "control")) {
+            return adjustLineEnd(obj, handleDrag.handle, p);
+          }
+          if ((obj.type === "polygon" || obj.type === "freehand") && handleDrag.handle.startsWith("v")) {
+            return { ...obj, points: adjustPolygonVertex(obj.points, Number(handleDrag.handle.slice(1)), p) };
+          }
+          if ((obj.type === "rect" || obj.type === "zone") && handleDrag.handle === "corner") return adjustRect(obj, p);
+          if ((obj.type === "circle" || obj.type === "ellipse") && handleDrag.handle === "radius") {
+            return { ...obj, rx: Math.max(0.01, Math.abs(p.x - obj.cx)), ry: Math.max(0.01, Math.abs(p.y - obj.cy)) };
+          }
+          if (obj.type === "text" && handleDrag.handle === "size") return { ...obj, fontSize: Math.max(1.5, Math.abs(p.y - obj.y) * 30) };
+          return obj;
+        }),
+      });
+      return;
+    }
     if (drag && tool === "select") {
       const dx = p.x - drag.x;
       const dy = p.y - drag.y;
@@ -232,6 +255,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
 
   const onPointerUp = () => {
     setDrag(null);
+    setHandleDrag(null);
     if (tool === "freehand" && freehand.length > 1) {
       addObject({ id: uid(), type: "freehand", color, strokeWidth: 3, points: freehand });
     }
@@ -257,9 +281,9 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
     if (o.type === "arrow" || o.type === "line" || o.type === "dashedLine" || o.type === "curvedArrow" || o.type === "dashedArrow") {
       const dashed = o.type === "dashedLine" || o.type === "dashedArrow";
       const arrow = o.type === "arrow" || o.type === "curvedArrow" || o.type === "dashedArrow";
-      if (o.type === "curvedArrow") {
-        const mx = ((o.x1 + o.x2) / 2) * 100;
-        const my = ((o.y1 + o.y2) / 2) * 100 - 6;
+        if (o.type === "curvedArrow") {
+        const mx = (o.cx ?? (o.x1 + o.x2) / 2) * 100;
+        const my = (o.cy ?? (o.y1 + o.y2) / 2 - 0.06) * 100;
         return (
           <path
             key={o.id}
@@ -390,6 +414,8 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
     return <path d={d} fill="none" stroke={color} strokeWidth={3} />;
   }, [freehand, color]);
 
+  const selected = objects.find((object) => object.id === selectedId) ?? null;
+
   return (
     <div className={cn("space-y-2", className)}>
       {!readOnly ? (
@@ -448,6 +474,28 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
           </Button>
         </div>
       ) : null}
+      {selected ? (
+        <div className="flex flex-wrap gap-1">
+          {"color" in selected ? (
+            <input type="color" value={selected.color} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && "color" in item ? { ...item, color: event.target.value } : item) })} />
+          ) : null}
+          {"opacity" in selected ? (
+            <input type="number" min={0} max={1} step={0.1} value={selected.opacity ?? 1} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && "opacity" in item ? { ...item, opacity: Number(event.target.value) } : item) })} className="h-8 w-16 rounded bg-background px-1 text-foreground" />
+          ) : null}
+          {"strokeWidth" in selected ? (
+            <input type="number" min={1} max={12} value={selected.strokeWidth ?? 3} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && "strokeWidth" in item ? { ...item, strokeWidth: Number(event.target.value) } : item) })} className="h-8 w-16 rounded bg-background px-1 text-foreground" />
+          ) : null}
+          {"fill" in selected ? (
+            <input type="color" value={selected.fill || "#000000"} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && "fill" in item ? { ...item, fill: event.target.value } : item) })} />
+          ) : null}
+          {selected.type === "text" ? (
+            <input value={selected.text} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && item.type === "text" ? { ...item, text: event.target.value } : item) })} className="h-8 rounded bg-background px-2 text-foreground" />
+          ) : null}
+          {selected.type === "text" ? (
+            <input type="number" min={1} max={12} value={selected.fontSize ?? 3} onChange={(event) => commit({ ...value, objects: objects.map((item) => item.id === selected.id && item.type === "text" ? { ...item, fontSize: Number(event.target.value) } : item) })} className="h-8 w-16 rounded bg-background px-1 text-foreground" />
+          ) : null}
+        </div>
+      ) : null}
       <svg
         ref={svgRef}
         viewBox="0 0 100 68"
@@ -464,6 +512,36 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
         <rect x="8" y="6" width="84" height="56" fill="none" stroke="#ffffff33" />
         <line x1="50" y1="6" x2="50" y2="62" stroke="#ffffff22" />
         {objects.map(renderObject)}
+        {objects.filter((object) => object.id === selectedId).map((object) => {
+          const dots: Array<{ handle: string; x: number; y: number }> = [];
+          if (object.type === "line" || object.type === "arrow" || object.type === "dashedLine" || object.type === "curvedArrow" || object.type === "dashedArrow") {
+            dots.push({ handle: "start", x: object.x1, y: object.y1 }, { handle: "end", x: object.x2, y: object.y2 });
+            if (object.type === "curvedArrow") dots.push({ handle: "control", x: object.cx ?? (object.x1 + object.x2) / 2, y: object.cy ?? (object.y1 + object.y2) / 2 });
+          } else if (object.type === "polygon" || object.type === "freehand") {
+            object.points.forEach((point, index) => dots.push({ handle: `v${index}`, x: point.x, y: point.y }));
+          } else if (object.type === "rect" || object.type === "zone") {
+            dots.push({ handle: "corner", x: object.x + object.w, y: object.y + object.h });
+          } else if (object.type === "circle" || object.type === "ellipse") {
+            dots.push({ handle: "radius", x: object.cx + object.rx, y: object.cy });
+          } else if (object.type === "text") {
+            dots.push({ handle: "size", x: object.x + 0.04, y: object.y });
+          } else if ("x" in object && "y" in object) {
+            dots.push({ handle: "move", x: object.x, y: object.y });
+          }
+          return dots.map((dot) => (
+            <circle
+              key={`${object.id}-${dot.handle}`}
+              cx={dot.x * 100}
+              cy={dot.y * 100}
+              r={1.4}
+              fill="#fff"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                setHandleDrag({ id: object.id, handle: dot.handle });
+              }}
+            />
+          ));
+        })}
         {liveStroke}
       </svg>
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>

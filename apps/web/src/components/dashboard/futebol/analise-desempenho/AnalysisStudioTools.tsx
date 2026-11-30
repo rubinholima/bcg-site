@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { moveItem } from "@/lib/analysis-studio-082";
+import { readLabels, reorderCollection, writeLabels, type LabelRecord } from "@/lib/analysis-studio-083";
 import {
   eventsToCsv,
   playerStatistics,
@@ -38,6 +39,7 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
   const [pre, setPre] = useState("8");
   const [post, setPost] = useState("4");
   const [qualifiers, setQualifiers] = useState("");
+  const [labelRows, setLabelRows] = useState<LabelRecord[]>([]);
   const [templateName, setTemplateName] = useState("");
   const [behavior, setBehavior] = useState("instant");
   const [buttonSize, setButtonSize] = useState("md");
@@ -61,7 +63,7 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
       color,
       shortcutKey: shortcut || null,
       tagGroup: group,
-      qualifiers: qualifiers.split(",").map((item) => item.trim()).filter(Boolean),
+      qualifiers: labelRows.length ? writeLabels(labelRows) : qualifiers.split(",").map((item) => item.trim()).filter(Boolean),
       autoClipPreMs: Math.round(Number(pre) * 1000),
       autoClipPostMs: Math.round(Number(post) * 1000),
       stateBehavior: behavior,
@@ -128,6 +130,9 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
           setGroup(tag.tagGroup || "Geral");
           setPre(String(Math.round((tag.autoClipPreMs ?? 8000) / 1000)));
           setPost(String(Math.round((tag.autoClipPostMs ?? 4000) / 1000)));
+          const rows = readLabels(tag.qualifiers);
+          setLabelRows(rows);
+          setQualifiers(rows.map((row) => row.name).join(", "));
         }}
         className="h-8 w-full rounded border border-border bg-background text-foreground"
       >
@@ -156,6 +161,27 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
         </select>
       </div>
       <Input value={qualifiers} onChange={(e) => setQualifiers(e.target.value)} placeholder="Etiquetas separadas por vírgula" className="h-8 text-foreground" />
+      {labelRows.map((row, index) => (
+        <div
+          key={row.id}
+          draggable
+          onDragStart={(event) => event.dataTransfer.setData("text/plain", String(index))}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            setLabelRows((current) => reorderCollection(current, Number(event.dataTransfer.getData("text/plain")), index));
+          }}
+          className="flex flex-wrap items-center gap-1"
+        >
+          <Input value={row.name} onChange={(event) => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, name: event.target.value } : item))} className="h-8 text-foreground" />
+          <Input value={row.group} onChange={(event) => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, group: event.target.value } : item))} className="h-8 w-24 text-foreground" />
+          <Input value={row.shortcut} onChange={(event) => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, shortcut: event.target.value } : item))} className="h-8 w-14 text-foreground" />
+          <input type="color" value={row.color} onChange={(event) => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, color: event.target.value } : item))} />
+          <label className="text-[10px]"><input type="checkbox" checked={row.exclusive} onChange={(event) => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, exclusive: event.target.checked } : item))} /> exclusivo</label>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setLabelRows((current) => current.map((item) => item.id === row.id ? { ...item, archived: !item.archived } : item))}>{row.archived ? "Restaurar" : "Arquivar"}</Button>
+        </div>
+      ))}
+      <Button type="button" size="sm" variant="outline" onClick={() => setLabelRows((current) => [...current, { id: `label-${Date.now()}`, name: "Nova etiqueta", group: "geral", color: "#f59e0b", shortcut: "", exclusive: false, archived: false, sort: current.length }])}>Nova etiqueta</Button>
       <Button type="button" size="sm" disabled={!label.trim()} onClick={() => void saveTag()}>Salvar tag</Button>
       <div className="flex gap-1">
         <Button

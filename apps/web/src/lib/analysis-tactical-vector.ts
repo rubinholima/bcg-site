@@ -38,6 +38,8 @@ export type TacticalVectorObject =
       y1: number;
       x2: number;
       y2: number;
+      cx?: number;
+      cy?: number;
     }
   | {
       id: string;
