@@ -77,14 +77,24 @@ export class SuppliersController {
     @Query('status') status?: string,
     @Query('categoryId') categoryId?: string,
     @Query('country') country?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
     const allowed = await this.allowedTenants(req);
     const tid = tenantId?.trim();
-    if (tid) {
-      this.tenantAccess.assertCanAccessTenant(allowed, tid);
-      return this.service.findAll(tid, search, allowed, { status, categoryId, country });
+    if (tid) this.tenantAccess.assertCanAccessTenant(allowed, tid);
+    const filters = { status, categoryId, country };
+    if (page?.trim()) {
+      return this.service.findPage(
+        tid || undefined,
+        search,
+        allowed,
+        filters,
+        Number(page),
+        Number(pageSize),
+      );
     }
-    return this.service.findAll(undefined, search, allowed, { status, categoryId, country });
+    return this.service.findAll(tid || undefined, search, allowed, filters);
   }
 
   @Get(':id/history')

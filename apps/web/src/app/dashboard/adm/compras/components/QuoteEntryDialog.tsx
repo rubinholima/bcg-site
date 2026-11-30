@@ -12,8 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { NativeSelect } from "@/components/ui/native-select";
-import type { SupplierRow } from "./SupplierFormDialog";
+import { QuotationSupplierPicker } from "./QuotationSupplierPicker";
+import type { Tenant } from "@/types/tenant";
 import { getPublicImageUrl } from "@/lib/media-url";
 import { MediaPicker } from "@/components/dashboard/MediaPicker";
 
@@ -45,16 +45,16 @@ export function QuoteEntryDialog({
   open,
   onOpenChange,
   requisitionItems,
-  suppliers,
   tenantId,
+  tenants = [],
   saving,
   onSubmit,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   requisitionItems: ReqItem[];
-  suppliers: SupplierRow[];
   tenantId: string;
+  tenants?: Tenant[];
   saving: boolean;
   onSubmit: (payload: {
     supplierId?: string;
@@ -163,23 +163,17 @@ export function QuoteEntryDialog({
         <div className="space-y-4 py-2">
           <div className="grid gap-2">
             <Label>Fornecedor cadastrado</Label>
-            <NativeSelect
-              value={supplierId}
-              onChange={(e) => {
-                setSupplierId(e.target.value);
-                const s = suppliers.find((x) => x.id === e.target.value);
-                if (s) setSupplierName(s.name);
+            <QuotationSupplierPicker
+              tenantId={tenantId}
+              tenants={tenants}
+              multiple={false}
+              selectedIds={supplierId ? [supplierId] : []}
+              onChange={(ids) => setSupplierId(ids[0] ?? "")}
+              onPick={(supplier) => {
+                setSupplierId(supplier.id);
+                setSupplierName(supplier.name);
               }}
-            >
-              <option value="">— ou nome manual —</option>
-              {suppliers
-                .filter((s) => !tenantId || s.tenant?.id === tenantId)
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-            </NativeSelect>
+            />
           </div>
           <div className="grid gap-2">
             <Label>Nome do fornecedor *</Label>

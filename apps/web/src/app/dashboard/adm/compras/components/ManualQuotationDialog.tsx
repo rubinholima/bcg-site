@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Maximize2, Minimize2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,13 @@ import { api } from "@/lib/api";
 import type { Tenant } from "@/types/tenant";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import type { SupplierRow } from "./SupplierFormDialog";
+import { QuotationSupplierPicker } from "./QuotationSupplierPicker";
+import {
+  quotationDialogFrame,
+  shouldResetQuotationForm,
+  toggleQuotationDialogMode,
+  type QuotationDialogMode,
+} from "@/lib/quotation-dialog-mode";
 
 type Line = { productId: string; description: string; quantity: string; unit: string; specification: string };
 
@@ -25,14 +32,13 @@ export function ManualQuotationDialog({
   onOpenChange,
   tenants,
   defaultTenantId,
-  suppliers,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   tenants: Tenant[];
   defaultTenantId: string;
-  suppliers: SupplierRow[];
+  suppliers?: SupplierRow[];
   onCreated: (requisitionId: string) => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -45,10 +51,15 @@ export function ManualQuotationDialog({
     { productId: "", description: "", quantity: "1", unit: "un", specification: "" },
   ]);
   const [supplierIds, setSupplierIds] = useState<string[]>([]);
+  const [mode, setMode] = useState<QuotationDialogMode>("normal");
   const [feedback, setFeedback] = useState({ open: false, title: "", message: "" });
+  const wasOpen = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    const previous = wasOpen.current;
+    wasOpen.current = open;
+    if (!shouldResetQuotationForm(previous, open)) return;
+    setMode("normal");
     setTenantId(defaultTenantId || tenants[0]?.id || "");
     setTitle("");
     setDescription("");
@@ -57,10 +68,6 @@ export function ManualQuotationDialog({
     setLines([{ productId: "", description: "", quantity: "1", unit: "un", specification: "" }]);
     setSupplierIds([]);
   }, [open, defaultTenantId, tenants]);
-
-  const toggleSupplier = (id: string) => {
-    setSupplierIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
 
   const submit = async () => {
     if (!tenantId || !title.trim()) return;
@@ -108,16 +115,29 @@ export function ManualQuotationDialog({
     }
   };
 
-  const tenantSuppliers = suppliers.filter((s) => !tenantId || s.tenant.id === tenantId);
-
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto w-[min(42rem,calc(100vw-1.5rem))]">
-          <DialogHeader>
-            <DialogTitle>Nova cotação</DialogTitle>
+        <DialogContent
+          className={quotationDialogFrame(mode)}
+          contentClassName="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4 sm:p-6"
+        >
+          <DialogHeader className="shrink-0 pr-16">
+            <div className="flex items-center gap-2">
+              <DialogTitle>Nova cotação</DialogTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="min-h-11 min-w-11"
+                aria-label={mode === "maximized" ? "Restaurar" : "Maximizar"}
+                onClick={() => setMode((current) => toggleQuotationDialogMode(current))}
+              >
+                {mode === "maximized" ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </Button>
+            </div>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-2">
             <div className="grid gap-2">
               <Label>Empresa *</Label>
               <NativeSelect value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
@@ -228,26 +248,17 @@ export function ManualQuotationDialog({
               ))}
             </div>
 
-            {tenantSuppliers.length > 0 ? (
-              <div className="space-y-2">
-                <Label>Fornecedores convidados (opcional)</Label>
-                <div className="flex flex-wrap gap-2">
-                  {tenantSuppliers.map((s) => (
-                    <Button
-                      key={s.id}
-                      type="button"
-                      size="sm"
-                      variant={supplierIds.includes(s.id) ? "default" : "outline"}
-                      onClick={() => toggleSupplier(s.id)}
-                    >
-                      {s.name}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            <div className="space-y-2">
+              <Label>Fornecedores convidados</Label>
+              <QuotationSupplierPicker
+                tenantId={tenantId}
+                tenants={tenants}
+                selectedIds={supplierIds}
+                onChange={setSupplierIds}
+              />
+            </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>

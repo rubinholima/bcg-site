@@ -458,6 +458,9 @@ export class PurchaseWorkflowService {
       if (!supplier || supplier.tenantId !== req.tenantId) {
         throw new BadRequestException('Fornecedor inválido.');
       }
+      if (supplier.status !== 'active') {
+        throw new BadRequestException('Fornecedor inativo ou bloqueado não pode receber cotação.');
+      }
     }
     const normalizedItems = input.items.map((i) => ({
       ...i,

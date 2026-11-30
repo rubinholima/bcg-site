@@ -38,6 +38,7 @@ export interface PurchaseQuoteInviteRow {
   supplierName: string;
   supplierEmail: string | null;
   publicUrl?: string;
+  createdAt?: string;
   submittedAt: string | null;
   expiresAt: string | null;
   supplier?: { id: string; name: string; email?: string | null; phone?: string | null };
@@ -108,6 +109,7 @@ export interface PurchaseQuoteRow {
   deliveryDays: number | null;
   notes: string | null;
   isWinner: boolean;
+  createdAt?: string;
   supplier?: { id: string; name: string; email?: string | null };
 }
 

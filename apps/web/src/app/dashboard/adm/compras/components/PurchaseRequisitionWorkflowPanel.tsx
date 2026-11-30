@@ -2,13 +2,10 @@
 
 import { formatDateDayMonYear } from "@/lib/format-date";
 
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Check,
-  Copy,
   Loader2,
-  Mail,
   Plus,
   RefreshCw,
   Send,
@@ -62,6 +59,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { type SupplierRow } from "@/app/dashboard/adm/compras/components/SupplierFormDialog";
 import { QuoteEntryDialog } from "@/app/dashboard/adm/compras/components/QuoteEntryDialog";
+import { QuotationSupplierPicker } from "./QuotationSupplierPicker";
+import { QuotationResponseSections } from "./QuotationResponseSections";
 import { canProcurement } from "@/lib/procurement-permissions";
 
 export type WorkflowMode = "compras" | "requester" | "gerente" | "financeiro" | "diretoria";
@@ -100,7 +99,6 @@ function RequesterCell({ name, email }: { name: string; email?: string | null })
 export function PurchaseRequisitionWorkflowPanel({
   mode,
   tenants,
-  suppliers = [],
   assetCategories = [],
   defaultTenantId,
   requestType = "compra",
@@ -140,6 +138,7 @@ export function PurchaseRequisitionWorkflowPanel({
 
   // Cotação online
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [resendInviteId, setResendInviteId] = useState<string | null>(null);
   const [inviteSupplierIds, setInviteSupplierIds] = useState<string[]>([]);
   const [inviteExpiresDays, setInviteExpiresDays] = useState("7");
   const [inviteSendEmail, setInviteSendEmail] = useState(true);
@@ -329,22 +328,20 @@ export function PurchaseRequisitionWorkflowPanel({
     }
   };
 
-  const inviteSupplierOptions = useMemo(
-    () => suppliers.filter((s) => !selected || s.tenant.id === selected.tenantId),
-    [suppliers, selected],
-  );
+  const copyInvite = (inviteId: string) => {
+    const invite = selected?.quoteInvites?.find((row) => row.id === inviteId);
+    if (!invite) return;
+    const url =
+      invite.publicUrl ??
+      (typeof window !== "undefined" ? `${window.location.origin}/cotacao/${invite.token}` : `/cotacao/${invite.token}`);
+    void copyText(url);
+  };
 
   const openInviteDialog = () => {
     setInviteSupplierIds([]);
     setInviteExpiresDays("7");
     setInviteSendEmail(true);
     setInviteOpen(true);
-  };
-
-  const toggleInviteSupplier = (id: string) => {
-    setInviteSupplierIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
   };
 
   const handleCreateInvites = async () => {
@@ -384,8 +381,8 @@ export function PurchaseRequisitionWorkflowPanel({
   };
 
   const resendInviteEmail = async (inviteId: string) => {
-    if (!selected) return;
-    setActionLoading(true);
+    if (!selected || resendInviteId) return;
+    setResendInviteId(inviteId);
     try {
       const { data } = await api.post<{ emailSent: boolean; emailError?: string }>(
         `/compras/workflow/requisitions/${selected.id}/quote-invites/${inviteId}/send-email`,
@@ -394,17 +391,17 @@ export function PurchaseRequisitionWorkflowPanel({
         open: true,
         title: data.emailSent ? "E-mail enviado" : "E-mail não enviado",
         message: data.emailSent
-          ? "O fornecedor recebeu o link por e-mail."
-          : data.emailError ?? "Verifique o e-mail do fornecedor.",
+          ? "O fornecedor recebeu novamente o mesmo link."
+          : data.emailError ?? "O convite não foi enviado. Verifique o e-mail do fornecedor.",
       });
     } catch (err) {
       setFeedback({
         open: true,
         title: "Erro",
-        message: err instanceof Error ? err.message : "Falha ao enviar e-mail.",
+        message: err instanceof Error ? err.message : "Falha ao reenviar a solicitação.",
       });
     } finally {
-      setActionLoading(false);
+      setResendInviteId(null);
     }
   };
 
@@ -657,84 +654,15 @@ export function PurchaseRequisitionWorkflowPanel({
                 </div>
 
                 {mode === "compras" && selected.status === "em_cotacao" && (
-                  <div className="rounded border p-3 space-y-2">
-                    <p className="font-medium">Cotação online</p>
-                    {selected.quoteInvites && selected.quoteInvites.length > 0 ? (
-                      <ul className="space-y-2">
-                        {selected.quoteInvites.map((inv) => {
-                          const url =
-                            inv.publicUrl ??
-                            (typeof window !== "undefined"
-                              ? `${window.location.origin}/cotacao/${inv.token}`
-                              : `/cotacao/${inv.token}`);
-                          return (
-                            <li
-                              key={inv.id}
-                              className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm border-b pb-2 last:border-0"
-                            >
-                              <span>
-                                {inv.supplierName} —{" "}
-                                {inv.status === "submitted"
-                                  ? "Respondido"
-                                  : inv.status === "cancelled"
-                                    ? "Cancelado"
-                                    : "Aguardando"}
-                              </span>
-                              <div className="flex flex-wrap gap-1">
-                                {inv.status === "pending" ? (
-                                  <>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionLoading}
-                                      onClick={() => void copyText(url)}
-                                    >
-                                      <Copy className="h-3.5 w-3.5 mr-1" />
-                                      Copiar
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={actionLoading}
-                                      onClick={() => void resendInviteEmail(inv.id)}
-                                    >
-                                      <Mail className="h-3.5 w-3.5 mr-1" />
-                                      E-mail
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      disabled={actionLoading}
-                                      onClick={() => setCancelInviteId(inv.id)}
-                                    >
-                                      Cancelar
-                                    </Button>
-                                  </>
-                                ) : null}
-                                {inv.status === "cancelled" ? (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={actionLoading}
-                                    onClick={() => void renewInviteLink(inv.id)}
-                                  >
-                                    <RefreshCw className="h-3.5 w-3.5 mr-1" />
-                                    Novo link
-                                  </Button>
-                                ) : null}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">Nenhum link gerado ainda.</p>
-                    )}
-                  </div>
+                  <QuotationResponseSections
+                    invites={selected.quoteInvites ?? []}
+                    quotes={selected.quotes ?? []}
+                    resendInviteId={resendInviteId}
+                    onCopy={(id) => copyInvite(id)}
+                    onResend={(id) => void resendInviteEmail(id)}
+                    onCancel={setCancelInviteId}
+                    onRenew={(id) => void renewInviteLink(id)}
+                  />
                 )}
 
                 {selected.quotes && selected.quotes.length > 0 && (
@@ -742,7 +670,10 @@ export function PurchaseRequisitionWorkflowPanel({
                     <p className="font-medium">Cotações ({selected.quotes.length})</p>
                     {selected.quotes.map((q) => (
                       <div key={q.id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-0">
-                        <span>{q.supplierName} — {q.totalAmount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>
+                        <span>
+                          {q.supplierName} — {q.totalAmount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                          {q.createdAt ? ` · ${new Date(q.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}` : ""}
+                        </span>
                         <div className="flex gap-1">
                           {q.isWinner && <span className="text-xs text-green-600 font-medium">Vencedora</span>}
                           {mode === "compras" && selected.status === "em_cotacao" && !q.isWinner && (
@@ -1097,31 +1028,14 @@ export function PurchaseRequisitionWorkflowPanel({
               />
               Enviar link por e-mail (fornecedor precisa ter e-mail cadastrado)
             </label>
-            <div className="space-y-2 max-h-[40vh] overflow-y-auto rounded border p-2">
-              {inviteSupplierOptions.length === 0 ? (
-                <p className="text-sm text-muted-foreground p-2">
-                  Nenhum fornecedor para {selected?.tenant.name ?? "esta empresa"}.{" "}
-                  <Link href="/dashboard/adm/fornecedores" className="text-primary underline">
-                    Cadastrar fornecedores
-                  </Link>
-                </p>
-              ) : (
-                inviteSupplierOptions.map((s) => (
-                  <label key={s.id} className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={inviteSupplierIds.includes(s.id)}
-                      onChange={() => toggleInviteSupplier(s.id)}
-                    />
-                    <span className="min-w-0 truncate">{s.name}</span>
-                    {s.email ? (
-                      <span className="text-xs text-muted-foreground lowercase truncate">{s.email}</span>
-                    ) : (
-                      <span className="text-xs text-amber-600 dark:text-amber-400">sem e-mail</span>
-                    )}
-                  </label>
-                ))
-              )}
+            <div className="space-y-2">
+              <Label>Fornecedores</Label>
+              <QuotationSupplierPicker
+                tenantId={selected?.tenantId ?? ""}
+                tenants={tenants}
+                selectedIds={inviteSupplierIds}
+                onChange={setInviteSupplierIds}
+              />
             </div>
           </div>
           <DialogFooter>
@@ -1324,8 +1238,8 @@ export function PurchaseRequisitionWorkflowPanel({
         requisitionItems={
           (selected?.items as Array<{ description: string; quantity: number; unit?: string }>) ?? []
         }
-        suppliers={suppliers}
         tenantId={selected?.tenantId ?? tenantFilter}
+        tenants={tenants}
         saving={actionLoading}
         onSubmit={handleAddQuote}
       />

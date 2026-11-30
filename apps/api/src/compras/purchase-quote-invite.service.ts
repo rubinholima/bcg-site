@@ -161,6 +161,9 @@ export class PurchaseQuoteInviteService {
       if (!supplier || supplier.tenantId !== req.tenantId) {
         throw new BadRequestException(`Fornecedor inválido: ${supplierId}`);
       }
+      if (supplier.status !== 'active') {
+        throw new BadRequestException('Fornecedor inativo ou bloqueado não pode ser convidado.');
+      }
 
       const pending = await this.prisma.purchaseQuoteInvite.findFirst({
         where: {
@@ -178,15 +181,6 @@ export class PurchaseQuoteInviteService {
           supplierName: pending.supplierName,
           status: pending.status,
         });
-        if (sendEmail) {
-          const mail = await this.sendInviteEmail(pending.id);
-          emails.push({
-            inviteId: pending.id,
-            supplierName: pending.supplierName,
-            emailSent: mail.emailSent,
-            emailError: mail.emailError,
-          });
-        }
         continue;
       }
 
@@ -233,6 +227,9 @@ export class PurchaseQuoteInviteService {
     if (!invite) throw new NotFoundException('Convite não encontrado');
     if (invite.status !== 'pending') {
       throw new BadRequestException('Só é possível reenviar e-mail de convites pendentes.');
+    }
+    if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Convite expirado. Gere um novo link.');
     }
     const mail = await this.sendInviteEmail(inviteId);
     return mail;

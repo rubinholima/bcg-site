@@ -52,7 +52,7 @@ interface SupplierFormDialogProps {
   tenants: Tenant[];
   categories?: Array<{ id: string; name: string }>;
   edit?: SupplierRow | null;
-  onSuccess: () => void;
+  onSuccess: (created?: SupplierRow) => void;
 }
 
 export function SupplierFormDialog({
@@ -192,10 +192,11 @@ export function SupplierFormDialog({
       };
       if (edit) {
         await api.patch(`/compras/suppliers/${edit.id}`, payload);
+        onSuccess();
       } else {
-        await api.post("/compras/suppliers", { tenantId, ...payload });
+        const { data } = await api.post<SupplierRow>("/compras/suppliers", { tenantId, ...payload });
+        onSuccess(data);
       }
-      onSuccess();
       onOpenChange(false);
     } catch (err) {
       console.error(err);

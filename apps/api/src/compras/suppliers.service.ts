@@ -39,6 +39,36 @@ export class SuppliersService {
     return { tenantId: { in: allowedTenantIds } };
   }
 
+  private buildWhere(
+    tenantId: string | undefined,
+    search: string | undefined,
+    allowedTenantIds: string[] | null,
+    filters?: {
+      status?: string;
+      categoryId?: string;
+      country?: string;
+    },
+  ): Prisma.SupplierWhereInput {
+    const where: Prisma.SupplierWhereInput = this.tenantWhere(tenantId, allowedTenantIds);
+    if (search?.trim()) {
+      const term = search.trim();
+      where.OR = [
+        { name: { contains: term, mode: 'insensitive' as const } },
+        { tradeName: { contains: term, mode: 'insensitive' as const } },
+        { contactName: { contains: term, mode: 'insensitive' as const } },
+        { email: { contains: term, mode: 'insensitive' as const } },
+        { document: { contains: term, mode: 'insensitive' as const } },
+        { taxId: { contains: term, mode: 'insensitive' as const } },
+      ];
+    }
+    if (filters?.status?.trim()) where.status = filters.status.trim();
+    if (filters?.categoryId?.trim()) where.supplierCategoryId = filters.categoryId.trim();
+    if (filters?.country?.trim()) {
+      where.country = { equals: filters.country.trim(), mode: 'insensitive' as const };
+    }
+    return where;
+  }
+
   async findAll(
     tenantId: string | undefined,
     search: string | undefined,
@@ -49,27 +79,56 @@ export class SuppliersService {
       country?: string;
     },
   ) {
-    const where: Prisma.SupplierWhereInput = this.tenantWhere(tenantId, allowedTenantIds);
-    if (search?.trim()) {
-      where.OR = [
-        { name: { contains: search.trim(), mode: 'insensitive' as const } },
-        { tradeName: { contains: search.trim(), mode: 'insensitive' as const } },
-        { contactName: { contains: search.trim(), mode: 'insensitive' as const } },
-        { email: { contains: search.trim(), mode: 'insensitive' as const } },
-        { document: { contains: search.trim(), mode: 'insensitive' as const } },
-        { taxId: { contains: search.trim(), mode: 'insensitive' as const } },
-      ];
-    }
-    if (filters?.status?.trim()) where.status = filters.status.trim();
-    if (filters?.categoryId?.trim()) where.supplierCategoryId = filters.categoryId.trim();
-    if (filters?.country?.trim()) {
-      where.country = { equals: filters.country.trim(), mode: 'insensitive' as const };
-    }
     return this.prisma.supplier.findMany({
-      where,
+      where: this.buildWhere(tenantId, search, allowedTenantIds, filters),
       orderBy: [{ tenant: { name: 'asc' } }, { name: 'asc' }],
       include: supplierInclude,
     });
+  }
+
+  async findPage(
+    tenantId: string | undefined,
+    search: string | undefined,
+    allowedTenantIds: string[] | null,
+    filters: {
+      status?: string;
+      categoryId?: string;
+      country?: string;
+    } | undefined,
+    page: number,
+    pageSize: number,
+  ) {
+    const where = this.buildWhere(tenantId, search, allowedTenantIds, filters);
+    const size = Number.isFinite(pageSize) && pageSize > 0 ? Math.min(40, Math.floor(pageSize)) : 20;
+    const current = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+    const [items, total] = await Promise.all([
+      this.prisma.supplier.findMany({
+        where,
+        orderBy: [{ name: 'asc' }],
+        include: supplierInclude,
+        skip: (current - 1) * size,
+        take: size,
+      }),
+      this.prisma.supplier.count({ where }),
+    ]);
+    return { items, total, page: current, pageSize: size };
+  }
+
+  private async assertUniqueDocument(tenantId: string, document?: string | null, ignoreId?: string) {
+    const digits = (document ?? '').replace(/\D/g, '');
+    if (digits.length < 11) return;
+    const rows = await this.prisma.supplier.findMany({
+      where: {
+        tenantId,
+        document: { not: null },
+        ...(ignoreId ? { id: { not: ignoreId } } : {}),
+      },
+      select: { document: true },
+    });
+    const duplicated = rows.some((row) => (row.document ?? '').replace(/\D/g, '') === digits);
+    if (duplicated) {
+      throw new BadRequestException('Já existe um fornecedor com este documento neste clube.');
+    }
   }
 
   async findOne(id: string) {
@@ -147,6 +206,7 @@ export class SuppliersService {
   ) {
     const tenant = await this.prisma.tenant.findUnique({ where: { id: dto.tenantId } });
     if (!tenant) throw new NotFoundException(`Tenant "${dto.tenantId}" não encontrado`);
+    await this.assertUniqueDocument(dto.tenantId, dto.document);
     const created = await this.prisma.supplier.create({
       data: {
         tenantId: dto.tenantId,
@@ -173,6 +233,9 @@ export class SuppliersService {
     actor?: { userId?: string; name?: string },
   ) {
     const prev = await this.findOne(id);
+    if (dto.document !== undefined) {
+      await this.assertUniqueDocument(prev.tenantId, dto.document, id);
+    }
     const updated = await this.prisma.supplier.update({
       where: { id },
       data: this.supplierDataFromDto(dto),

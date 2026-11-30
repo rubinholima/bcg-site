@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api";
 import type { Tenant } from "@/types/tenant";
 import { REQUISITION_STATUS_LABELS, type PurchaseRequisitionWorkflowRow } from "@/lib/purchase-workflow-types";
+import { summarizeQuotationResponses } from "@/lib/quotation-response-summary";
 import { ManualQuotationDialog } from "./ManualQuotationDialog";
 import type { SupplierRow } from "./SupplierFormDialog";
 
@@ -113,7 +114,7 @@ export function QuotationsComprasPanel({
               <TableHead>Requisição</TableHead>
               <TableHead>Empresa</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Cotações</TableHead>
+              <TableHead>Respostas</TableHead>
               <TableHead className="text-right">Abrir</TableHead>
             </TableRow>
           </TableHeader>
@@ -128,7 +129,12 @@ export function QuotationsComprasPanel({
                 </TableCell>
                 <TableCell>{r.tenant?.name}</TableCell>
                 <TableCell>{REQUISITION_STATUS_LABELS[r.status] ?? r.status}</TableCell>
-                <TableCell>{r.quotes?.length ?? 0}</TableCell>
+                <TableCell>
+                  {summarizeQuotationResponses({
+                    invites: r.quoteInvites,
+                    quotes: r.quotes,
+                  }).progressLabel}
+                </TableCell>
                 <TableCell className="text-right">
                   <Button type="button" size="sm" variant="outline" onClick={() => onOpenRequisition(r.id)}>
                     <FileText className="mr-1 h-4 w-4" />
