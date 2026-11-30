@@ -419,7 +419,13 @@ export class PurchaseWorkflowController {
   receive(
     @Param('id') id: string,
     @Body()
-    body: { receivedByName: string; assetCategoryId?: string; location?: string },
+    body: {
+      receivedByName: string;
+      assetCategoryId?: string;
+      location?: string;
+      partial?: boolean;
+      receivedQuantities?: Array<{ description: string; quantity: number }>;
+    },
   ) {
     return this.workflow.receiveGoods(id, body);
   }

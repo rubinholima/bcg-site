@@ -153,6 +153,7 @@ export function PurchaseRequisitionWorkflowPanel({
   // Recebimento
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [receiveBy, setReceiveBy] = useState("");
+  const [receivePartial, setReceivePartial] = useState(false);
   const [assetCategoryId, setAssetCategoryId] = useState("");
   const [receiveLocation, setReceiveLocation] = useState("");
 
@@ -500,6 +501,7 @@ export function PurchaseRequisitionWorkflowPanel({
         receivedByName: receiveBy.trim(),
         assetCategoryId: selected.isPatrimonial ? assetCategoryId : undefined,
         location: receiveLocation || undefined,
+        partial: receivePartial || undefined,
       });
       setReceiveOpen(false);
       await refreshSelected();
@@ -866,6 +868,7 @@ export function PurchaseRequisitionWorkflowPanel({
                       >
                         Reprovar
                       </Button>
+                      {!isFootballPurchaseDepartment(selected.departmentName) ? (
                       <Button
                         type="button"
                         size="sm"
@@ -875,6 +878,7 @@ export function PurchaseRequisitionWorkflowPanel({
                       >
                         Marcar em compra
                       </Button>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -974,7 +978,7 @@ export function PurchaseRequisitionWorkflowPanel({
                     Gerar ordem de compra
                   </Button>
                 )}
-                {mode === "compras" && selected.status === "em_compra" && (
+                {mode === "compras" && (selected.status === "em_compra" || selected.status === "recebimento_parcial") && (
                   <Button type="button" onClick={() => setReceiveOpen(true)}>Registrar recebimento</Button>
                 )}
                 {mode === "compras" && selected.status === "recebida_compras" && (
@@ -1367,6 +1371,14 @@ export function PurchaseRequisitionWorkflowPanel({
               <Label>Recebido por *</Label>
               <Input value={receiveBy} onChange={(e) => setReceiveBy(e.target.value)} className="uppercase" />
             </div>
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={receivePartial}
+                onChange={(e) => setReceivePartial(e.target.checked)}
+              />
+              Recebimento parcial
+            </label>
             {selected?.isPatrimonial && (
               <>
                 <div className="grid gap-2">
