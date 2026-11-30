@@ -37,6 +37,8 @@ model User {
   moduleOverrides UserModuleOverride[]
   presenceSessions       UserPresenceSession[]
   announcementsCreated   PlatformAnnouncement[] @relation("AnnouncementCreatedBy")
+  externalMatchAssignments ExternalMatchAssignment[]
+  externalMatchEvaluations ExternalMatchEvaluation[]
   announcementsTargeted  PlatformAnnouncement[] @relation("AnnouncementTargetUser")
   announcementReceipts   PlatformAnnouncementReceipt[]
   learningCoursesCreated     LearningCourse[] @relation("LearningCourseCreatedBy")
@@ -141,6 +143,8 @@ model Tenant {
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
   workmailAccounts        WorkMailAccount[]
+  externalCompetitions    ExternalCompetition[]
+  externalCompetitionAthletes ExternalCompetitionAthlete[]
   pages                   Page[]
   publicSiteLeads         PublicSiteLead[]
   publicDomains           PublicDomain[]
@@ -9006,4 +9010,163 @@ model AnalysisPreMatchVersion {
   matchSessions   AnalysisSession[] @relation("MatchAnalysisPreMatch")
   @@unique([preparationId, versionNumber])
   @@index([preparationId, lifecycle])
+}
+
+model ExternalCompetition {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  federation     String
+  sourceKey      String
+  name           String
+  season         String
+  startsOn       DateTime?
+  endsOn         DateTime?
+  sourceUrl      String?
+  provenance     Json?
+  lastSyncAt     DateTime?
+  lastSyncStatus String?
+  lastSyncError  String?  @db.Text
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  groups         ExternalCompetitionGroup[]
+  clubs          ExternalCompetitionClub[]
+  fixtures       ExternalCompetitionFixture[]
+
+  @@unique([tenantId, sourceKey])
+  @@index([tenantId, season])
+}
+
+model ExternalCompetitionGroup {
+  id            String   @id @default(cuid())
+  competitionId String
+  competition   ExternalCompetition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  sourceKey     String
+  name          String
+  city          String?
+  sortOrder     Int
+  clubs         ExternalCompetitionClub[]
+  fixtures      ExternalCompetitionFixture[]
+
+  @@unique([competitionId, sourceKey])
+}
+
+model ExternalCompetitionClub {
+  id            String   @id @default(cuid())
+  competitionId String
+  competition   ExternalCompetition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  groupId       String?
+  group         ExternalCompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sourceKey     String
+  name          String
+  state         String?
+  roster        ExternalCompetitionRosterEntry[]
+  homeFixtures  ExternalCompetitionFixture[] @relation("ExternalFixtureHome")
+  awayFixtures  ExternalCompetitionFixture[] @relation("ExternalFixtureAway")
+
+  @@unique([competitionId, sourceKey])
+}
+
+model ExternalCompetitionFixture {
+  id            String   @id @default(cuid())
+  competitionId String
+  competition   ExternalCompetition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  groupId       String?
+  group         ExternalCompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sourceKey     String
+  phase         String   @default("group")
+  matchNumber   String?
+  kickoffAt     DateTime?
+  dateLabel     String?
+  timeLabel     String?
+  venue         String?
+  homeClubId    String?
+  awayClubId    String?
+  homeClub      ExternalCompetitionClub? @relation("ExternalFixtureHome", fields: [homeClubId], references: [id], onDelete: SetNull)
+  awayClub      ExternalCompetitionClub? @relation("ExternalFixtureAway", fields: [awayClubId], references: [id], onDelete: SetNull)
+  homeLabel     String?
+  awayLabel     String?
+  homeScore     Int?
+  awayScore     Int?
+  status        String   @default("scheduled")
+  sourceUrl     String?
+  roster        ExternalCompetitionRosterEntry[]
+  assignments   ExternalMatchAssignment[]
+  evaluations   ExternalMatchEvaluation[]
+
+  @@unique([competitionId, sourceKey])
+  @@index([competitionId, kickoffAt])
+}
+
+model ExternalCompetitionAthlete {
+  id               String   @id @default(cuid())
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  federation       String
+  sourceIdentity   String
+  name             String
+  birthDate        String?
+  currentClub      String?
+  position         String?
+  prospectId       String?
+  roster           ExternalCompetitionRosterEntry[]
+  evaluations      ExternalMatchEvaluation[]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([tenantId, federation, sourceIdentity])
+  @@index([tenantId])
+}
+
+model ExternalCompetitionRosterEntry {
+  id         String   @id @default(cuid())
+  fixtureId  String
+  fixture    ExternalCompetitionFixture @relation(fields: [fixtureId], references: [id], onDelete: Cascade)
+  clubId     String
+  club       ExternalCompetitionClub @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  athleteId  String
+  athlete    ExternalCompetitionAthlete @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  shirtNumber Int?
+  role       String   @default("unknown")
+  provisional Boolean @default(true)
+
+  @@unique([fixtureId, athleteId])
+  @@index([fixtureId, clubId])
+}
+
+model ExternalMatchAssignment {
+  id         String   @id @default(cuid())
+  fixtureId  String
+  fixture    ExternalCompetitionFixture @relation(fields: [fixtureId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedAt DateTime @default(now())
+  deadlineAt DateTime?
+  status     String   @default("pending")
+  history    Json?
+  notice     Json?
+
+  @@unique([fixtureId, userId])
+  @@index([userId, status])
+}
+
+model ExternalMatchEvaluation {
+  id           String   @id @default(cuid())
+  fixtureId    String
+  fixture      ExternalCompetitionFixture @relation(fields: [fixtureId], references: [id], onDelete: Cascade)
+  athleteId    String
+  athlete      ExternalCompetitionAthlete @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  clubId       String
+  evaluatorUserId String
+  evaluator    User @relation(fields: [evaluatorUserId], references: [id], onDelete: Cascade)
+  score        Float?
+  position     String?
+  observation  String?  @db.Text
+  recommendation String?
+  status       String   @default("draft")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([fixtureId, athleteId, evaluatorUserId])
+  @@index([athleteId])
 }

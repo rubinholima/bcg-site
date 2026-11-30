@@ -720,6 +720,9 @@ export function CaptacaoHub() {
               >
                 Filtrar
               </Button>
+              <Button type="button" variant="outline" className="min-h-[44px] shrink-0" asChild>
+                <a href="/dashboard/futebol/captacao/competicoes">Competições</a>
+              </Button>
             </div>
             <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center">
               <div className="min-w-0 flex-1">

@@ -862,6 +862,22 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
         href: "/dashboard/futebol/captacao",
         icon: UserPlus,
         moduleSlug: "futebol_captacao",
+        children: [
+          {
+            slug: "futebol_captacao_hub",
+            label: "Captação",
+            href: "/dashboard/futebol/captacao",
+            icon: UserPlus,
+            moduleSlug: "futebol_captacao",
+          },
+          {
+            slug: "futebol_captacao_competicoes",
+            label: "Monitoramento de competições",
+            href: "/dashboard/futebol/captacao/competicoes",
+            icon: Trophy,
+            moduleSlug: "futebol_captacao",
+          },
+        ],
       },
       {
         slug: "futebol_tryouts",
@@ -889,6 +905,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             label: DEPT_HUB_MENU_LABEL,
             href: "/dashboard/futebol/treinadores",
             icon: LayoutDashboard,
+            moduleSlug: "futebol_treinadores",
+          },
+          {
+            slug: "futebol_treinadores_jogos",
+            label: "Jogos designados",
+            href: "/dashboard/futebol/captacao/competicoes",
+            icon: Trophy,
             moduleSlug: "futebol_treinadores",
           },
           {

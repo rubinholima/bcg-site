@@ -19,6 +19,7 @@ import { DashboardRolesGuard } from '../auth/roles.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule } from '../auth/require-module.decorator';
 import { CaptacaoService } from './captacao.service';
+import { ExternalCompetitionService } from './external-competition.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import type { Request } from 'express';
@@ -42,6 +43,7 @@ import { SupervisorCtDto } from './dto/supervisor-ct.dto';
 export class CaptacaoController {
   constructor(
     private readonly service: CaptacaoService,
+    private readonly competitions: ExternalCompetitionService,
     private readonly tenantAccess: TenantAccessService,
   ) {}
 
@@ -310,5 +312,105 @@ export class CaptacaoController {
       (req.user?.email as string) ||
       'Supervisor';
     return this.service.updateSupervisorCt(id, dto, actorName);
+  }
+
+  private async scope(req: Request & { user: CognitoJwtPayload }) {
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
+    const userId = await this.tenantAccess.resolveInternalUserId(req.user.sub);
+    return { allowed, userId };
+  }
+
+  @Post('competitions/sync-groups')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async syncGroups(@Body() body: { tenantId: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.syncOfficialGroups(body.tenantId, allowed);
+  }
+
+  @Get('competitions')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionsList(@Query('tenantId') tenantId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.list(tenantId, allowed);
+  }
+
+  @Get('competitions/mine')
+  async myCompetitions(@Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId } = await this.scope(req);
+    if (!userId) return [];
+    return this.competitions.myAssignments(userId, allowed);
+  }
+
+  @Get('competitions/:id')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async competitionDetail(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.detail(id, allowed);
+  }
+
+  @Post('competitions/:id/fixtures/document')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async importFixtures(@Param('id') id: string, @Body() body: { text: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.importFixtureDocument(id, body.text, allowed);
+  }
+
+  @Post('competitions/:id/fixtures/knockout')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async openFixture(@Param('id') id: string, @Body() body: { label: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.createOpenFixture(id, body, allowed);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/assignments')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async assignFixture(
+    @Param('fixtureId') fixtureId: string,
+    @Body() body: { userId: string; deadlineAt?: string | null },
+    @Req() req: Request & { user: CognitoJwtPayload },
+  ) {
+    const { allowed, userId } = await this.scope(req);
+    return this.competitions.assign(fixtureId, body, userId ?? req.user.sub, allowed);
+  }
+
+  @Post('competitions/evaluations')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async saveCompetitionEvaluation(@Body() body: {
+    fixtureId: string;
+    athleteId: string;
+    clubId: string;
+    evaluatorUserId: string;
+    score?: number | null;
+    position?: string | null;
+    observation?: string | null;
+    recommendation?: string | null;
+    status?: 'draft' | 'completed';
+  }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.saveEvaluation(body, allowed);
+  }
+
+  @Post('competitions/athletes')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async registerExternalAthlete(@Body() body: { tenantId: string; registrationId?: string; sourceAthleteId?: string; name: string; currentClub?: string; position?: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.registerAthlete(body.tenantId, body, allowed);
+  }
+
+  @Post('competitions/athletes/:id/promote')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async promoteAthlete(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed } = await this.scope(req);
+    return this.competitions.promote(id, allowed);
   }
 }
