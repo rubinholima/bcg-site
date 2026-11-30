@@ -34,6 +34,7 @@ import type { CartoesSuspensaoReportDto } from "@/lib/futebol-relatorios.types";
 import type { CoachContextResponse } from "@/lib/treinadores-types";
 import { HubStatCard } from "@/components/dashboard/hub/HubStatCard";
 import { TREINADORES_BASE } from "./treinadores-nav";
+import { TryoutOperationalInbox } from "@/components/dashboard/futebol/TryoutOperationalInbox";
 
 type DisciplinePlayer = {
   playerId: string;
@@ -275,6 +276,7 @@ export function TreinadoresHubInsights({
 
   return (
     <div className="space-y-6">
+      <TryoutOperationalInbox mode="coach" tenantId={tenantId} />
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <HubStatCard
           label="Pendurados"

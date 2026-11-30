@@ -29,7 +29,7 @@ export const TRYOUT_WORKFLOW_STAGES = [
   { value: 'liberado_campo', label: 'Liberado para campo' },
   { value: 'em_avaliacao_campo', label: 'Em avaliação de campo' },
   { value: 'aguardando_treinador', label: 'Aguardando treinador' },
-  { value: 'aguardando_gerencia', label: 'Aguardando gerência' },
+  { value: 'aguardando_gerencia', label: 'Aguardando decisão do gerente' },
   { value: 'aprovado_documentacao', label: 'Aprovado — documentação' },
   { value: 'reprovado', label: 'Reprovado' },
   { value: 'concluido', label: 'Concluído (elenco)' },
@@ -148,6 +148,12 @@ export type TryoutDossier = {
   documentBlocking: { satisfied: boolean; missing: string[] };
   weeklyEvaluations: TryoutWeeklyEvaluationRow[];
   tryoutProgressBanner?: string | null;
+  access?: {
+    canEvaluate: boolean;
+    canDecide: boolean;
+    managerResolved: boolean;
+    managerPendingIssue: string | null;
+  };
 };
 
 export function labelTryoutDocumentType(type: string): string {

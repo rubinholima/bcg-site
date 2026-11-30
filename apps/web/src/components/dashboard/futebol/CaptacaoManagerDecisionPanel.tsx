@@ -36,8 +36,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
   const { role } = useAuth();
   const allowed = canDecideAsGerente(role);
   const decision = prospect.managerDecision ?? "pendente";
-  const tryoutStage = (prospect as ScoutingProspect & { tryoutEffectiveStage?: string })
-    .tryoutEffectiveStage;
+  const tryoutStage = prospect.tryoutEffectiveStage ?? prospect.tryoutWorkflowStage;
   const showForm =
     allowed &&
     (tryoutStage === "aguardando_gerencia" || prospect.evaluationOutcome === "aprovado") &&
@@ -64,6 +63,15 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
   if (!inTryoutManager) return null;
 
   async function submit(decision: "aprovado" | "reprovado" | "ajuste") {
+    if (decision === "reprovado" && !notes.trim()) {
+      setFeedback({
+        open: true,
+        title: "Justificativa",
+        message: "Registre a justificativa para não integrar o atleta ao grupo.",
+        variant: "warning",
+      });
+      return;
+    }
     if (decision === "aprovado" && !presentationDate.trim()) {
       setFeedback({
         open: true,
@@ -141,7 +149,11 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
                 />
               </div>
               <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="mgr-notes">Observações</Label>
+                <Label htmlFor="mgr-notes">
+                  {tryoutStage === "aguardando_gerencia"
+                    ? "Justificativa (obrigatória para não integrar)"
+                    : "Observações"}
+                </Label>
                 <Textarea
                   id="mgr-notes"
                   rows={3}
@@ -157,7 +169,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
                   onClick={() => void submit("aprovado")}
                 >
                   {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Aprovar continuidade
+                  {tryoutStage === "aguardando_gerencia" ? "Integrar ao grupo" : "Aprovar continuidade"}
                 </Button>
                 <Button
                   type="button"
@@ -166,7 +178,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
                   className="min-h-[44px]"
                   onClick={() => void submit("reprovado")}
                 >
-                  Reprovar
+                  {tryoutStage === "aguardando_gerencia" ? "Não integrar ao grupo" : "Reprovar"}
                 </Button>
                 <Button
                   type="button"

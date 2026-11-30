@@ -40,10 +40,13 @@ import { TryoutResponsibleCoachDto } from './dto/tryout-responsible-coach.dto';
 import { TryoutWorkflowEventsService } from './tryout-workflow-events.service';
 import { TryoutProspectDocumentsService } from './tryout-prospect-documents.service';
 import {
-  COACHING_STAFF_ROLES,
   isLegacyTryoutReviewRecord,
   isTryoutAwaitingArrival,
 } from './tryout-workflow.constants';
+import {
+  isActiveTechnicalStaff,
+  isEligibleTryoutCoach,
+} from './tryout-coach-eligibility.util';
 import {
   DuplicateMatch,
   normalizeDocument,
@@ -239,6 +242,7 @@ export class TryoutWorkflowService {
           stage: 'recusado',
         },
       });
+      await this.expireTryoutNotices(prospectId);
       await this.workflowEvents.append({
         tenantId: prospect.tenantId,
         prospectId,
@@ -337,6 +341,7 @@ export class TryoutWorkflowService {
     if (existingCycle) {
       throw new BadRequestException('Já existe avaliação registrada para esta semana.');
     }
+    await this.assertAssignedCoachActor(prospect, staffId, userId);
 
     const cycleStartedAt = prospect.tryoutPeriodStartedAt ?? new Date();
     const cycleEndedAt = prospect.tryoutPeriodEndsAt ?? defaultTryoutPeriodEnd(cycleStartedAt);
@@ -389,6 +394,7 @@ export class TryoutWorkflowService {
           metadata: { cycleNumber, operationalOnly: true },
           tx,
         });
+        await this.expireTryoutNotices(prospectId);
         return row;
       }
 
@@ -464,6 +470,8 @@ export class TryoutWorkflowService {
       });
       const gerencia = resolveCaptacaoManagerEmail();
       await this.mail.sendMail({ to: gerencia, subject, text });
+      await this.expireTryoutNotices(prospectId);
+      await this.notifyClubManagers(prospect, userId);
 
       return row;
     });
@@ -569,7 +577,7 @@ export class TryoutWorkflowService {
     }
 
     const arrivalAt = this.parseDateInput(dto.arrivalAt, 'Data de chegada inválida.');
-    const coachStaffId = await this.resolveDefaultCoachStaffId(dto.tenantId, dto.targetCategory);
+    const coachStaffId = await this.resolveDefaultCoachStaffId(dto.tenantId, dto.targetCategory, allowed);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const prospect = await tx.scoutingProspect.create({
@@ -681,10 +689,14 @@ export class TryoutWorkflowService {
   ) {
     const prospect = await this.findProspectForAccess(prospectId, allowed);
     this.assertInTryout(prospect);
-    await this.assertValidCoachStaff(prospect.tenantId, dto.staffId.trim());
+    const nextStaffId = dto.staffId.trim();
+    if (prospect.responsibleCoachStaffId === nextStaffId) {
+      return prospect;
+    }
+    await this.assertValidCoachStaff(prospect.tenantId, nextStaffId);
     const staff = await this.prisma.technicalStaff.findFirst({
-      where: { id: dto.staffId.trim(), tenantId: prospect.tenantId },
-      select: { id: true, name: true },
+      where: { id: nextStaffId, tenantId: prospect.tenantId },
+      select: { id: true, name: true, email: true },
     });
     const history = Array.isArray(prospect.responsibleCoachHistory)
       ? [...(prospect.responsibleCoachHistory as object[])]
@@ -692,7 +704,7 @@ export class TryoutWorkflowService {
     history.push({
       at: new Date().toISOString(),
       fromStaffId: prospect.responsibleCoachStaffId,
-      toStaffId: dto.staffId.trim(),
+      toStaffId: nextStaffId,
       actorUserId,
       reason: dto.reason?.trim() || null,
     });
@@ -700,7 +712,7 @@ export class TryoutWorkflowService {
     const updated = await this.prisma.scoutingProspect.update({
       where: { id: prospectId },
       data: {
-        responsibleCoachStaffId: dto.staffId.trim(),
+        responsibleCoachStaffId: nextStaffId,
         responsibleCoachHistory: history as Prisma.InputJsonValue,
       },
     });
@@ -709,8 +721,16 @@ export class TryoutWorkflowService {
       prospectId,
       eventType: 'coach_change',
       actorUserId,
-      staffId: dto.staffId.trim(),
+      staffId: nextStaffId,
       metadata: { staffName: staff?.name, reason: dto.reason?.trim() || null },
+    });
+    await this.expireTryoutNotices(prospectId);
+    await this.notifyAssignedCoach({
+      tenantId: prospect.tenantId,
+      prospectId,
+      prospectName: prospect.name,
+      staffEmail: staff?.email,
+      actorRef: actorUserId,
     });
     return updated;
   }
@@ -736,6 +756,9 @@ export class TryoutWorkflowService {
     const decision = dto.decision as CaptacaoManagerDecision;
     if (!CAPTACAO_MANAGER_DECISIONS.includes(decision) || decision === 'pendente') {
       throw new BadRequestException('Decisão inválida.');
+    }
+    if (decision === 'reprovado' && !dto.notes?.trim()) {
+      throw new BadRequestException('Justificativa obrigatória para não integrar o atleta ao grupo.');
     }
 
     const actorName = actor.name?.trim() || actor.email?.trim() || 'Gerente';
@@ -780,8 +803,9 @@ export class TryoutWorkflowService {
       previousStage: prospect.tryoutWorkflowStage,
       newStage: tryoutStage,
       actorUserId,
-      metadata: { decision, operationalOnly: true },
+      metadata: { decision, operationalOnly: true, coachPreserved: true },
     });
+    await this.expireTryoutNotices(prospectId);
     return updated;
   }
 
@@ -1072,22 +1096,36 @@ export class TryoutWorkflowService {
   async listCoachesForTryout(tenantId: string, allowed: string[] | null, category?: string) {
     this.tenantAccess.assertCanAccessTenant(allowed, tenantId);
     const cat = category?.trim().toLowerCase() || null;
+    const now = new Date();
     const rows = await this.prisma.technicalStaff.findMany({
-      where: {
-        tenantId,
-        role: { in: [...COACHING_STAFF_ROLES] },
+      where: { tenantId },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        categories: true,
+        contractEnd: true,
+        jobRole: { select: { name: true, code: true } },
       },
-      select: { id: true, name: true, role: true, categories: true },
       orderBy: { name: 'asc' },
-      take: 200,
+      take: 400,
     });
     return rows
+      .filter(
+        (r) =>
+          isActiveTechnicalStaff(r.contractEnd, now) &&
+          isEligibleTryoutCoach({
+            role: r.role,
+            jobRoleName: r.jobRole?.name,
+            jobRoleCode: r.jobRole?.code,
+          }),
+      )
       .map((r) => {
         const categories = Array.isArray(r.categories) ? (r.categories as string[]) : [];
         const matchesCategory =
           !cat ||
           categories.length === 0 ||
-          categories.some((c) => c.toLowerCase() === cat);
+          categories.some((c) => String(c).toLowerCase() === cat);
         return {
           id: r.id,
           name: r.name,
@@ -1102,7 +1140,7 @@ export class TryoutWorkflowService {
       });
   }
 
-  async getDossier(prospectId: string, allowed: string[] | null) {
+  async getDossier(prospectId: string, allowed: string[] | null, actorRef?: string) {
     const prospect = await this.findProspectForAccess(prospectId, allowed);
     const [physioOp, coach, documents, events, weeklyEvaluations, documentBlocking] =
       await Promise.all([
@@ -1125,6 +1163,7 @@ export class TryoutWorkflowService {
       documentBlocking,
       workflowEvents: events,
       renewalHistory: parseRenewalHistory(prospect.tryoutRenewalHistory),
+      access: actorRef ? await this.buildDossierAccess(prospect, actorRef) : undefined,
     };
   }
 
@@ -1183,29 +1222,40 @@ export class TryoutWorkflowService {
   private async assertValidCoachStaff(tenantId: string, staffId: string) {
     const staff = await this.prisma.technicalStaff.findFirst({
       where: { id: staffId, tenantId },
-      select: { id: true, role: true },
+      select: {
+        id: true,
+        role: true,
+        contractEnd: true,
+        jobRole: { select: { name: true, code: true } },
+      },
     });
     if (!staff) throw new BadRequestException('Treinador/comissão não encontrado neste clube.');
-    if (!COACHING_STAFF_ROLES.includes(staff.role as (typeof COACHING_STAFF_ROLES)[number])) {
+    if (!isActiveTechnicalStaff(staff.contractEnd)) {
+      throw new BadRequestException('Treinador com contrato encerrado não pode ser atribuído.');
+    }
+    if (
+      !isEligibleTryoutCoach({
+        role: staff.role,
+        jobRoleName: staff.jobRole?.name,
+        jobRoleCode: staff.jobRole?.code,
+      })
+    ) {
       throw new BadRequestException('Staff informado não possui função de treinador técnico.');
     }
   }
 
-  private async resolveDefaultCoachStaffId(tenantId: string, category: string) {
-    const coaches = await this.prisma.technicalStaff.findMany({
-      where: {
-        tenantId,
-        role: { in: [...COACHING_STAFF_ROLES] },
-      },
-      select: { id: true, categories: true },
-      take: 50,
-    });
+  private async resolveDefaultCoachStaffId(
+    tenantId: string,
+    category: string,
+    allowed: string[] | null,
+  ) {
+    const coaches = await this.listCoachesForTryout(tenantId, allowed, category);
     const cat = category.trim().toLowerCase();
     const match = coaches.find((c) => {
-      if (!c.categories || !Array.isArray(c.categories)) return false;
-      return (c.categories as string[]).some((x) => x.toLowerCase() === cat);
+      if (!c.categories.length) return false;
+      return c.categories.some((x) => x.toLowerCase() === cat);
     });
-    return match?.id ?? coaches[0]?.id ?? null;
+    return match?.id ?? null;
   }
 
   private async findDuplicateMatches(input: TryoutDuplicateSearchDto): Promise<DuplicateMatch[]> {
@@ -1340,8 +1390,306 @@ export class TryoutWorkflowService {
       return `Em avaliação — semana ${n}`;
     }
     if (input.stage === 'aguardando_treinador') return 'Avaliação do treinador pendente.';
-    if (input.stage === 'aguardando_gerencia') return 'Aguardando decisão da gerência.';
+    if (input.stage === 'aguardando_gerencia') return 'Aguardando decisão do gerente.';
     return null;
+  }
+
+  async listCoachInbox(actorRef: string | undefined, allowed: string[] | null, tenantId?: string) {
+    const user = await this.resolveActorUser(actorRef);
+    if (!user?.email) return { count: 0, items: [] as const };
+    if (tenantId) this.tenantAccess.assertCanAccessTenant(allowed, tenantId);
+    const staffRows = await this.prisma.technicalStaff.findMany({
+      where: {
+        email: { equals: user.email, mode: 'insensitive' },
+        ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
+      },
+      select: { id: true },
+    });
+    const staffIds = staffRows.map((s) => s.id);
+    if (!staffIds.length) return { count: 0, items: [] as const };
+    const rows = await this.prisma.scoutingProspect.findMany({
+      where: {
+        responsibleCoachStaffId: { in: staffIds },
+        tryoutWorkflowStage: { in: ['em_avaliacao_campo', 'aguardando_treinador'] },
+        ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        name: true,
+        targetCategory: true,
+        position: true,
+        tryoutCycleNumber: true,
+        tryoutWorkflowStage: true,
+        responsibleCoachHistory: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    const items = rows.map((row) => ({
+      prospectId: row.id,
+      tenantId: row.tenantId,
+      athleteName: row.name,
+      category: row.targetCategory,
+      position: row.position,
+      week: row.tryoutCycleNumber > 0 ? row.tryoutCycleNumber : 1,
+      assignedAt: this.lastAssignmentAt(row.responsibleCoachHistory),
+      statusLabel:
+        row.tryoutWorkflowStage === 'aguardando_treinador'
+          ? 'Avaliação pendente'
+          : 'Avaliação em andamento',
+      href: `/dashboard/futebol/captacao/prospects/${row.id}?tenantId=${row.tenantId}`,
+    }));
+    return { count: items.length, items };
+  }
+
+  async listManagerInbox(actor: { role?: string }, allowed: string[] | null, tenantId?: string) {
+    const role = actor.role?.trim().toLowerCase() ?? '';
+    if (role !== 'gerente' && role !== 'gestor' && role !== 'super_admin') {
+      return { count: 0, items: [] as const };
+    }
+    if (tenantId) this.tenantAccess.assertCanAccessTenant(allowed, tenantId);
+    const rows = await this.prisma.scoutingProspect.findMany({
+      where: {
+        tryoutWorkflowStage: 'aguardando_gerencia',
+        OR: [{ managerDecision: 'pendente' }, { managerDecision: null }],
+        ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        name: true,
+        targetCategory: true,
+        position: true,
+        responsibleCoachStaffId: true,
+        updatedAt: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    const items: Array<{
+      prospectId: string;
+      tenantId: string;
+      athleteName: string;
+      category: string | null;
+      position: string | null;
+      week: number | null;
+      assignedAt: string | null;
+      statusLabel: string;
+      coachName: string | null;
+      recommendation: string | null;
+      summary: string | null;
+      completedAt: string;
+      href: string;
+    }> = [];
+    for (const row of rows) {
+      const coach = await this.getLatestCoachEvaluation(row.id);
+      const staff = row.responsibleCoachStaffId
+        ? await this.prisma.technicalStaff.findFirst({
+            where: { id: row.responsibleCoachStaffId, tenantId: row.tenantId },
+            select: { name: true },
+          })
+        : null;
+      items.push({
+        prospectId: row.id,
+        tenantId: row.tenantId,
+        athleteName: row.name,
+        category: row.targetCategory,
+        position: row.position,
+        week: coach?.cycleNumber ?? null,
+        assignedAt: null,
+        statusLabel: 'Aguardando decisão do gerente',
+        coachName: staff?.name ?? coach?.staffName ?? null,
+        recommendation: coach?.outcome === 'aprovado' ? 'Aprovado' : coach?.outcome ?? null,
+        summary: coach?.descriptiveObservation ?? null,
+        completedAt: coach?.evaluatedAt?.toISOString() ?? row.updatedAt.toISOString(),
+        href: `/dashboard/futebol/captacao/prospects/${row.id}?tenantId=${row.tenantId}`,
+      });
+    }
+    return { count: items.length, items };
+  }
+
+  private async buildDossierAccess(
+    prospect: {
+      id: string;
+      tenantId: string;
+      tryoutWorkflowStage?: string | null;
+      responsibleCoachStaffId?: string | null;
+    },
+    actorRef: string,
+  ) {
+    const user = await this.resolveActorUser(actorRef);
+    const managers = await this.resolveClubManagers(prospect.tenantId);
+    let canEvaluate = user?.role === 'super_admin';
+    if (!canEvaluate && user?.email && prospect.responsibleCoachStaffId) {
+      const staff = await this.prisma.technicalStaff.findFirst({
+        where: {
+          id: prospect.responsibleCoachStaffId,
+          tenantId: prospect.tenantId,
+          email: { equals: user.email, mode: 'insensitive' },
+        },
+        select: { id: true },
+      });
+      canEvaluate = Boolean(staff);
+    }
+    return {
+      canEvaluate,
+      canDecide: user?.role === 'super_admin' || user?.role === 'gerente' || user?.role === 'gestor',
+      managerResolved: managers.length > 0,
+      managerPendingIssue:
+        prospect.tryoutWorkflowStage === 'aguardando_gerencia' && managers.length === 0
+          ? 'Nenhum gerente de futebol está vinculado a este clube. A decisão fica pendente até o vínculo.'
+          : null,
+    };
+  }
+
+  private async assertAssignedCoachActor(
+    prospect: { tenantId: string; responsibleCoachStaffId?: string | null },
+    staffId: string,
+    actorRef?: string,
+  ) {
+    if (!prospect.responsibleCoachStaffId) {
+      throw new BadRequestException('Atribua o treinador responsável antes de registrar a avaliação.');
+    }
+    if (prospect.responsibleCoachStaffId !== staffId) {
+      throw new ForbiddenException('A avaliação é exclusiva do treinador responsável atribuído.');
+    }
+    const user = await this.resolveActorUser(actorRef);
+    if (user?.role === 'super_admin') return;
+    if (!user?.email) {
+      throw new ForbiddenException('Somente o treinador responsável pode registrar esta avaliação.');
+    }
+    const staff = await this.prisma.technicalStaff.findFirst({
+      where: {
+        id: staffId,
+        tenantId: prospect.tenantId,
+        email: { equals: user.email, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    if (!staff) {
+      throw new ForbiddenException('Somente o treinador responsável pode registrar esta avaliação.');
+    }
+  }
+
+  private async resolveActorUser(actorRef?: string) {
+    if (!actorRef?.trim()) return null;
+    return this.prisma.user.findFirst({
+      where: { OR: [{ id: actorRef }, { cognitoSub: actorRef }] },
+      select: { id: true, email: true, role: true, name: true },
+    });
+  }
+
+  private async resolveClubManagers(tenantId: string) {
+    return this.prisma.user.findMany({
+      where: {
+        blocked: false,
+        role: { in: ['gerente', 'gestor'] },
+        userTenants: { some: { tenantId } },
+      },
+      select: { id: true, role: true },
+    });
+  }
+
+  private tryoutNoticeMarker(prospectId: string) {
+    return `Tryout ${prospectId}`;
+  }
+
+  private async expireTryoutNotices(prospectId: string) {
+    const marker = this.tryoutNoticeMarker(prospectId);
+    await this.prisma.platformAnnouncement.updateMany({
+      where: {
+        message: { contains: marker },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+  }
+
+  private async notifyAssignedCoach(input: {
+    tenantId: string;
+    prospectId: string;
+    prospectName: string;
+    staffEmail?: string | null;
+    actorRef?: string;
+  }) {
+    if (!input.staffEmail?.trim()) return;
+    const coachUser = await this.prisma.user.findFirst({
+      where: { email: { equals: input.staffEmail.trim(), mode: 'insensitive' }, blocked: false },
+      select: { id: true },
+    });
+    if (!coachUser) return;
+    const actor = await this.resolveActorUser(input.actorRef);
+    const createdBy = actor?.id ?? (await this.fallbackAnnouncementAuthor());
+    if (!createdBy) return;
+    const marker = this.tryoutNoticeMarker(input.prospectId);
+    const title = 'Nova avaliação de Tryout';
+    const existing = await this.prisma.platformAnnouncement.findFirst({
+      where: { targetUserId: coachUser.id, title, message: { contains: marker }, expiresAt: null },
+    });
+    if (existing) return;
+    await this.prisma.platformAnnouncement.create({
+      data: {
+        title,
+        message: [
+          'Você possui uma avaliação de atleta pendente. Acesse o Tryout para finalizar sua avaliação.',
+          `Atleta: ${input.prospectName}.`,
+          marker,
+        ].join('\n'),
+        type: 'info',
+        targetMode: 'user',
+        targetUserId: coachUser.id,
+        dismissible: true,
+        createdByUserId: createdBy,
+      },
+    });
+  }
+
+  private async notifyClubManagers(
+    prospect: { id: string; tenantId: string; name: string },
+    actorRef?: string,
+  ) {
+    const managers = await this.resolveClubManagers(prospect.tenantId);
+    if (!managers.length) return;
+    const actor = await this.resolveActorUser(actorRef);
+    const createdBy = actor?.id ?? (await this.fallbackAnnouncementAuthor());
+    if (!createdBy) return;
+    const marker = this.tryoutNoticeMarker(prospect.id);
+    const title = 'Tryout aguardando decisão';
+    for (const manager of managers) {
+      const existing = await this.prisma.platformAnnouncement.findFirst({
+        where: { targetUserId: manager.id, title, message: { contains: marker }, expiresAt: null },
+      });
+      if (existing) continue;
+      await this.prisma.platformAnnouncement.create({
+        data: {
+          title,
+          message: [
+            `${prospect.name} foi aprovado pelo treinador e aguarda a decisão de integração.`,
+            marker,
+          ].join('\n'),
+          type: 'warning',
+          targetMode: 'user',
+          targetUserId: manager.id,
+          dismissible: true,
+          createdByUserId: createdBy,
+        },
+      });
+    }
+  }
+
+  private async fallbackAnnouncementAuthor() {
+    const user = await this.prisma.user.findFirst({
+      where: { role: 'super_admin' },
+      select: { id: true },
+    });
+    return user?.id ?? null;
+  }
+
+  private lastAssignmentAt(history: unknown): string | null {
+    if (!Array.isArray(history) || history.length === 0) return null;
+    const last = history[history.length - 1] as { at?: string };
+    return last?.at ?? null;
   }
 
   private assertGerenteDecisor(role: string | undefined): void {

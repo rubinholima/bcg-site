@@ -235,3 +235,306 @@ describe('TryoutWorkflowService — avaliação semanal e gerência', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('Tryout — treinador, handoff e isolamento', () => {
+  const fs = require('fs') as typeof import('fs');
+  const path = require('path') as typeof import('path');
+
+  const tenantAccess = {
+    assertCanAccessTenant: jest.fn((allowed: string[] | null, tenantId: string) => {
+      if (allowed !== null && !allowed.includes(tenantId)) {
+        throw new ForbiddenException('Acesso negado a esta empresa.');
+      }
+    }),
+  };
+
+  function build() {
+    const prisma = {
+      scoutingProspect: {
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
+      },
+      technicalStaff: {
+        findMany: jest.fn(),
+        findFirst: jest.fn(),
+      },
+      tryoutCoachEvaluation: { findFirst: jest.fn() },
+      user: { findFirst: jest.fn(), findMany: jest.fn() },
+      platformAnnouncement: {
+        findFirst: jest.fn(),
+        create: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      player: { create: jest.fn() },
+    };
+    const workflowEvents = { append: jest.fn() };
+    const physio = { getOperationalStatusForProspect: jest.fn() };
+    const service = new TryoutWorkflowService(
+      prisma as never,
+      { sendMail: jest.fn() } as never,
+      physio as never,
+      tenantAccess as never,
+      workflowEvents as never,
+      {} as never,
+      {} as never,
+    );
+    return { prisma, service, workflowEvents, physio };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('lista treinadores do clube pelo nome da função e prioriza a categoria', async () => {
+    const { prisma, service } = build();
+    prisma.technicalStaff.findMany.mockResolvedValue([
+      {
+        id: 'med',
+        name: 'MEDICO',
+        role: 'Médico',
+        categories: ['sub12'],
+        contractEnd: null,
+        jobRole: { name: 'Médico', code: null },
+      },
+      {
+        id: 'coach-other-cat',
+        name: 'TECNICO SUB15',
+        role: 'Técnico',
+        categories: ['sub15'],
+        contractEnd: null,
+        jobRole: { name: 'Técnico', code: null },
+      },
+      {
+        id: 'coach',
+        name: 'TECNICO SUB12',
+        role: 'Técnico',
+        categories: ['sub12'],
+        contractEnd: null,
+        jobRole: { name: 'Técnico', code: null },
+      },
+      {
+        id: 'ended',
+        name: 'TECNICO ENCERRADO',
+        role: 'tecnico',
+        categories: ['sub12'],
+        contractEnd: new Date('2020-01-01'),
+        jobRole: null,
+      },
+    ]);
+    const rows = await service.listCoachesForTryout('tenant-a', ['tenant-a'], 'sub12');
+    expect(prisma.technicalStaff.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
+    );
+    expect(rows.map((r) => r.id)).toEqual(['coach', 'coach-other-cat']);
+    expect(rows[0]?.matchesCategory).toBe(true);
+    expect(rows[1]?.matchesCategory).toBe(false);
+  });
+
+  it('exclui treinador de outro clube', async () => {
+    const { service } = build();
+    await expect(service.listCoachesForTryout('tenant-b', ['tenant-a'])).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('reatribuição do mesmo treinador não duplica pendência nem aviso', async () => {
+    const { prisma, service } = build();
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      name: 'ATLETA',
+      tryoutWorkflowStage: 'em_avaliacao_campo',
+      tryoutWorkflowActivatedAt: new Date(),
+      responsibleCoachStaffId: 'coach',
+    });
+    await service.setResponsibleCoach('p1', { staffId: 'coach' }, ['tenant-a'], 'user-1');
+    expect(prisma.scoutingProspect.update).not.toHaveBeenCalled();
+    expect(prisma.platformAnnouncement.create).not.toHaveBeenCalled();
+  });
+
+  it('atribuição cria um aviso e a repetição do mesmo treinador não cria outro', async () => {
+    const { prisma, service } = build();
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      name: 'ATLETA',
+      tryoutWorkflowStage: 'em_avaliacao_campo',
+      tryoutWorkflowActivatedAt: new Date(),
+      responsibleCoachStaffId: null,
+      responsibleCoachHistory: [],
+    });
+    prisma.technicalStaff.findFirst.mockResolvedValue({
+      id: 'coach',
+      role: 'Técnico',
+      name: 'COACH',
+      email: 'coach@club.com',
+      contractEnd: null,
+      jobRole: { name: 'Técnico', code: null },
+    });
+    prisma.user.findFirst.mockImplementation(async (args: { where?: { email?: unknown; role?: string } }) => {
+      if (args?.where?.email) return { id: 'coach-user', email: 'coach@club.com', role: 'editor' };
+      if (args?.where?.role === 'super_admin') return { id: 'admin' };
+      return { id: 'actor', email: 'ops@club.com', role: 'editor' };
+    });
+    prisma.platformAnnouncement.findFirst.mockResolvedValue(null);
+    prisma.scoutingProspect.update.mockResolvedValue({ id: 'p1' });
+    await service.setResponsibleCoach('p1', { staffId: 'coach' }, ['tenant-a'], 'actor');
+    expect(prisma.platformAnnouncement.create).toHaveBeenCalledTimes(1);
+    expect(prisma.platformAnnouncement.create.mock.calls[0][0].data.title).toBe(
+      'Nova avaliação de Tryout',
+    );
+
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      name: 'ATLETA',
+      tryoutWorkflowStage: 'em_avaliacao_campo',
+      tryoutWorkflowActivatedAt: new Date(),
+      responsibleCoachStaffId: 'coach',
+    });
+    prisma.platformAnnouncement.create.mockClear();
+    await service.setResponsibleCoach('p1', { staffId: 'coach' }, ['tenant-a'], 'actor');
+    expect(prisma.platformAnnouncement.create).not.toHaveBeenCalled();
+  });
+
+  it('treinador não atribuído não avalia e a semana intermediária não decide o elenco', async () => {
+    const { prisma, service, physio } = build();
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      tryoutWorkflowStage: 'em_avaliacao_campo',
+      tryoutWorkflowActivatedAt: new Date(),
+      tryoutCycleNumber: 1,
+      responsibleCoachStaffId: 'coach',
+      birthDate: '2000-01-01',
+    });
+    prisma.technicalStaff.findFirst.mockImplementation(async (args: { where?: { email?: unknown } }) => {
+      if (args?.where?.email) return null;
+      return { id: 'coach', role: 'tecnico', contractEnd: null, jobRole: null };
+    });
+    prisma.tryoutCoachEvaluation.findFirst.mockResolvedValue(null);
+    physio.getOperationalStatusForProspect.mockResolvedValue({ canStartFieldEvaluation: true });
+    prisma.user.findFirst.mockResolvedValue({ id: 'u2', email: 'outro@club.com', role: 'editor' });
+    await expect(
+      service.createCoachEvaluation(
+        'p1',
+        {
+          staffId: 'coach',
+          technicalRating: 4,
+          physicalRating: 4,
+          tacticalRating: 4,
+          cognitiveRating: 4,
+          descriptiveObservation: 'Bom volume.',
+          justification: 'Segue na semana.',
+          outcome: 'aprovado',
+        },
+        ['tenant-a'],
+        'u2',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('contador do treinador usa só avaliações atribuídas a ele', async () => {
+    const { prisma, service } = build();
+    prisma.user.findFirst.mockResolvedValue({ id: 'u1', email: 'coach@club.com', role: 'editor' });
+    prisma.technicalStaff.findMany.mockResolvedValue([{ id: 'coach' }]);
+    prisma.scoutingProspect.findMany.mockResolvedValue([
+      {
+        id: 'p1',
+        tenantId: 'tenant-a',
+        name: 'ATLETA',
+        targetCategory: 'sub12',
+        position: 'ATA',
+        tryoutCycleNumber: 1,
+        tryoutWorkflowStage: 'em_avaliacao_campo',
+        responsibleCoachHistory: [{ at: '2026-11-01T12:00:00.000Z' }],
+      },
+    ]);
+    const inbox = await service.listCoachInbox('u1', ['tenant-a'], 'tenant-a');
+    expect(inbox.count).toBe(1);
+    expect(prisma.scoutingProspect.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          responsibleCoachStaffId: { in: ['coach'] },
+          tenantId: 'tenant-a',
+        }),
+      }),
+    );
+  });
+
+  it('gerente vê a fila real e editor não registra a decisão', async () => {
+    const { prisma, service } = build();
+    prisma.scoutingProspect.findMany.mockResolvedValue([
+      {
+        id: 'p1',
+        tenantId: 'tenant-a',
+        name: 'ATLETA',
+        targetCategory: 'sub12',
+        position: 'ATA',
+        responsibleCoachStaffId: 'coach',
+        updatedAt: new Date('2026-11-02T12:00:00.000Z'),
+      },
+    ]);
+    prisma.tryoutCoachEvaluation.findFirst.mockResolvedValue({
+      cycleNumber: 1,
+      outcome: 'aprovado',
+      staffName: 'COACH',
+      descriptiveObservation: 'Aprovado tecnicamente.',
+      evaluatedAt: new Date('2026-11-02T12:00:00.000Z'),
+    });
+    prisma.technicalStaff.findFirst.mockResolvedValue({ name: 'COACH' });
+    const inbox = await service.listManagerInbox({ role: 'gerente' }, ['tenant-a'], 'tenant-a');
+    expect(inbox.count).toBe(1);
+    expect(inbox.items[0]?.recommendation).toBe('Aprovado');
+
+    await expect(
+      service.recordTryoutManagerDecision(
+        'p1',
+        { decision: 'aprovado' },
+        { role: 'editor' },
+        ['tenant-a'],
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejeição do gerente exige justificativa e não apaga a avaliação do treinador', async () => {
+    const { prisma, service } = build();
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      tryoutWorkflowStage: 'aguardando_gerencia',
+      tryoutWorkflowActivatedAt: new Date(),
+    });
+    prisma.tryoutCoachEvaluation.findFirst.mockResolvedValue({ outcome: 'aprovado' });
+    await expect(
+      service.recordTryoutManagerDecision(
+        'p1',
+        { decision: 'reprovado' },
+        { role: 'gerente', name: 'Gerente' },
+        ['tenant-a'],
+        'gerente-1',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.scoutingProspect.update).not.toHaveBeenCalled();
+    expect(prisma.player.create).not.toHaveBeenCalled();
+  });
+
+  it('aprovação do treinador não cria atleta e o financeiro permanece fora do fluxo', () => {
+    const src = fs.readFileSync(
+      path.join(__dirname, 'tryout-workflow.service.ts'),
+      'utf8',
+    );
+    const weekly = src.slice(
+      src.indexOf("dto.outcome === 'mais_uma_semana'"),
+      src.indexOf("dto.outcome === 'mais_uma_semana'") + 700,
+    );
+    expect(weekly).toContain('em_avaliacao_campo');
+    expect(weekly).not.toContain('aguardando_gerencia');
+    expect(src).not.toContain('promoteToPlayer');
+    expect(src).not.toContain('player.create');
+    expect(src).not.toContain('canViewFinancial');
+    expect(src).not.toContain('financeiro');
+  });
+});
+

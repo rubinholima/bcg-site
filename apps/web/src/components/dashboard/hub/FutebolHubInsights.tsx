@@ -26,6 +26,7 @@ import { api } from "@/lib/api";
 import { agendaHubUrl, AGENDA_VISAO } from "@/lib/agenda-hub";
 import { useAuth } from "@/context/AuthContext";
 import { HubStatCard } from "./HubStatCard";
+import { TryoutOperationalInbox } from "@/components/dashboard/futebol/TryoutOperationalInbox";
 import { getCategoryLabel } from "@/lib/fixture-categories";
 import { formatDateDayMonYear } from "@/lib/format-date";
 
@@ -70,7 +71,7 @@ function startOfDay(d: Date): Date {
 }
 
 export function FutebolHubInsights() {
-  const { canAccessModule } = useAuth();
+  const { canAccessModule, role } = useAuth();
   const [loading, setLoading] = useState(true);
   const [logistica, setLogistica] = useState<TravelLogisticsItem[]>([]);
   const [playersCount, setPlayersCount] = useState(0);
@@ -184,12 +185,15 @@ export function FutebolHubInsights() {
   const hasAnyData =
     logistica.length > 0 || playersCount > 0 || staffCount > 0;
 
-  if (!hasAnyData && !canLogistica && !canPlayers && !canComissao) {
+  const showManagerTryouts = role === "gerente" || role === "gestor" || role === "super_admin";
+
+  if (!hasAnyData && !canLogistica && !canPlayers && !canComissao && !showManagerTryouts) {
     return null;
   }
 
   return (
     <div className="space-y-6">
+      {showManagerTryouts ? <TryoutOperationalInbox mode="manager" /> : null}
       <div>
         <h2 className="mb-4 text-lg font-semibold text-foreground">Indicadores</h2>
         <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

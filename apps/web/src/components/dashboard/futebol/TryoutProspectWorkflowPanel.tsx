@@ -49,9 +49,15 @@ type Props = {
   prospectId: string;
   tenantId: string;
   onUpdated?: () => void;
+  mode?: "operate" | "coach";
 };
 
-export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }: Props) {
+export function TryoutProspectWorkflowPanel({
+  prospectId,
+  tenantId,
+  onUpdated,
+  mode = "operate",
+}: Props) {
   const [dossier, setDossier] = useState<TryoutDossier | null>(null);
   const [coaches, setCoaches] = useState<TryoutCoachOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,13 +69,13 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
   const [deleteDocId, setDeleteDocId] = useState<string | null>(null);
   const [coachForm, setCoachForm] = useState({
     staffId: "",
-    technicalRating: "3",
-    physicalRating: "3",
-    tacticalRating: "3",
-    cognitiveRating: "3",
+    technicalRating: "",
+    physicalRating: "",
+    tacticalRating: "",
+    cognitiveRating: "",
     descriptiveObservation: "",
     justification: "",
-    outcome: "aprovado" as "aprovado" | "reprovado" | "mais_uma_semana",
+    outcome: "" as "" | "aprovado" | "reprovado" | "mais_uma_semana",
   });
   const [feedback, setFeedback] = useState<{
     open: boolean;
@@ -85,16 +91,20 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
       const { data } = await api.get<TryoutDossier>(`/tryout-workflow/prospects/${prospectId}/dossier`);
       setDossier(data);
       const cat = data.prospect.targetCategory ?? "";
-      const { data: coachRows } = await api.get<TryoutCoachOption[]>(
-        `/tryout-workflow/coaches?tenantId=${encodeURIComponent(tenantId)}&category=${encodeURIComponent(cat)}`,
-      );
-      setCoaches(coachRows);
-      const defaultCoach =
-        data.prospect.responsibleCoachStaffId ??
-        coachRows.find((c) => c.matchesCategory)?.id ??
-        coachRows[0]?.id ??
-        "";
-      setCoachForm((f) => ({ ...f, staffId: f.staffId || defaultCoach }));
+      try {
+        const { data: coachRows } = await api.get<TryoutCoachOption[]>(
+          `/tryout-workflow/coaches?tenantId=${encodeURIComponent(tenantId)}&category=${encodeURIComponent(cat)}`,
+        );
+        const rows = Array.isArray(coachRows) ? coachRows : [];
+        setCoaches(rows);
+        const defaultCoach =
+          data.prospect.responsibleCoachStaffId ??
+          rows.find((c) => c.matchesCategory)?.id ??
+          "";
+        setCoachForm((f) => ({ ...f, staffId: f.staffId || defaultCoach }));
+      } catch {
+        setCoaches([]);
+      }
     } catch {
       setDossier(null);
     } finally {
@@ -124,6 +134,46 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
   const stage = dossier?.prospect.tryoutWorkflowStage;
   const canEvaluateWeek =
     stage === "em_avaliacao_campo" || stage === "aguardando_treinador";
+  const canSubmitEvaluation = canEvaluateWeek && dossier?.access?.canEvaluate === true;
+  const evaluationStatus = !canEvaluateWeek
+    ? "Concluída nesta etapa"
+    : (dossier?.weeklyEvaluations ?? []).some((ev) => ev.cycleNumber === displayWeek)
+      ? "Avaliação concluída"
+      : dossier?.prospect.responsibleCoachStaffId
+        ? "Avaliação pendente"
+        : "Aguardando atribuição do treinador";
+
+  async function assignCoach() {
+    if (!coachForm.staffId) {
+      setFeedback({
+        open: true,
+        title: "Treinador",
+        message: "Selecione o treinador responsável.",
+        variant: "warning",
+      });
+      return;
+    }
+    try {
+      await api.patch(`/tryout-workflow/prospects/${prospectId}/responsible-coach`, {
+        staffId: coachForm.staffId,
+      });
+      await load();
+      onUpdated?.();
+      setFeedback({
+        open: true,
+        title: "Treinador atribuído",
+        message: "O treinador responsável foi registrado e avisado.",
+        variant: "success",
+      });
+    } catch {
+      setFeedback({
+        open: true,
+        title: "Treinador",
+        message: "Não foi possível atribuir o treinador responsável.",
+        variant: "error",
+      });
+    }
+  }
 
   async function uploadDocument() {
     if (!pendingFile) {
@@ -179,6 +229,39 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
   }
 
   async function submitCoachEvaluation() {
+    const ratings = [
+      coachForm.technicalRating,
+      coachForm.physicalRating,
+      coachForm.tacticalRating,
+      coachForm.cognitiveRating,
+    ];
+    if (ratings.some((value) => value.trim() === "" || Number.isNaN(Number(value)))) {
+      setFeedback({
+        open: true,
+        title: "Notas obrigatórias",
+        message: "Informe técnico, físico, tático e cognitivo entre 0 e 5.",
+        variant: "warning",
+      });
+      return;
+    }
+    if (ratings.some((value) => Number(value) < 0 || Number(value) > 5)) {
+      setFeedback({
+        open: true,
+        title: "Notas inválidas",
+        message: "Cada nota deve ficar entre 0 e 5.",
+        variant: "warning",
+      });
+      return;
+    }
+    if (!coachForm.outcome) {
+      setFeedback({
+        open: true,
+        title: "Recomendação",
+        message: "Selecione aprovado, não aprovado ou mais uma semana.",
+        variant: "warning",
+      });
+      return;
+    }
     if (!coachForm.justification.trim() || !coachForm.descriptiveObservation.trim()) {
       setFeedback({
         open: true,
@@ -259,7 +342,12 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
           {labelTryoutStage(stage)} · {dossier.prospect.targetCategory ?? "—"}
         </div>
         {canEvaluateWeek ? (
-          <div className="mt-1 text-amber-200/90">Semana {displayWeek}</div>
+          <div className="mt-1 text-amber-200/90">
+            Semana {displayWeek} · {evaluationStatus}
+          </div>
+        ) : null}
+        {dossier.access?.managerPendingIssue ? (
+          <p className="mt-2 text-amber-300/90">{dossier.access.managerPendingIssue}</p>
         ) : null}
       </div>
 
@@ -369,29 +457,58 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
         </p>
       </section>
 
-      {canEvaluateWeek ? (
+      {canEvaluateWeek && mode === "operate" ? (
+        <section className="space-y-3 rounded-lg border border-violet-500/25 p-3">
+          <h3 className="text-sm font-semibold">Treinador responsável</h3>
+          {coaches.length === 0 ? (
+            <p className="text-sm text-amber-300/90">
+              Nenhum treinador ativo deste clube está disponível
+              {dossier.prospect.targetCategory ? ` para a categoria ${dossier.prospect.targetCategory}` : ""}.
+              Cadastre a comissão técnica do clube antes de atribuir a avaliação.
+            </p>
+          ) : (
+            <>
+              <NativeSelectField
+                value={coachForm.staffId}
+                onChange={(e) => setCoachForm((f) => ({ ...f, staffId: e.target.value }))}
+                placeholder="Selecione o treinador…"
+                options={coaches.map((c) => ({
+                  value: c.id,
+                  label: `${c.name} · ${staffRoleLabel(c.role)}${c.matchesCategory ? " · categoria" : ""}`,
+                }))}
+              />
+              {selectedCoach ? (
+                <p className="text-xs text-muted-foreground">
+                  {selectedCoach.name} — {staffRoleLabel(selectedCoach.role)}
+                  {selectedCoach.categories.length
+                    ? ` · ${selectedCoach.categories.join(", ")}`
+                    : " · todas as categorias"}
+                </p>
+              ) : null}
+              <Button type="button" className="min-h-11" onClick={() => void assignCoach()}>
+                Atribuir treinador
+              </Button>
+            </>
+          )}
+        </section>
+      ) : null}
+
+      {canEvaluateWeek && !canSubmitEvaluation ? (
+        <p className="text-sm text-muted-foreground">
+          {dossier.prospect.responsibleCoachStaffId
+            ? "Avaliação pendente do treinador responsável. A recomendação técnica não integra o atleta ao elenco."
+            : "Aguardando atribuição do treinador responsável."}
+        </p>
+      ) : null}
+
+      {canSubmitEvaluation ? (
         <section className="space-y-3 rounded-lg border border-violet-500/25 p-3">
           <h3 className="text-sm font-semibold">Avaliação semanal — Semana {displayWeek}</h3>
-          <div>
-            <Label>Treinador responsável</Label>
-            <NativeSelectField
-              value={coachForm.staffId}
-              onChange={(e) => setCoachForm((f) => ({ ...f, staffId: e.target.value }))}
-              placeholder="Selecione o treinador…"
-              options={coaches.map((c) => ({
-                value: c.id,
-                label: `${c.name} · ${staffRoleLabel(c.role)}${c.matchesCategory ? " · categoria" : ""}`,
-              }))}
-            />
-            {selectedCoach ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {selectedCoach.name} — {staffRoleLabel(selectedCoach.role)}
-                {selectedCoach.categories.length
-                  ? ` · ${selectedCoach.categories.join(", ")}`
-                  : " · todas as categorias"}
-              </p>
-            ) : null}
-          </div>
+          {selectedCoach ? (
+            <p className="text-sm text-muted-foreground">
+              Treinador responsável: {selectedCoach.name}
+            </p>
+          ) : null}
           {(["technicalRating", "physicalRating", "tacticalRating", "cognitiveRating"] as const).map((key) => (
             <div key={key}>
               <Label>
@@ -429,12 +546,13 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
               onChange={(e) =>
                 setCoachForm((f) => ({
                   ...f,
-                  outcome: e.target.value as "aprovado" | "reprovado" | "mais_uma_semana",
+                  outcome: e.target.value as "" | "aprovado" | "reprovado" | "mais_uma_semana",
                 }))
               }
             >
+              <option value="">Selecione…</option>
               <option value="aprovado">Aprovado</option>
-              <option value="reprovado">Reprovado</option>
+              <option value="reprovado">Não aprovado</option>
               <option value="mais_uma_semana">Mais uma semana</option>
             </NativeSelect>
           </div>
@@ -447,7 +565,7 @@ export function TryoutProspectWorkflowPanel({ prospectId, tenantId, onUpdated }:
             />
           </div>
           <Button type="button" onClick={() => void submitCoachEvaluation()}>
-            Registrar decisão da semana {displayWeek}
+            Registrar recomendação da semana {displayWeek}
           </Button>
         </section>
       ) : null}

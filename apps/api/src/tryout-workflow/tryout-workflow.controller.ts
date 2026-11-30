@@ -104,6 +104,29 @@ export class TryoutWorkflowController {
     return this.service.listCoachesForTryout(tenantId.trim(), allowed, category);
   }
 
+  @Get('coach-inbox')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule(['futebol_treinadores', 'futebol_tryouts'])
+  async coachInbox(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+  ) {
+    const allowed = await this.allowedTenants(req);
+    return this.service.listCoachInbox(this.userId(req), allowed, tenantId?.trim() || undefined);
+  }
+
+  @Get('manager-inbox')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule(['futebol_tryouts', 'futebol_captacao'])
+  async managerInbox(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+  ) {
+    const allowed = await this.allowedTenants(req);
+    const role = req.user.role ?? req.user['cognito:groups']?.[0];
+    return this.service.listManagerInbox({ role }, allowed, tenantId?.trim() || undefined);
+  }
+
   @Post('duplicate-search')
   @UseGuards(ModuleAccessGuard)
   @RequireModule(['futebol_tryouts', 'futebol_captacao'])
@@ -128,13 +151,13 @@ export class TryoutWorkflowController {
 
   @Get('prospects/:id/dossier')
   @UseGuards(ModuleAccessGuard)
-  @RequireModule(['futebol_tryouts', 'futebol_captacao'])
+  @RequireModule(['futebol_tryouts', 'futebol_captacao', 'futebol_treinadores'])
   async dossier(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Param('id') id: string,
   ) {
     const allowed = await this.allowedTenants(req);
-    return this.service.getDossier(id, allowed);
+    return this.service.getDossier(id, allowed, this.userId(req));
   }
 
   @Get('prospects/:id/documents')

@@ -71,7 +71,7 @@ export const TRYOUT_WORKFLOW_STAGE_LABELS: Record<TryoutWorkflowStage, string> =
   liberado_campo: 'Liberado para campo',
   em_avaliacao_campo: 'Em avaliação de campo',
   aguardando_treinador: 'Aguardando treinador',
-  aguardando_gerencia: 'Aguardando gerência',
+  aguardando_gerencia: 'Aguardando decisão do gerente',
   aprovado_documentacao: 'Aprovado — documentação',
   reprovado: 'Reprovado',
   concluido: 'Concluído (elenco)',
