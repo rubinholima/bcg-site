@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -271,20 +272,34 @@ export class AthleteContractsService {
       ...c,
       financialTerms: access.canViewFinancial ? c.financialTerms : null,
       financeLinks: access.canViewFinancial ? c.financeLinks : [],
+      parties: access.canViewFinancial ? c.parties : c.parties.map((p) => ({ ...p, amount: null })),
+      participations: access.canViewFinancial
+        ? c.participations
+        : c.participations.map((p) => ({ ...p, amount: null })),
     }));
+
+    const safeFederative = federative
+      ? {
+          ...federative,
+          federationFeeAmount: access.canViewFinancial ? federative.federationFeeAmount : null,
+          transferFeeAmount: access.canViewFinancial ? federative.transferFeeAmount : null,
+        }
+      : federative;
 
     return {
       tenantId: player.tenantId,
       tenantName: player.tenant.name,
       summary,
       evaluation,
-      federative,
+      federative: safeFederative,
       contracts: sanitizedContracts,
       professionalizations: professionalizations.map((p) => ({
         ...p,
         salarySnapshot: access.canViewRhSalary ? p.salarySnapshot : null,
       })),
-      attachments: attachments.map((a) => ({
+      attachments: attachments
+        .filter((a) => access.canViewFinancial || a.category !== 'FINANCIAL')
+        .map((a) => ({
         ...a,
         contractLabel: a.contractId ? contracts.find((c) => c.id === a.contractId)?.contractType?.name ?? a.contractId : null,
         federativeProcessId: a.federativeProcessId,
@@ -633,6 +648,9 @@ export class AthleteContractsService {
     if (!this.documentCategories.has(category)) {
       throw new BadRequestException('Categoria de documento inválida.');
     }
+    if (category === 'FINANCIAL' && !access.canViewFinancial) {
+      throw new ForbiddenException('Documento financeiro restrito ao perfil financeiro.');
+    }
 
     let fileKey = '';
     let fileUrl: string | null = null;
@@ -706,6 +724,9 @@ export class AthleteContractsService {
       where: { id: attachmentId, playerId },
     });
     if (!att) throw new NotFoundException('Documento não encontrado.');
+    if (att.category === 'FINANCIAL' && !access.canViewFinancial) {
+      throw new ForbiddenException('Documento financeiro restrito ao perfil financeiro.');
+    }
     const buffer = await this.s3.getObjectBuffer(att.fileKey);
     const name = att.documentType || att.category || 'documento';
     return { buffer, filename: `${name}.pdf` };
@@ -922,11 +943,11 @@ export class AthleteContractsService {
       registrationStatus:
         typeof body.registrationStatus === 'string' ? body.registrationStatus : existing?.registrationStatus,
       federationFeeAmount:
-        body.federationFeeAmount != null
+        access.canViewFinancial && body.federationFeeAmount != null
           ? new Prisma.Decimal(String(body.federationFeeAmount))
           : existing?.federationFeeAmount,
       transferFeeAmount:
-        body.transferFeeAmount != null
+        access.canViewFinancial && body.transferFeeAmount != null
           ? new Prisma.Decimal(String(body.transferFeeAmount))
           : existing?.transferFeeAmount,
       externalProcessNotes:
@@ -1243,7 +1264,9 @@ export class AthleteContractsService {
         startDate: r.startDate,
         endDate: r.endDate,
         daysUntilExpiry: daysUntilEnd(r.endDate),
-        parties: r.parties,
+        parties: access.canViewFinancial
+          ? r.parties
+          : r.parties.map((p) => ({ ...p, amount: null })),
         isLegacyImport: r.isLegacyImport,
         responsibleUserId: r.responsibleUserId,
         financialPending: access.canViewFinancial

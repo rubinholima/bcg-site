@@ -196,6 +196,7 @@ export function PlayerAthleteContractHub({
 
   const s = hub?.summary;
   const canManage = Boolean(hub?.access?.canManage);
+  const canViewFinancial = hub?.access?.canViewFinancial === true;
 
   return (
     <div id="player-athlete-contracts-hub" className="space-y-5">
@@ -287,11 +288,11 @@ export function PlayerAthleteContractHub({
       <PlayerAthleteContractFinanceSection
         playerId={playerId}
         tenantId={tenantId}
-        canViewFinancial={Boolean(hub?.access?.canViewFinancial)}
-        canManage={canManage}
-        financeLinks={(hub?.financeLinks ?? []) as AthleteFinanceLinkRow[]}
+        canViewFinancial={canViewFinancial}
+        canManage={canManage && canViewFinancial}
+        financeLinks={canViewFinancial ? ((hub?.financeLinks ?? []) as AthleteFinanceLinkRow[]) : []}
         financialSummary={
-          hub?.financialSummary && !("restricted" in hub.financialSummary)
+          canViewFinancial && hub?.financialSummary && !("restricted" in hub.financialSummary)
             ? (hub.financialSummary as AthleteFinancialSummary)
             : null
         }

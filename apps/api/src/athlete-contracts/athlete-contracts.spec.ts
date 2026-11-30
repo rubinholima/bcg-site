@@ -146,6 +146,27 @@ describe('Athlete contracts (PROMPT 038)', () => {
     expect(applyExpirationPreset('awaiting_signature', end, 'ACTIVE', ref)).toBe(false);
   });
 
+  it('diretoria não recebe financeiro automático e mantém a gestão do contrato', () => {
+    const access = resolveAthleteContractAccess('diretoria', ['futebol', 'cadastros']);
+    expect(access.canManage).toBe(true);
+    expect(access.canViewFinancial).toBe(false);
+    expect(access.canViewRhSalary).toBe(false);
+  });
+
+  it('módulo financeiro explícito libera o financeiro mesmo na diretoria', () => {
+    const access = resolveAthleteContractAccess('diretoria', ['financeiro']);
+    expect(access.canViewFinancial).toBe(true);
+    expect(access.canViewRhSalary).toBe(true);
+  });
+
+  it('rh, jurídico e administrador do clube não veem financeiro sem o módulo', () => {
+    expect(resolveAthleteContractAccess('editor', ['rh']).canViewFinancial).toBe(false);
+    expect(resolveAthleteContractAccess('editor', ['rh']).canViewRhSalary).toBe(false);
+    expect(resolveAthleteContractAccess('company_admin', ['cadastros']).canViewFinancial).toBe(false);
+    expect(resolveAthleteContractAccess('editor', ['juridico']).canViewFinancial).toBe(false);
+    expect(resolveAthleteContractAccess('editor', ['marketing']).canViewFinancial).toBe(false);
+  });
+
   it('financeiro não libera gestão de contrato de futebol', () => {
     const finance = resolveAthleteContractAccess('editor', ['financeiro']);
     expect(finance.canViewFinancial).toBe(true);

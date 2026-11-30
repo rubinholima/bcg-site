@@ -33,8 +33,9 @@ export function resolveAthleteContractAccess(
     cadastros ||
     futebol;
   const canManageTypes = isSuper || juridico || role === 'company_admin';
-  const canViewFinancial = isSuper || financeiro || role === 'diretoria';
-  const canViewRhSalary = isSuper || rh;
+  // Financeiro só com super_admin ou módulo financeiro explícito. Diretoria, clube, futebol, jurídico e RH não abrem isso sozinhos.
+  const canViewFinancial = isSuper || financeiro;
+  const canViewRhSalary = canViewFinancial;
   const canManageLegacy = canManage;
   const canReport = canView;
 
