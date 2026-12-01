@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { displayedVideoRect } from "@/lib/analysis-studio-completion";
 import { adjustLineEnd, adjustRect } from "@/lib/analysis-studio-083";
@@ -14,25 +15,47 @@ type Props = {
   value: TacticalVectorDocument;
   onChange: (doc: TacticalVectorDocument) => void;
   playback: TacticalVectorDocument | null;
+  toolbarHost?: HTMLElement | null;
 };
 
-export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChange, playback }: Props) {
+export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChange, playback, toolbarHost }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<"select" | "line" | "arrow" | "circle" | "rect" | "text">("select");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [box, setBox] = useState({ width: 0, height: 0, videoWidth: 0, videoHeight: 0 });
   const objects = active ? value.objects : playback?.objects ?? [];
 
-  const frame = useMemo(() => {
-    const host = hostRef.current?.getBoundingClientRect();
+  useEffect(() => {
+    const host = hostRef.current;
     const video = videoRef.current;
-    const box = host ? { width: host.width, height: host.height } : { width: 0, height: 0 };
+    if (!host) return;
+    const measure = () => {
+      const rect = host.getBoundingClientRect();
+      setBox({
+        width: rect.width,
+        height: rect.height,
+        videoWidth: video?.videoWidth || 0,
+        videoHeight: video?.videoHeight || 0,
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    video?.addEventListener("loadedmetadata", measure);
+    return () => {
+      observer.disconnect();
+      video?.removeEventListener("loadedmetadata", measure);
+    };
+  }, [videoRef, active, show]);
+
+  const frame = useMemo(() => {
     const source = {
-      width: video?.videoWidth || box.width || 16,
-      height: video?.videoHeight || box.height || 9,
+      width: box.videoWidth || box.width || 16,
+      height: box.videoHeight || box.height || 9,
     };
     return displayedVideoRect(box, source);
-  }, [videoRef, objects, active, show]);
+  }, [box]);
 
   if (!show && !active) return null;
 
@@ -91,23 +114,29 @@ export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChang
     if (created) onChange({ ...value, objects: [...value.objects, created] });
   }
 
+  const toolbar = active ? (
+    <div className="flex flex-wrap gap-1">
+      {(["select", "line", "arrow", "circle", "rect", "text"] as const).map((item) => (
+        <Button key={item} type="button" size="sm" variant={tool === item ? "default" : "outline"} onClick={() => setTool(item)}>
+          {item}
+        </Button>
+      ))}
+      <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Texto" className="h-8 w-24 rounded border border-[#344155] bg-[#243247] px-2 text-xs text-[#F1F5F9]" />
+    </div>
+  ) : null;
+
   return (
     <div ref={hostRef} className="pointer-events-none absolute inset-0">
-      {active ? (
-        <div className="pointer-events-auto absolute left-2 top-2 z-20 flex flex-wrap gap-1">
-          {(["select", "line", "arrow", "circle", "rect", "text"] as const).map((item) => (
-            <Button key={item} type="button" size="sm" variant={tool === item ? "default" : "outline"} onClick={() => setTool(item)}>
-              {item}
-            </Button>
-          ))}
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Texto" className="h-8 w-24 rounded bg-black/70 px-2 text-xs text-white" />
-        </div>
-      ) : null}
+      {toolbar && toolbarHost ? createPortal(toolbar, toolbarHost) : null}
       <svg
         className={active ? "pointer-events-auto absolute" : "absolute"}
         style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
         viewBox="0 0 1 1"
-        onPointerDown={onPointerDown}
+        preserveAspectRatio="none"
+        onPointerDown={(event) => {
+          if (active) event.currentTarget.setPointerCapture(event.pointerId);
+          onPointerDown(event);
+        }}
       >
         {objects.map((object) => {
           if (object.type === "line" || object.type === "arrow") {

@@ -28,9 +28,6 @@ type Props = {
   showZoneLabels?: boolean;
 };
 
-const ROW_LABELS = ["Último terço", "Zona central", "1ª zona"] as const;
-const COL_LABELS = ["Corredor esquerdo", "Corredor central", "Corredor direito"] as const;
-
 function zoneAt(row: number, col: number): AnalysisPitchZoneKey {
   const colKey = col === 0 ? "esq" : col === 1 ? "cent" : "dir";
   const rowKey = row === 0 ? "ultimo" : row === 1 ? "meio" : "primeira";
@@ -116,13 +113,6 @@ export function AnalysisPitchMap({
         );
       })}
 
-      <div className="pointer-events-none absolute -left-1 top-[6%] bottom-[6%] flex flex-col justify-between py-1 text-[8px] text-white/40">
-        {ROW_LABELS.map((l) => (
-          <span key={l} className="-rotate-90 whitespace-nowrap">
-            {l}
-          </span>
-        ))}
-      </div>
     </div>
   );
 }

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Eraser, Loader2, Pencil, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { clientToVideoNorm } from "@/lib/analysis-studio-082";
+import { displayedVideoRect } from "@/lib/analysis-studio-completion";
 import { cn } from "@/lib/utils";
 
 type Stroke = {
@@ -45,11 +47,21 @@ export function AnalysisVideoTelestrationCanvas({
     return () => window.removeEventListener("resize", syncCanvasSize);
   }, [syncCanvasSize]);
 
+  function contentBox(canvas: HTMLCanvasElement) {
+    const video = videoRef.current;
+    const source =
+      video && video.videoWidth > 0 && video.videoHeight > 0
+        ? { width: video.videoWidth, height: video.videoHeight }
+        : { width: canvas.width || 16, height: canvas.height || 9 };
+    return displayedVideoRect({ width: canvas.width, height: canvas.height }, source);
+  }
+
   function redraw(list: Stroke[]) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const content = contentBox(canvas);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     for (const s of list) {
       if (s.points.length < 2) continue;
@@ -57,9 +69,9 @@ export function AnalysisVideoTelestrationCanvas({
       ctx.lineWidth = s.width;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(s.points[0].x * canvas.width, s.points[0].y * canvas.height);
+      ctx.moveTo(content.x + s.points[0].x * content.width, content.y + s.points[0].y * content.height);
       for (let i = 1; i < s.points.length; i++) {
-        ctx.lineTo(s.points[i].x * canvas.width, s.points[i].y * canvas.height);
+        ctx.lineTo(content.x + s.points[i].x * content.width, content.y + s.points[i].y * content.height);
       }
       ctx.stroke();
     }
@@ -70,11 +82,15 @@ export function AnalysisVideoTelestrationCanvas({
   }, [strokes, current]);
 
   function pointerPos(e: React.PointerEvent<HTMLCanvasElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) / rect.width,
-      y: (e.clientY - rect.top) / rect.height,
-    };
+    const canvas = e.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const video = videoRef.current;
+    const source =
+      video && video.videoWidth > 0 && video.videoHeight > 0
+        ? { width: video.videoWidth, height: video.videoHeight }
+        : { width: rect.width || 16, height: rect.height || 9 };
+    const content = displayedVideoRect(rect, source);
+    return clientToVideoNorm({ x: e.clientX - rect.left, y: e.clientY - rect.top }, content);
   }
 
   return (
@@ -86,13 +102,17 @@ export function AnalysisVideoTelestrationCanvas({
       )}
       onPointerDown={(e) => {
         if (!toolActive) return;
+        const point = pointerPos(e);
+        if (!point) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         setDrawing(true);
-        setCurrent({ color: "#60a5fa", width: 3, points: [pointerPos(e)] });
+        setCurrent({ color: "#60a5fa", width: 3, points: [point] });
       }}
       onPointerMove={(e) => {
         if (!drawing || !current) return;
-        setCurrent({ ...current, points: [...current.points, pointerPos(e)] });
+        const point = pointerPos(e);
+        if (!point) return;
+        setCurrent({ ...current, points: [...current.points, point] });
       }}
       onPointerUp={() => {
         if (!current) return;

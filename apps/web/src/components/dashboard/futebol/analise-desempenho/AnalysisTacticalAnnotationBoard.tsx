@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { adjustLineEnd, adjustPolygonVertex, adjustRect } from "@/lib/analysis-studio-083";
+import { clientToSvgNorm, redoDocument, undoDocument, vx, vy } from "@/lib/analysis-studio-pointer";
 import { cn } from "@/lib/utils";
 import {
   emptyTacticalDocument,
@@ -19,7 +20,6 @@ import {
   type TacticalVectorDocument,
   type TacticalVectorObject,
   uid,
-  normalizeCoord,
 } from "@/lib/analysis-tactical-vector";
 
 type Props = {
@@ -83,12 +83,9 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
 
   const toNorm = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
-    if (!svg) return { x: 0.5, y: 0.5 };
+    if (!svg) return null;
     const rect = svg.getBoundingClientRect();
-    return {
-      x: normalizeCoord((clientX - rect.left) / rect.width),
-      y: normalizeCoord((clientY - rect.top) / rect.height),
-    };
+    return clientToSvgNorm({ clientX, clientY, rect });
   }, []);
 
   const commit = useCallback(
@@ -101,19 +98,19 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   );
 
   const undo = () => {
-    const prev = history[history.length - 1];
-    if (!prev) return;
-    setRedoStack((r) => [...r, value]);
-    setHistory((h) => h.slice(0, -1));
-    onChange(prev);
+    const undone = undoDocument(history, value, redoStack);
+    if (!undone) return;
+    setRedoStack(undone.redo);
+    setHistory(undone.history);
+    onChange(undone.current);
   };
 
   const redo = () => {
-    const next = redoStack[redoStack.length - 1];
-    if (!next) return;
-    setHistory((h) => [...h, value]);
-    setRedoStack((r) => r.slice(0, -1));
-    onChange(next);
+    const redone = redoDocument(history, value, redoStack);
+    if (!redone) return;
+    setHistory(redone.history);
+    setRedoStack(redone.redo);
+    onChange(redone.current);
   };
 
   const addObject = (obj: TacticalVectorObject) => {
@@ -129,6 +126,8 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (readOnly) return;
     const p = toNorm(e.clientX, e.clientY);
+    if (!p) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     if (tool === "select") {
       if (selectedId) setDrag({ id: selectedId, x: p.x, y: p.y });
       return;
@@ -218,6 +217,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const p = toNorm(e.clientX, e.clientY);
+    if (!p) return;
     if (handleDrag) {
       onChange({
         ...value,
@@ -265,7 +265,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
   const renderObject = (o: TacticalVectorObject) => {
     const sel = selectedId === o.id;
     if (o.type === "freehand") {
-      const d = o.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x * 100} ${pt.y * 100}`).join(" ");
+      const d = o.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${vx(pt.x)} ${vy(pt.y)}`).join(" ");
       return (
         <path
           key={o.id}
@@ -282,12 +282,12 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       const dashed = o.type === "dashedLine" || o.type === "dashedArrow";
       const arrow = o.type === "arrow" || o.type === "curvedArrow" || o.type === "dashedArrow";
         if (o.type === "curvedArrow") {
-        const mx = (o.cx ?? (o.x1 + o.x2) / 2) * 100;
-        const my = (o.cy ?? (o.y1 + o.y2) / 2 - 0.06) * 100;
+        const mx = vx(o.cx ?? (o.x1 + o.x2) / 2);
+        const my = vy(o.cy ?? (o.y1 + o.y2) / 2 - 0.06);
         return (
           <path
             key={o.id}
-            d={`M ${o.x1 * 100} ${o.y1 * 100} Q ${mx} ${my} ${o.x2 * 100} ${o.y2 * 100}`}
+            d={`M ${vx(o.x1)} ${vy(o.y1)} Q ${mx} ${my} ${vx(o.x2)} ${vy(o.y2)}`}
             fill="none"
             stroke={o.color}
             strokeWidth={o.strokeWidth}
@@ -299,10 +299,10 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       return (
         <line
           key={o.id}
-          x1={o.x1 * 100}
-          y1={o.y1 * 100}
-          x2={o.x2 * 100}
-          y2={o.y2 * 100}
+          x1={vx(o.x1)}
+          y1={vy(o.y1)}
+          x2={vx(o.x2)}
+          y2={vy(o.y2)}
           stroke={o.color}
           strokeWidth={o.strokeWidth}
           strokeDasharray={dashed ? "2 1.2" : undefined}
@@ -315,10 +315,10 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       return (
         <ellipse
           key={o.id}
-          cx={o.cx * 100}
-          cy={o.cy * 100}
-          rx={o.rx * 100}
-          ry={o.ry * 100}
+          cx={vx(o.cx)}
+          cy={vy(o.cy)}
+          rx={vx(o.rx)}
+          ry={vy(o.ry)}
           fill={o.fill ?? "none"}
           fillOpacity={o.opacity ?? 0.25}
           stroke={o.color}
@@ -330,10 +330,10 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       return (
         <rect
           key={o.id}
-          x={o.x * 100}
-          y={o.y * 100}
-          width={o.w * 100}
-          height={o.h * 100}
+          x={vx(o.x)}
+          y={vy(o.y)}
+          width={vx(o.w)}
+          height={vy(o.h)}
           fill={o.fill ?? o.color}
           fillOpacity={o.opacity ?? 0.2}
           stroke={o.color}
@@ -342,7 +342,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       );
     }
     if (o.type === "polygon") {
-      const d = o.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x * 100} ${pt.y * 100}`).join(" ");
+      const d = o.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${vx(pt.x)} ${vy(pt.y)}`).join(" ");
       return (
         <path
           key={o.id}
@@ -357,8 +357,8 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
     if (o.type === "marker") {
       return (
         <g key={o.id} onClick={() => setSelectedId(o.id)}>
-          <circle cx={o.x * 100} cy={o.y * 100} r={2.4} fill={o.color} />
-          <text x={o.x * 100} y={o.y * 100 + 0.8} textAnchor="middle" fontSize={2} fill="#111">
+          <circle cx={vx(o.x)} cy={vy(o.y)} r={2.4} fill={o.color} />
+          <text x={vx(o.x)} y={vy(o.y) + 0.8} textAnchor="middle" fontSize={2} fill="#111">
             {o.n}
           </text>
         </g>
@@ -368,30 +368,30 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       return (
         <g key={o.id} onClick={() => setSelectedId(o.id)} className="cursor-pointer">
           <circle
-            cx={o.x * 100}
-            cy={o.y * 100}
+            cx={vx(o.x)}
+            cy={vy(o.y)}
             r={3.2}
             fill={o.type === "playerOur" ? "#22c55e" : "#ef4444"}
             stroke="#fff"
             strokeWidth={0.4}
           />
-          <text x={o.x * 100} y={o.y * 100 + 1} textAnchor="middle" fontSize={2.2} fill="#fff">
+          <text x={vx(o.x)} y={vy(o.y) + 1} textAnchor="middle" fontSize={2.2} fill="#fff">
             {o.number ?? "•"}
           </text>
         </g>
       );
     }
     if (o.type === "ball") {
-      return <circle key={o.id} cx={o.x * 100} cy={o.y * 100} r={1.8} fill={o.color ?? "#fff"} />;
+      return <circle key={o.id} cx={vx(o.x)} cy={vy(o.y)} r={1.8} fill={o.color ?? "#fff"} />;
     }
     if (o.type === "zone") {
       return (
         <rect
           key={o.id}
-          x={o.x * 100}
-          y={o.y * 100}
-          width={o.w * 100}
-          height={o.h * 100}
+          x={vx(o.x)}
+          y={vy(o.y)}
+          width={vx(o.w)}
+          height={vy(o.h)}
           fill={o.color}
           fillOpacity={o.opacity ?? 0.35}
           stroke={o.color}
@@ -400,7 +400,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
     }
     if (o.type === "text") {
       return (
-        <text key={o.id} x={o.x * 100} y={o.y * 100} fill={o.color} fontSize={o.fontSize ?? 2.5}>
+        <text key={o.id} x={vx(o.x)} y={vy(o.y)} fill={o.color} fontSize={o.fontSize ?? 2.5}>
           {o.text}
         </text>
       );
@@ -410,7 +410,7 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
 
   const liveStroke = useMemo(() => {
     if (freehand.length < 2) return null;
-    const d = freehand.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x * 100} ${pt.y * 100}`).join(" ");
+    const d = freehand.map((pt, i) => `${i === 0 ? "M" : "L"} ${vx(pt.x)} ${vy(pt.y)}`).join(" ");
     return <path d={d} fill="none" stroke={color} strokeWidth={3} />;
   }, [freehand, color]);
 
@@ -499,10 +499,12 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
       <svg
         ref={svgRef}
         viewBox="0 0 100 68"
-        className="w-full rounded-md border border-emerald-900/60 bg-emerald-950/50 touch-none"
+        preserveAspectRatio="xMidYMid meet"
+        className="aspect-[100/68] h-auto w-full touch-none rounded-md border border-emerald-900/60 bg-emerald-950/50"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
       >
         <defs>
           <marker id="arrow" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto">
@@ -531,8 +533,8 @@ export function AnalysisTacticalAnnotationBoard({ value, onChange, readOnly, cla
           return dots.map((dot) => (
             <circle
               key={`${object.id}-${dot.handle}`}
-              cx={dot.x * 100}
-              cy={dot.y * 100}
+              cx={vx(dot.x)}
+              cy={vy(dot.y)}
               r={1.4}
               fill="#fff"
               onPointerDown={(event) => {

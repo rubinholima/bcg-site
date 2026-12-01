@@ -61,6 +61,7 @@ import {
   serializeStudioLayout,
   STUDIO_LAYOUT_STORAGE_KEY,
   switchStudioMode,
+  workspaceGridColumns,
   type StudioLayout,
   type StudioMode,
 } from "@/lib/analysis-studio-layout";
@@ -162,6 +163,9 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [queueTick, setQueueTick] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [studioLayout, setStudioLayout] = useState<StudioLayout>(DEFAULT_STUDIO_LAYOUT);
+  const [narrowWorkspace, setNarrowWorkspace] = useState(false);
+  const [videoToolbarHost, setVideoToolbarHost] = useState<HTMLDivElement | null>(null);
+  const layoutSaveSkips = useRef(2);
   const [eventFilter, setEventFilter] = useState<EventFilter>({});
   const [drawingDoc, setDrawingDoc] = useState<TacticalVectorDocument>(emptyTacticalDocument());
   const [savedDrawings, setSavedDrawings] = useState<Array<{ startMs: number; endMs: number | null; vectorJson: TacticalVectorDocument | null }>>([]);
@@ -232,8 +236,22 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }, []);
 
   useEffect(() => {
+    if (layoutSaveSkips.current > 0) {
+      layoutSaveSkips.current -= 1;
+      return;
+    }
     window.localStorage.setItem(STUDIO_LAYOUT_STORAGE_KEY, serializeStudioLayout(studioLayout));
   }, [studioLayout]);
+
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setNarrowWorkspace(el.clientWidth < 1100);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const unsub = analysisEventQueue.subscribe(() => setQueueTick((n) => n + 1));
@@ -550,7 +568,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     const origin = studioLayout;
     const move = (ev: PointerEvent) => {
       const delta = (edge === "timeline" || edge === "quadRow" ? ev.clientY : ev.clientX) - start;
-      setStudioLayout(dragStudioDivider(origin, edge, delta, { width: window.innerWidth, height: window.innerHeight }));
+      const box = workspaceRef.current?.getBoundingClientRect();
+      setStudioLayout(dragStudioDivider(origin, edge, delta, {
+        width: box?.width || window.innerWidth,
+        height: box?.height || window.innerHeight,
+      }));
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -667,54 +689,38 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     <div
       ref={workspaceRef}
       className={cn(
-        "flex h-[calc(100dvh-6.5rem)] min-h-0 flex-col overflow-hidden bg-[#0b1220]",
-        expanded && "fixed inset-0 z-50 h-dvh bg-[#0b1220] p-2",
+        "flex h-[calc(100dvh-6.5rem)] min-h-0 flex-col gap-2 overflow-hidden bg-[#0C1220] p-3 text-[#F1F5F9]",
+        expanded && "fixed inset-0 z-50 h-dvh",
       )}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{detail?.session.title}</p>
-          <p className="text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-3 rounded-md bg-[#1C2637] px-3 py-2">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold tracking-wide">ANALYSIS STUDIO</p>
+          <p className="truncate text-[11px] text-[#94A3B8]">
+            {detail?.session.title || "Sessão"}
+            {" · "}
+            {mode === "live" ? "Ao vivo" : "Revisão"}
+            {" · "}
+            {detail?.session.status || "—"}
+            {" · "}
             {PERIOD_LABELS[clock?.period ?? "1T"] ?? clock?.period} · {clock?.display ?? "0:00"}
             {pendingCount > 0 ? ` · ${pendingCount} pendente(s)` : ""}
-            {possession?.ourPossessionPct != null
-              ? ` · Posse ${possession.ourPossessionPct}%`
-              : ""}
+            {possession?.ourPossessionPct != null ? ` · Posse ${possession.ourPossessionPct}%` : ""}
           </p>
           {activePossession ? (
-            <p className="text-xs font-medium text-violet-300">
+            <p className="truncate text-[11px] text-[#94A3B8]">
               Estado: {activePossession.label}
-              {activePossession.elapsedSec != null
-                ? ` · ${formatClockDisplay(activePossession.elapsedSec)}`
-                : ""}
+              {activePossession.elapsedSec != null ? ` · ${formatClockDisplay(activePossession.elapsedSec)}` : ""}
             </p>
           ) : null}
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={toggleExpanded}>
+        <Button type="button" size="sm" variant="outline" className="shrink-0 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={toggleExpanded}>
           {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           {expanded ? "Sair" : "Expandir"}
         </Button>
-        {mode === "live" ? (
-          <>
-            {!clock?.running ? (
-              <Button size="sm" type="button" onClick={() => void clockCmd({ action: clock?.clockSeconds ? "resume" : "start" })}>
-                <Play className="mr-1 h-4 w-4" />
-                {clock?.clockSeconds ? "Retomar" : "Iniciar"}
-              </Button>
-            ) : (
-              <Button size="sm" variant="secondary" type="button" onClick={() => void clockCmd({ action: "pause" })}>
-                <Pause className="mr-1 h-4 w-4" />
-                Pausar
-              </Button>
-            )}
-            <Button size="sm" variant="outline" type="button" onClick={() => setResetOpen(true)}>
-              <RotateCcw className="h-4 w-4" />
-            </Button>
-          </>
-        ) : null}
       </div>
 
-<div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/10 px-2 py-1">
+      <div className="flex shrink-0 gap-1">
         {(
           [
             ["compact", "Tagueamento"],
@@ -722,32 +728,28 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
             ["drawing", "Desenho"],
             ["stats", "Estatísticas"],
           ] as Array<[StudioMode, string]>
-        ).map(([id, label]) => (
-          <Button
-            key={id}
-            type="button"
-            size="sm"
-            variant={studioLayout.mode === id ? "default" : "ghost"}
-            onClick={() => setStudioLayout((current) => switchStudioMode(current, id))}
-          >
-            {label}
-          </Button>
-        ))}
-        {(["1T", "INT", "2T", "PR"] as const).map((p) => (
-          <Button
-            key={p}
-            size="sm"
-            variant={clock?.period === p ? "secondary" : "outline"}
-            type="button"
-            onClick={() => void clockCmd({ action: "set_period", period: p })}
-          >
-            {PERIOD_LABELS[p]}
-          </Button>
-        ))}
-        <Button
+        ).map(([id, label]) => {
+          const active = studioLayout.mode === id && studioLayout.maximized !== "video";
+          return (
+            <button
+              key={id}
+              type="button"
+              className={cn(
+                "h-9 flex-1 rounded-md px-2 text-sm font-medium",
+                active ? "bg-[#E2E8F0] text-[#111827]" : "bg-[#243247] text-[#F1F5F9]",
+              )}
+              onClick={() => setStudioLayout((current) => switchStudioMode(current, id))}
+            >
+              {label}
+            </button>
+          );
+        })}
+        <button
           type="button"
-          size="sm"
-          variant="outline"
+          className={cn(
+            "h-9 flex-1 rounded-md px-2 text-sm font-medium",
+            studioLayout.maximized === "video" ? "bg-[#E2E8F0] text-[#111827]" : "bg-[#243247] text-[#F1F5F9]",
+          )}
           onClick={() =>
             setStudioLayout((current) => ({
               ...current,
@@ -756,11 +758,46 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           }
         >
           Vídeo
-        </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "timeline"))}>Timeline</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout(DEFAULT_STUDIO_LAYOUT)}>
-            Layout padrão
+        </button>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-1">
+        {(["1T", "INT", "2T", "PR"] as const).map((p) => (
+          <Button
+            key={p}
+            size="sm"
+            variant={clock?.period === p ? "secondary" : "outline"}
+            type="button"
+            className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]"
+            onClick={() => void clockCmd({ action: "set_period", period: p })}
+          >
+            {PERIOD_LABELS[p]}
           </Button>
+        ))}
+        <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "timeline"))}>
+          Timeline
+        </Button>
+        <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setStudioLayout(DEFAULT_STUDIO_LAYOUT)}>
+          Layout padrão
+        </Button>
+        {mode === "live" ? (
+          <>
+            {!clock?.running ? (
+              <Button size="sm" type="button" className="h-8" onClick={() => void clockCmd({ action: clock?.clockSeconds ? "resume" : "start" })}>
+                <Play className="mr-1 h-4 w-4" />
+                {clock?.clockSeconds ? "Retomar" : "Iniciar"}
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" type="button" className="h-8" onClick={() => void clockCmd({ action: "pause" })}>
+                <Pause className="mr-1 h-4 w-4" />
+                Pausar
+              </Button>
+            )}
+            <Button size="sm" variant="outline" type="button" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setResetOpen(true)}>
+              <RotateCcw className="h-4 w-4" />
+            </Button>
+          </>
+        ) : null}
       </div>
 
       {pendingCapture ? (
@@ -782,20 +819,23 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
       ) : null}
 
       <div
-        className="grid min-h-0 flex-1"
+        className="grid min-h-0 min-w-0 flex-1 gap-0"
         style={{
-          gridTemplateColumns:
+          gridTemplateColumns: workspaceGridColumns(studioLayout, narrowWorkspace),
+          gridTemplateRows:
             studioLayout.maximized === "video"
               ? "minmax(0,1fr)"
-              : `${studioLayout.collapsedLeft ? 36 : studioLayout.leftWidth}px 6px minmax(0,1fr) 6px ${studioLayout.collapsedRight ? 36 : studioLayout.rightWidth}px`,
-          gridTemplateRows:
-            studioLayout.collapsedTimeline || studioLayout.maximized === "video"
-              ? "minmax(0,1fr)"
-              : `minmax(0,1fr) 6px ${studioLayout.timelineHeight}px`,
+              : narrowWorkspace
+                ? studioLayout.collapsedTimeline
+                  ? "minmax(240px, auto) minmax(280px, 46vh) minmax(220px, auto)"
+                  : "minmax(240px, auto) minmax(280px, 46vh) minmax(220px, auto) 8px minmax(120px, 28vh)"
+                : studioLayout.collapsedTimeline
+                  ? "minmax(0,1fr)"
+                  : `minmax(0,1fr) 8px ${studioLayout.timelineHeight}px`,
         }}
       >
         {studioLayout.maximized !== "video" ? (
-          <aside className="min-h-0 overflow-hidden border-r border-white/10">
+          <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[#151E2D]">
             {studioLayout.mode === "stats" ? (
               <AnalysisStudioTools
                 tenantId={tenantId}
@@ -825,9 +865,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 metrics={metrics}
               />
             ) : studioLayout.mode === "drawing" ? (
-              <div className="h-full space-y-2 overflow-y-auto p-2">
-                <p className="text-xs font-semibold uppercase text-muted-foreground">Desenho</p>
-                <p className="text-xs text-muted-foreground">O traço fica sobre o quadro do vídeo e não altera o arquivo.</p>
+              <div className="h-full min-h-0 space-y-2 overflow-y-auto p-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#94A3B8]">Desenho</p>
                 <AnalysisTacticalAnnotationBoard value={drawingDoc} onChange={setDrawingDoc} />
                 <Button
                   type="button"
@@ -859,20 +898,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 ) : null}
               </div>
             ) : (
-              <div
-                className="grid h-full min-h-0"
-                style={{
-                  gridTemplateColumns: `${studioLayout.quadCol}fr 6px ${1 - studioLayout.quadCol}fr`,
-                  gridTemplateRows: `${studioLayout.quadRow}fr 6px ${1 - studioLayout.quadRow}fr`,
-                  gridTemplateAreas: '"tags vdiv labels" "hdiv hdiv hdiv" "players vdiv pitch"',
-                }}
-              >
-                <div className="cursor-col-resize bg-white/15" style={{ gridArea: "vdiv" }} onPointerDown={(e) => startDrag("quadCol", e)} />
-                <div className="cursor-row-resize bg-white/15" style={{ gridArea: "hdiv" }} onPointerDown={(e) => startDrag("quadRow", e)} />
-                <section className="min-h-0 overflow-y-auto border-white/10 p-2" style={{ gridArea: "tags" }}>
-                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "tags"))}>Tags</button>
+              <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2.5">
+                <section className="min-h-0 flex-1 overflow-y-auto">
+                  <button type="button" className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#94A3B8]" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "tags"))}>Tags / etiquetas</button>
                   {studioLayout.collapsedPanels.tags ? null : (
-                  <div className={cn("grid gap-1", studioLayout.mode === "codeboard" ? "grid-cols-1" : "grid-cols-2")}>
+                  <div className={cn("grid gap-1.5", studioLayout.mode === "codeboard" ? "grid-cols-1" : "grid-cols-2")}>
                     {tagsByGroup.flatMap(([, tags]) => tags).map((tag) => (
                       <Button
                         key={tag.id}
@@ -880,7 +910,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                         size="sm"
                         variant="outline"
                         className={cn(
-                          "h-auto justify-start text-left text-xs",
+                          "h-auto justify-start border-[#344155] bg-[#24364A] text-left text-xs text-[#F1F5F9]",
                           studioLayout.mode === "codeboard" && "min-h-14 text-sm",
                           tag.icon === "size:lg" && "min-h-16",
                           tag.icon === "size:sm" && "min-h-8",
@@ -903,11 +933,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                     ))}
                   </div>
                   )}
-                </section>
-                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "labels" }}>
-                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "labels"))}>Etiquetas</button>
                   {studioLayout.collapsedPanels.labels ? null : (
-                  <div className="flex flex-wrap gap-1">
+                  <div className="mt-2 flex flex-wrap gap-1 border-t border-[#344155] pt-2">
                     {(detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((label) => !label.archived).map((label) => {
                       const catalog = (detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((item) => !item.archived);
                       const active = splitLabels(selectedQualifier).includes(label.name);
@@ -925,32 +952,35 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                   </div>
                   )}
                 </section>
-                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "players" }}>
-                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "players"))}>Jogadores</button>
+                <section className="min-h-0 flex-1 overflow-hidden border-t border-[#344155] pt-2">
+                  <button type="button" className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#94A3B8]" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "players"))}>Atletas</button>
                   {studioLayout.collapsedPanels.players ? null : (
-                  <div>
+                  <div className="flex h-[calc(100%-1.25rem)] min-h-0 flex-col">
                     <div className="mb-1 flex gap-1">
-                      <Button type="button" size="sm" variant={teamSide === "proprio" ? "default" : "outline"} onClick={() => setTeamSide("proprio")}>Nosso</Button>
-                      <Button type="button" size="sm" variant={teamSide === "adversario" ? "default" : "outline"} onClick={() => setTeamSide("adversario")}>Adv.</Button>
+                      <Button type="button" size="sm" variant={teamSide === "proprio" ? "default" : "outline"} className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setTeamSide("proprio")}>Nosso</Button>
+                      <Button type="button" size="sm" variant={teamSide === "adversario" ? "default" : "outline"} className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setTeamSide("adversario")}>Adv.</Button>
                     </div>
-                    <Input value={teamSide === "proprio" ? playerSearch : opponentSearch} onChange={(e) => (teamSide === "proprio" ? setPlayerSearch(e.target.value) : setOpponentSearch(e.target.value))} placeholder="Buscar" className="mb-1 h-8 text-foreground" />
-                    <div className="space-y-1">
+                    <Input value={teamSide === "proprio" ? playerSearch : opponentSearch} onChange={(e) => (teamSide === "proprio" ? setPlayerSearch(e.target.value) : setOpponentSearch(e.target.value))} placeholder="Buscar atleta..." className="mb-1 h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" />
+                    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
                       {(teamSide === "proprio" ? filteredRoster : filteredOpponent).map((p) => (
                         <button
                           key={p.id}
                           type="button"
-                          className={cn("block w-full rounded px-1 py-1 text-left text-xs", (teamSide === "proprio" ? selectedPlayerId : selectedOpponentPlayerId) === p.id && "bg-primary/20")}
+                          title={p.name}
+                          className={cn("block w-full truncate rounded px-2 py-1.5 text-left text-xs", (teamSide === "proprio" ? selectedPlayerId : selectedOpponentPlayerId) === p.id ? "bg-[#E2E8F0] text-[#111827]" : "bg-[#243247] text-[#F1F5F9]")}
                           onClick={() => (teamSide === "proprio" ? setSelectedPlayerId(p.id) : setSelectedOpponentPlayerId(p.id))}
                         >
-                          <span className="font-bold text-amber-300">{p.jerseyNumber ?? "—"}</span> {p.name}
+                          <span className="font-semibold">{p.jerseyNumber ?? "—"}</span> {p.name}
                         </button>
                       ))}
                     </div>
                   </div>
                   )}
                 </section>
-                <section className="min-h-0 overflow-y-auto p-2" style={{ gridArea: "pitch" }}>
-                  <button type="button" className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "pitch"))}>Campo</button>
+                <section className="shrink-0">
+                  <button type="button" className="w-full rounded-md bg-[#183D31] px-3 py-2 text-sm font-medium text-[#F1F5F9]" onClick={() => setStudioLayout((current) => toggleStudioPanel(current, "pitch"))}>
+                    Localização no campo
+                  </button>
                   {studioLayout.collapsedPanels.pitch ? null : (
                   <AnalysisPitchMap
                     className="max-w-none w-full"
@@ -977,11 +1007,13 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
             )}
           </aside>
         ) : null}
-        {studioLayout.maximized !== "video" ? (
-          <div className="cursor-col-resize bg-white/15" onPointerDown={(e) => startDrag("left", e)} />
+        {studioLayout.maximized !== "video" && !narrowWorkspace ? (
+          <div className="cursor-col-resize rounded-sm bg-[#243247]" onPointerDown={(e) => startDrag("left", e)} />
         ) : null}
 
-        <section className="relative min-h-0 min-w-0 bg-black">
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-black">
+          <div ref={setVideoToolbarHost} className="shrink-0 empty:hidden" />
+          <div className="relative min-h-0 flex-1">
           {youtubeVideoId ? (
             <div ref={youtubeContainerRef} className="h-full w-full" />
           ) : streamPath ? (
@@ -990,7 +1022,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
               <video
                 ref={videoRef}
                 src={streamPath}
-                className="h-full w-full"
+                className="h-full w-full object-contain"
                 onTimeUpdate={(e) => {
                   const ms = Math.round(e.currentTarget.currentTime * 1000);
                   setVideoTimeMs(ms);
@@ -1010,71 +1042,78 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 active={studioLayout.mode === "drawing"}
                 show={showDrawings}
                 videoRef={videoRef}
+                toolbarHost={videoToolbarHost}
                 value={drawingDoc}
                 onChange={setDrawingDoc}
                 playback={showDrawings ? savedDrawings.find((item) => videoTimeMs >= item.startMs && videoTimeMs <= (item.endMs ?? item.startMs + 4000))?.vectorJson ?? null : null}
               />
             </>
           ) : (
-            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
-              Sem vídeo nesta sessão. O relógio da partida continua valendo para o tagueamento.
+            <div className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center">
+              <p className="text-sm tracking-wide text-[#F1F5F9]">ÁREA DE VÍDEO</p>
+              <p className="text-xs text-[#94A3B8]">Nenhum vídeo vinculado à sessão.</p>
             </div>
           )}
-          <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
-            <Button type="button" size="sm" variant="secondary" onClick={togglePlayPause}>Play</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => { queueRef.current = null; clipEndRef.current = null; }}>Contínuo</Button>
-            <Button type="button" size="sm" variant="outline" onClick={previousClip}>Anterior</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => advanceClip(() => videoRef.current?.pause())}>Próximo</Button>
-            <Button type="button" size="sm" variant="outline" onClick={freezeSelected}>Congelar quadro</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => selectedEventId && playEventClip(selectedEventId)}>Repetir</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => setShowDrawings((value) => !value)}>{showDrawings ? "Ocultar desenho" : "Ver desenho"}</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
-            <span className="rounded bg-black/70 px-2 py-1 text-xs text-white">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
-            {youtubeVideoId ? <span className="rounded bg-black/70 px-2 py-1 text-[10px] text-amber-100">O corte do YouTube segue o tempo do player.</span> : null}
+          </div>
+          <div className="flex shrink-0 flex-col gap-1 border-t border-[#344155] bg-[#151E2D] p-2">
+            <div className="flex flex-wrap items-center justify-center gap-1">
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={previousClip}>Anterior</Button>
+              <Button type="button" size="sm" variant="secondary" className="h-8" onClick={togglePlayPause}><Play className="h-4 w-4" /></Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => advanceClip(() => videoRef.current?.pause())}>Próximo</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-1">
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { queueRef.current = null; clipEndRef.current = null; }}>Contínuo</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => selectedEventId && playEventClip(selectedEventId)}>Repetir</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={freezeSelected}>Congelar quadro</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setShowDrawings((value) => !value)}>{showDrawings ? "Ocultar desenho" : "Ver desenho"}</Button>
+              <span className="rounded bg-black px-2 py-1 text-xs text-[#F1F5F9]">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
+              {youtubeVideoId ? <span className="rounded bg-black px-2 py-1 text-[10px] text-amber-100">O corte do YouTube segue o tempo do player.</span> : null}
+            </div>
           </div>
         </section>
 
-        {studioLayout.maximized !== "video" ? (
-          <div className="cursor-col-resize bg-white/15" onPointerDown={(e) => startDrag("right", e)} />
+        {studioLayout.maximized !== "video" && !narrowWorkspace ? (
+          <div className="cursor-col-resize rounded-sm bg-[#243247]" onPointerDown={(e) => startDrag("right", e)} />
         ) : null}
         {studioLayout.maximized !== "video" ? (
-          <aside className="min-h-0 overflow-y-auto border-l border-white/10 p-2">
-            <p className="mb-2 text-[10px] font-semibold uppercase text-muted-foreground">Eventos / clipes</p>
-            <div className="mb-2 flex gap-1">
-              {["", "certo", "errado"].map((outcome) => (
-                <Button key={outcome || "todos"} type="button" size="sm" variant={listOutcome === outcome ? "default" : "outline"} onClick={() => setListOutcome(outcome)}>
-                  {outcome ? labelOutcome(outcome) : "Todos"}
-                </Button>
-              ))}
-            </div>
-            <Input value={eventFilter.text ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, text: e.target.value }))} placeholder="Buscar evento" className="mb-2 h-8 text-foreground" />
-            <div className="mb-2 grid grid-cols-2 gap-1">
-              <select value={eventFilter.tagId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, tagId: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+          <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-[#151E2D] p-2.5">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#94A3B8]">Eventos / clipes</p>
+            <Input value={eventFilter.text ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, text: e.target.value }))} placeholder="Buscar evento..." className="mb-2 h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" />
+            <div className="mb-2 flex flex-col gap-1">
+              <select value={eventFilter.tagId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, tagId: e.target.value }))} className="h-8 w-full rounded border border-[#344155] bg-[#243247] px-2 text-sm text-[#F1F5F9]">
                 <option value="">Tag</option>
                 {(detail?.tags ?? []).map((tag) => <option key={tag.id} value={tag.id}>{tag.label}</option>)}
               </select>
-              <select value={eventFilter.playerId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, playerId: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+              <select value={eventFilter.playerId ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, playerId: e.target.value }))} className="h-8 w-full rounded border border-[#344155] bg-[#243247] px-2 text-sm text-[#F1F5F9]">
                 <option value="">Atleta</option>
                 {roster.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}
               </select>
-              <select value={eventFilter.period ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, period: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+              <select value={eventFilter.period ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, period: e.target.value }))} className="h-8 w-full rounded border border-[#344155] bg-[#243247] px-2 text-sm text-[#F1F5F9]">
                 <option value="">Período</option>
                 <option value="1T">1º tempo</option>
                 <option value="2T">2º tempo</option>
               </select>
-              <select value={eventFilter.kind ?? "all"} onChange={(e) => setEventFilter((current) => ({ ...current, kind: e.target.value as EventFilter["kind"] }))} className="h-8 rounded bg-background text-foreground">
+              <select value={eventFilter.kind ?? "all"} onChange={(e) => setEventFilter((current) => ({ ...current, kind: e.target.value as EventFilter["kind"] }))} className="h-8 w-full rounded border border-[#344155] bg-[#243247] px-2 text-sm text-[#F1F5F9]">
                 <option value="all">Tipo</option>
                 <option value="shot">Finalização</option>
                 <option value="cross">Cruzamento</option>
                 <option value="pass">Passe</option>
               </select>
-              <select value={eventFilter.qualifier ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, qualifier: e.target.value }))} className="h-8 rounded bg-background text-foreground">
+              <select value={eventFilter.qualifier ?? ""} onChange={(e) => setEventFilter((current) => ({ ...current, qualifier: e.target.value }))} className="h-8 w-full rounded border border-[#344155] bg-[#243247] px-2 text-sm text-[#F1F5F9]">
                 <option value="">Etiqueta</option>
                 {Array.from(new Set((detail?.tags ?? []).flatMap((tag) => readLabels(tag.qualifiers)).filter((label) => !label.archived).map((label) => label.name))).map((name) => (
                   <option key={name} value={name}>{name}</option>
                 ))}
               </select>
+              <div className="flex gap-1">
+                {["", "certo", "errado"].map((outcome) => (
+                  <Button key={outcome || "todos"} type="button" size="sm" variant={listOutcome === outcome ? "default" : "outline"} className="h-8 flex-1 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setListOutcome(outcome)}>
+                    {outcome ? labelOutcome(outcome) : "Todos"}
+                  </Button>
+                ))}
+              </div>
             </div>
             {clipDraft ? (
               <div className="mb-2 space-y-1">
@@ -1089,6 +1128,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 {clipMessage ? <p className="text-[10px] text-amber-200">{clipMessage}</p> : null}
               </div>
             ) : null}
+            <div className="min-h-0 flex-1 overflow-y-auto">
             {tagsByGroup.map(([group, tags]) => {
               const rows = filterStudioEvents(
                 events.map((ev) => ({
@@ -1123,23 +1163,26 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 </div>
               );
             })}
+            </div>
           </aside>
         ) : null}
 
         {!studioLayout.collapsedTimeline && studioLayout.maximized !== "video" ? (
-          <div className="col-span-5 cursor-row-resize bg-white/15" onPointerDown={(e) => startDrag("timeline", e)} />
+          <div className="col-span-full cursor-row-resize rounded-sm bg-[#243247]" onPointerDown={(e) => startDrag("timeline", e)} />
         ) : null}
         {!studioLayout.collapsedTimeline && studioLayout.maximized !== "video" ? (
-          <div className="col-span-5 min-h-0 overflow-x-auto border-t border-white/10 bg-[#0b1220] p-2">
-            <div className="mb-1 flex gap-1">
-              <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.max(1, current.timelineZoom - 0.5) }))}>−</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.min(4, current.timelineZoom + 0.5) }))}>+</Button>
+          <div className="col-span-full min-h-0 overflow-auto rounded-md bg-[#151E2D] p-2.5">
+            <div className="mb-1 flex items-center gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#94A3B8]">Timeline</p>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-[#F1F5F9]" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.max(1, current.timelineZoom - 0.5) }))}>−</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-[#F1F5F9]" onClick={() => setStudioLayout((current) => ({ ...current, timelineZoom: Math.min(4, current.timelineZoom + 0.5) }))}>+</Button>
             </div>
             {tagsByGroup.slice(0, 6).map(([group, tags]) => {
               const span = Math.max(activeVideo?.durationMs ?? 0, videoTimeMs, 1) / studioLayout.timelineZoom;
               return (
-                <div key={group} className="relative mb-1 h-6">
-                  <span className="absolute left-0 z-10 w-24 truncate bg-[#0b1220] pr-1 text-[10px] text-muted-foreground">{group}</span>
+                <div key={group} className="mb-1 grid h-6 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2">
+                  <span className="truncate text-[10px] text-[#94A3B8]">{group}</span>
+                  <div className="relative h-full overflow-hidden rounded bg-[#243247]">
                   {filterStudioEvents(
                     events.map((ev) => ({
                       id: ev.id,
@@ -1156,8 +1199,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                     const selected = selectedEventId === ev.id && clipDraft?.eventId === ev.id;
                     const start = selected ? Number(clipDraft?.startSec ?? 0) * 1000 : ev.startMs;
                     const end = selected ? Number(clipDraft?.endSec ?? 0) * 1000 : ev.startMs;
-                    const left = `calc(6rem + ${(start / span) * 70}%)`;
-                    const width = selected ? `max(8px, ${(Math.max(end - start, 1) / span) * 70}%)` : "2.5rem";
+                    const left = `${(start / span) * 100}%`;
+                    const width = selected ? `max(8px, ${(Math.max(end - start, 1) / span) * 100}%)` : "2.5rem";
                     return (
                     <button
                       key={ev.id}
@@ -1179,7 +1222,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                             const track = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect();
                             const move = (ev: PointerEvent) => {
                               if (!track || !clipDraft) return;
-                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left + 96, trackWidth: track.width * 0.7, spanMs: span });
+                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left, trackWidth: track.width, spanMs: span });
                               const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "start", ms, activeVideo?.durationMs);
                               if (!("error" in next)) setClipDraft({ ...clipDraft, startSec: String(Math.round(next.startMs / 1000)) });
                             };
@@ -1198,7 +1241,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                             const track = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect();
                             const move = (ev: PointerEvent) => {
                               if (!track || !clipDraft) return;
-                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left + 96, trackWidth: track.width * 0.7, spanMs: span });
+                              const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left, trackWidth: track.width, spanMs: span });
                               const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "end", ms, activeVideo?.durationMs);
                               if (!("error" in next)) setClipDraft({ ...clipDraft, endSec: String(Math.round(next.endMs / 1000)) });
                             };
@@ -1215,7 +1258,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                     </button>
                     );
                   })}
-                  <span className="absolute top-0 h-full w-px bg-amber-300" style={{ left: `calc(6rem + ${(videoTimeMs / span) * 70}%)` }} />
+                  <span className="absolute top-0 z-10 h-full w-0.5 bg-[#FBBF24]" style={{ left: `${(videoTimeMs / span) * 100}%` }} />
+                  </div>
                 </div>
               );
             })}
