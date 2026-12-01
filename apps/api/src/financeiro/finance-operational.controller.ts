@@ -236,6 +236,8 @@ export class FinanceOperationalController {
     @Query('sort') sort?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('responsibleUserId') responsibleUserId?: string,
+    @Query('responsibility') responsibility?: 'creator' | 'approver' | 'executor',
   ) {
     const tid = await this.requireTenant(req, tenantId);
     return this.queues.summary(tid, today ? isoDateOnly(today) : undefined, true, {
@@ -250,6 +252,8 @@ export class FinanceOperationalController {
       sort: sort === 'desc' ? 'desc' : 'asc',
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 8,
+      responsibleUserId,
+      responsibility,
     });
   }
 

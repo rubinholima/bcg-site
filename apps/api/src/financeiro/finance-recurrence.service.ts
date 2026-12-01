@@ -5,6 +5,7 @@ import { FinanceAuditService } from './finance-audit.service';
 import {
   FINANCE_RECURRENCE_AUTO_ENABLED,
   RECURRENCE_FREQUENCIES,
+  amountsFromPercents,
   isoDateOnly,
   occurrenceKey,
   previewOccurrences,
@@ -129,6 +130,8 @@ export class FinanceRecurrenceService {
           ? { endDate: input.endDate ? new Date(`${isoDateOnly(input.endDate)}T00:00:00.000Z`) : null }
           : {}),
         ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+        ...(input.allocationJson !== undefined ? { allocationJson: input.allocationJson } : {}),
+        ...(input.costCenterId !== undefined ? { costCenterId: input.costCenterId || null } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         updatedByUserId: actorUserId ?? null,
       },
@@ -303,7 +306,7 @@ export class FinanceRecurrenceService {
   }) {
     const raw = template.allocationJson;
     if (Array.isArray(raw) && raw.length > 0) {
-      return raw.map((line, index) => {
+      const drafts = raw.map((line, index) => {
         if (!line || typeof line !== 'object' || Array.isArray(line)) {
           throw new BadRequestException('Rateio da recorrência inválido.');
         }
@@ -321,6 +324,11 @@ export class FinanceRecurrenceService {
           sortOrder: index,
         };
       });
+      if (drafts.some((line) => line.allocationMode === 'percent')) {
+        const amounts = amountsFromPercents(template.amount, drafts.map((line) => line.percent ?? 0));
+        return drafts.map((line, index) => ({ ...line, amount: amounts[index] }));
+      }
+      return drafts;
     }
     if (!template.costCenterId) return [];
     return [

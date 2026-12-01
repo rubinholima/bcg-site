@@ -1,11 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  classifyQueues,
-  isoDateOnly,
-  queueReadiness,
-  type QueueKind,
-} from './finance-operational.logic';
+import { isoDateOnly, queueReadiness, type QueueKind } from './finance-operational.logic';
 
 const OPEN = ['pendente', 'parcial'] as const;
 
@@ -29,6 +24,8 @@ export class FinanceWorkQueueService {
       sort?: 'asc' | 'desc';
       page?: number;
       pageSize?: number;
+      responsibleUserId?: string;
+      responsibility?: 'creator' | 'approver' | 'executor';
     },
   ) {
     const [accountCount, categoryCount, omie] = await Promise.all([
@@ -58,102 +55,92 @@ export class FinanceWorkQueueService {
           ]
         : []),
     ];
-    const rows = await this.prisma.financeiroLancamento.findMany({
-      where: {
-        tenantId,
-        status: filters?.status ? filters.status : { not: 'cancelado' },
-        ...(filters?.financeAccountId ? { financeAccountId: filters.financeAccountId } : {}),
-        ...(filters?.financeCategoryId ? { financeCategoryId: filters.financeCategoryId } : {}),
-        ...(allocationFilters.length
-          ? { AND: allocationFilters.map((some) => ({ allocationLines: { some } })) }
-          : {}),
-        ...(filters?.search ? { descricao: { contains: filters.search, mode: 'insensitive' } } : {}),
-        ...(dueFrom || dueTo ? { dueDate: { ...(dueFrom ? { gte: dueFrom } : {}), ...(dueTo ? { lte: dueTo } : {}) } } : {}),
-      },
-      select: {
-        id: true,
-        tipo: true,
-        status: true,
-        dueDate: true,
-        descricao: true,
-        valor: true,
-        currency: true,
-        reconciliationStatus: true,
-        approvedAt: true,
-        financeCategoryId: true,
-        _count: { select: { documents: true, settlements: true } },
-      },
-      take: 2001,
-      orderBy: { dueDate: filters?.sort === 'desc' ? 'desc' : 'asc' },
-    });
-    const truncated = rows.length > 2000;
-    const visibleRows = truncated ? rows.slice(0, 2000) : rows;
     const page = Number.isFinite(filters?.page) && (filters?.page ?? 1) > 0 ? Math.floor(filters!.page!) : 1;
     const pageSize = Math.min(50, Math.max(1, Math.floor(filters?.pageSize || 8)));
-    const counts = {} as Record<QueueKind, number>;
+    const dayStart = new Date(`${today}T00:00:00.000Z`);
+    const dayEnd = new Date(`${today}T23:59:59.999Z`);
+    const base = {
+      tenantId,
+      ...(filters?.status ? { status: filters.status } : { status: { not: 'cancelado' } }),
+      ...(filters?.financeAccountId ? { financeAccountId: filters.financeAccountId } : {}),
+      ...(filters?.financeCategoryId ? { financeCategoryId: filters.financeCategoryId } : {}),
+      ...(allocationFilters.length ? { AND: allocationFilters.map((some) => ({ allocationLines: { some } })) } : {}),
+      ...(filters?.search ? { descricao: { contains: filters.search, mode: 'insensitive' as const } } : {}),
+      ...(dueFrom || dueTo ? { dueDate: { ...(dueFrom ? { gte: dueFrom } : {}), ...(dueTo ? { lte: dueTo } : {}) } } : {}),
+      ...(filters?.responsibleUserId && filters.responsibility === 'approver' ? { approvedByUserId: filters.responsibleUserId } : {}),
+      ...(filters?.responsibleUserId && filters.responsibility !== 'approver' && filters.responsibility !== 'executor'
+        ? { createdByUserId: filters.responsibleUserId }
+        : {}),
+      ...(filters?.responsibleUserId && filters.responsibility === 'executor'
+        ? { settlements: { some: { performedByUserId: filters.responsibleUserId } } }
+        : {}),
+    };
+    const openPay = { ...base, tipo: 'pagar', status: { in: [...OPEN] } };
+    const openReceive = { ...base, tipo: 'receber', status: { in: [...OPEN] } };
+    const specs: Array<[QueueKind, object]> = [
+      ['payments_overdue', { ...openPay, dueDate: { lt: dayStart } }],
+      ['payments_due_today', { ...openPay, dueDate: { gte: dayStart, lte: dayEnd } }],
+      ['payments_upcoming', { ...openPay, dueDate: { gt: dayEnd } }],
+      ['payments_partial', { ...base, tipo: 'pagar', status: 'parcial' }],
+      ['payments_awaiting_execution', { ...openPay, approvedAt: null }],
+      ['payments_missing_proof', { ...base, tipo: 'pagar', status: 'parcial', documents: { none: {} } }],
+      ['receipts_overdue', { ...openReceive, dueDate: { lt: dayStart } }],
+      ['receipts_due_today', { ...openReceive, dueDate: { gte: dayStart, lte: dayEnd } }],
+      ['receipts_upcoming', { ...openReceive, dueDate: { gt: dayEnd } }],
+      ['receipts_partial', { ...base, tipo: 'receber', status: 'parcial' }],
+      ['missing_document', { ...base, documents: { none: {} } }],
+      ['incomplete', { ...base, OR: [{ financeCategoryId: null }, { descricao: '' }] }],
+      ['unreconciled', { ...base, status: 'pago', reconciliationStatus: 'not_reconciled' }],
+      ['reconciliation_conflict', { ...base, reconciliationStatus: 'exception' }],
+      ['draft', { ...base, status: 'rascunho' }],
+      ['awaiting_approval', { ...base, approvedAt: null, status: { in: [...OPEN] } }],
+    ];
+    const counts = {} as Record<string, number>;
     const items: Record<string, Array<{ id: string; descricao: string; dueDate: string; tipo: string }>> = {};
-    for (const row of visibleRows) {
-      const kinds = classifyQueues(
-        {
-          tipo: row.tipo === 'receber' ? 'receber' : 'pagar',
-          status: row.status,
-          dueDate: isoDateOnly(row.dueDate),
-          reconciliationStatus: row.reconciliationStatus,
-          documentCount: row._count.documents,
-          proofCount: row._count.settlements,
-          approvedAt: row.approvedAt?.toISOString() ?? null,
-          incomplete: !row.descricao?.trim() || !row.financeCategoryId,
-          omieIncomplete: false,
-        },
-        today,
-      );
-      for (const kind of kinds) {
-        counts[kind] = (counts[kind] ?? 0) + 1;
-        const bucket = items[kind] ?? [];
-        bucket.push({
-          id: row.id,
-          descricao: row.descricao,
-          dueDate: isoDateOnly(row.dueDate),
-          tipo: row.tipo,
-        });
-        items[kind] = bucket;
-      }
-    }
-    const recurrences = await this.prisma.financeRecurrenceTemplate.findMany({
-      where: { tenantId, status: 'active', nextOccurrenceDate: { not: null } },
-      select: { id: true, descricao: true, nextOccurrenceDate: true },
-    });
-    for (const template of recurrences) {
-      const due = template.nextOccurrenceDate ? isoDateOnly(template.nextOccurrenceDate) : '';
-      const kind: QueueKind = due && due < today ? 'recurrence_overdue' : 'recurrence_due';
-      counts[kind] = (counts[kind] ?? 0) + 1;
-      const bucket = items[kind] ?? [];
-      bucket.push({ id: template.id, descricao: template.descricao, dueDate: due, tipo: 'recorrencia' });
-      items[kind] = bucket;
-    }
-    const conflicts = await this.prisma.financeOmieMirrorRecord.count({
-      where: {
-        tenantId,
-        OR: [{ omieReconciliationState: 'DIFFERENCE' }, { matchLevel: 'CONFLICT' }],
-      },
-    });
-    if (conflicts) counts.omie_conflict = conflicts;
-    const start = (page - 1) * pageSize;
-    const paged: typeof items = {};
-    for (const [kind, bucket] of Object.entries(items)) {
-      paged[kind] = bucket.slice(start, start + pageSize);
-    }
+    await Promise.all(specs.map(async ([kind, where]) => {
+      const [count, pageRows] = await Promise.all([
+        this.prisma.financeiroLancamento.count({ where }),
+        this.prisma.financeiroLancamento.findMany({
+          where,
+          select: { id: true, descricao: true, dueDate: true, tipo: true },
+          orderBy: { dueDate: filters?.sort === 'desc' ? 'desc' : 'asc' },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+      ]);
+      counts[kind] = count;
+      items[kind] = pageRows.map((row) => ({ id: row.id, descricao: row.descricao, dueDate: isoDateOnly(row.dueDate), tipo: row.tipo }));
+    }));
+    const [recurrenceOverdue, recurrenceDue, omieConflict, bankReview, rhPending, rhReturned, unallocated, missingBalance] = await Promise.all([
+      this.prisma.financeRecurrenceTemplate.count({ where: { tenantId, status: 'active', nextOccurrenceDate: { lt: dayStart } } }),
+      this.prisma.financeRecurrenceTemplate.count({ where: { tenantId, status: 'active', nextOccurrenceDate: { gte: dayStart } } }),
+      this.prisma.financeOmieMirrorRecord.count({ where: { tenantId, OR: [{ omieReconciliationState: 'DIFFERENCE' }, { matchLevel: 'CONFLICT' }] } }),
+      this.prisma.financeBankMovement.count({ where: { tenantId, reviewStatus: { in: ['possible_duplicate', 'needs_review'] } } }),
+      this.prisma.financeRhHandoff.count({ where: { tenantId, status: 'pending_review' } }),
+      this.prisma.financeRhHandoff.count({ where: { tenantId, status: 'returned' } }),
+      this.prisma.financeiroLancamento.count({ where: { ...base, allocationLines: { none: {} }, transactionKind: { not: 'internal_transfer' } } }),
+      this.prisma.financeAccount.count({ where: { tenantId, active: true, accountType: { in: ['BANK', 'CASH'] }, openingBalance: null } }),
+    ]);
+    counts.recurrence_overdue = recurrenceOverdue;
+    counts.recurrence_due = recurrenceDue;
+    counts.omie_conflict = omieConflict;
+    counts.bank_review = bankReview;
+    counts.rh_pending = rhPending;
+    counts.rh_returned = rhReturned;
+    counts.unallocated = unallocated;
+    counts.missing_opening_balance = missingBalance;
+    const openPayable = await this.prisma.financeiroLancamento.count({ where: openPay });
     return {
       today,
       readiness,
       accountCount,
       categoryCount,
       counts,
-      items: paged,
+      items,
       page,
       pageSize,
-      truncated,
-      openPayable: visibleRows.filter((row) => row.tipo === 'pagar' && OPEN.includes(row.status as 'pendente' | 'parcial')).length,
+      truncated: false,
+      openPayable,
     };
   }
 }
