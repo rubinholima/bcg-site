@@ -11,6 +11,7 @@ import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { api } from "@/lib/api";
 import { useFinanceiroTenant } from "../financeiro-tenant-shell";
 import { extractFinanceError } from "../finance-api-helpers";
+import { FinanceAllocationEditor, type AllocationRow } from "../finance-allocation-editor";
 
 type Template = {
   id: string;
@@ -53,6 +54,7 @@ export default function RecorrenciasPage() {
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [centers, setCenters] = useState<Array<{ id: string; code: string; name: string }>>([]);
+  const [allocations, setAllocations] = useState<AllocationRow[]>([]);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -98,7 +100,8 @@ export default function RecorrenciasPage() {
         startDate,
         supplierId: tipo === "pagar" && supplierId ? supplierId : undefined,
         financeCategoryId: categoryId || undefined,
-        costCenterId: costCenterId || undefined,
+        costCenterId: costCenterId || allocations.find((row) => row.costCenterId)?.costCenterId,
+        allocationJson: allocations.filter((row) => row.costCenterId || row.financeCategoryId || row.amount || row.percent),
       });
       setDescricao("");
       setAmount("");
@@ -228,6 +231,14 @@ export default function RecorrenciasPage() {
           <div>
             <Label>Gerar até</Label>
             <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={throughDate} onChange={(e) => setThroughDate(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-3">
+            <FinanceAllocationEditor
+              documentTotal={Number(amount.replace(",", ".")) || 0}
+              categories={categories.map((row) => ({ ...row, parentId: null }))}
+              costCenters={centers}
+              onChange={setAllocations}
+            />
           </div>
           <div className="flex items-end">
             <Button type="button" onClick={() => void create()} disabled={!descricao.trim() || !amount || !startDate}>

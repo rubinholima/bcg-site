@@ -11,6 +11,9 @@ type Cat = { id: string; name: string; parentId: string | null };
 export type AllocationRow = {
   financeCategoryId?: string;
   costCenterId?: string;
+  departmentId?: string;
+  projectLabel?: string;
+  footballCategory?: string;
   description?: string;
   amount: number;
   percent?: number;
@@ -126,6 +129,26 @@ export function FinanceAllocationEditor({
               </option>
             ))}
           </NativeSelect>
+          <Input
+            placeholder="Projeto"
+            className="text-foreground"
+            value={row.projectLabel ?? ""}
+            onChange={(e) => {
+              const copy = [...rows];
+              copy[idx] = { ...copy[idx], projectLabel: e.target.value };
+              update(copy);
+            }}
+          />
+          <Input
+            placeholder="Categoria de futebol"
+            className="text-foreground"
+            value={row.footballCategory ?? ""}
+            onChange={(e) => {
+              const copy = [...rows];
+              copy[idx] = { ...copy[idx], footballCategory: e.target.value };
+              update(copy);
+            }}
+          />
           <Input
             placeholder="Descrição"
             className="text-foreground"

@@ -25,6 +25,7 @@ function money(n: number) {
 
 export function FinanceOverviewKpis({ tenantId }: { tenantId: string }) {
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [panelMessage, setPanelMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!tenantId) return;
@@ -35,9 +36,13 @@ export function FinanceOverviewKpis({ tenantId }: { tenantId: string }) {
       view: "obligation",
       direction: "ambos",
     });
-    void api.get<Summary>(`/financeiro/relatorios/resumo?${qs.toString()}`).then(({ data }) => setSummary(data));
+    void api.get<Summary>(`/financeiro/relatorios/resumo?${qs.toString()}`).then(({ data }) => setSummary(data)).catch(() => setSummary(null));
+    void api.get<{ configuration?: string; message?: string | null }>(`/financeiro/gestao/painel?tenantId=${tenantId}`).then(({ data }) => {
+      setPanelMessage(data.configuration === "accounts" ? data.message ?? "Nenhuma conta financeira configurada." : null);
+    }).catch(() => setPanelMessage(null));
   }, [tenantId]);
 
+  if (panelMessage) return <p className="mb-4 text-sm text-muted-foreground">{panelMessage}</p>;
   if (!summary) return null;
 
   return (

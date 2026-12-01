@@ -166,6 +166,19 @@ export function FinanceReportsPanel({ tenantId }: { tenantId: string }) {
     URL.revokeObjectURL(a.href);
   }
 
+  async function exportCostCenters(format: "csv" | "xlsx" | "html") {
+    const params = new URLSearchParams(queryBase);
+    params.set("format", format);
+    const res = await fetch(`/api/financeiro/gestao/exportar?${params.toString()}`, { credentials: "include" });
+    if (!res.ok) throw new Error("Falha na exportação de centros de custo.");
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `centros-de-custo.${format === "html" ? "html" : format}`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
   async function exportXlsx() {
     const { data } = await api.get<DetailedResponse>(
       `/financeiro/relatorios/export/dataset?${queryBase.toString()}&page=1&pageSize=5000`,
@@ -291,6 +304,9 @@ export function FinanceReportsPanel({ tenantId }: { tenantId: string }) {
             <Button type="button" size="sm" variant="secondary" onClick={() => void exportCsv()}>
               <Download className="mr-1 h-4 w-4" />
               CSV
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => void exportCostCenters("html")}>
+              Centros
             </Button>
             <Button type="button" size="sm" variant="secondary" onClick={() => void exportXlsx()}>
               <FileSpreadsheet className="mr-1 h-4 w-4" />

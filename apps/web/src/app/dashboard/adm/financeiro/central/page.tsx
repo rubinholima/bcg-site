@@ -33,6 +33,11 @@ const LABELS: Record<string, string> = {
   omie_incomplete: "Omie incompleto",
   recurrence_due: "Recorrências a gerar",
   recurrence_overdue: "Recorrências atrasadas",
+  bank_review: "Extratos em revisão",
+  rh_pending: "RH aguardando revisão",
+  rh_returned: "RH devolvido",
+  unallocated: "Sem rateio",
+  missing_opening_balance: "Saldo de abertura ausente",
 };
 
 type Summary = {
@@ -62,6 +67,8 @@ export default function CentralTrabalhoPage() {
   const [departmentId, setDepartmentId] = useState("");
   const [sort, setSort] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
+  const [responsibleUserId, setResponsibleUserId] = useState("");
+  const [responsibility, setResponsibility] = useState("creator");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [centers, setCenters] = useState<CostCenter[]>([]);
@@ -100,9 +107,13 @@ export default function CentralTrabalhoPage() {
     if (financeCategoryId) params.set("financeCategoryId", financeCategoryId);
     if (costCenterId) params.set("costCenterId", costCenterId);
     if (departmentId) params.set("departmentId", departmentId);
+    if (responsibleUserId.trim()) {
+      params.set("responsibleUserId", responsibleUserId.trim());
+      params.set("responsibility", responsibility);
+    }
     const res = await api.get<Summary>(`/financeiro/central?${params.toString()}`);
     setData(res.data);
-  }, [tenantId, search, status, dueFrom, dueTo, financeAccountId, financeCategoryId, costCenterId, departmentId, sort, page]);
+  }, [tenantId, search, status, dueFrom, dueTo, financeAccountId, financeCategoryId, costCenterId, departmentId, sort, page, responsibleUserId, responsibility]);
 
   useEffect(() => {
     void load().catch((e) => setError(extractFinanceError(e)));
@@ -179,6 +190,18 @@ export default function CentralTrabalhoPage() {
         <div>
           <Label>Vencimento até</Label>
           <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={dueTo} onChange={(e) => { setPage(1); setDueTo(e.target.value); }} />
+        </div>
+        <div>
+          <Label>Responsável</Label>
+          <Input className="text-foreground" value={responsibleUserId} onChange={(e) => { setPage(1); setResponsibleUserId(e.target.value); }} placeholder="Id do usuário" />
+        </div>
+        <div>
+          <Label>Papel</Label>
+          <NativeSelect value={responsibility} onChange={(e) => setResponsibility(e.target.value)}>
+            <option value="creator">Quem lançou</option>
+            <option value="approver">Quem aprovou</option>
+            <option value="executor">Quem baixou</option>
+          </NativeSelect>
         </div>
         <div>
           <Label>Ordem</Label>

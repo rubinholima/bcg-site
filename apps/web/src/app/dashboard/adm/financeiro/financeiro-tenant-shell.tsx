@@ -28,6 +28,11 @@ export function useFinanceiroTenant() {
 
 const NAV = [
   { href: "/dashboard/adm/financeiro", label: "Visão Geral" },
+  { href: "/dashboard/adm/financeiro/fluxo-caixa", label: "Fluxo de caixa" },
+  { href: "/dashboard/adm/financeiro/consolidado", label: "Visão consolidada" },
+  { href: "/dashboard/adm/financeiro/extratos", label: "Extratos bancários" },
+  { href: "/dashboard/adm/financeiro/conciliacao-bancaria", label: "Conciliação bancária" },
+  { href: "/dashboard/adm/financeiro/rh", label: "Obrigações de RH" },
   { href: "/dashboard/adm/financeiro/pagar", label: "Contas a Pagar" },
   { href: "/dashboard/adm/financeiro/receber", label: "Contas a Receber" },
   { href: "/dashboard/adm/financeiro/contas", label: "Contas Financeiras" },
