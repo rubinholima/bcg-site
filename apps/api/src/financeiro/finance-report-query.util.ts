@@ -4,6 +4,7 @@ import { obligationAmount, moneyDecimal, moneyToNumber } from './finance-money.u
 
 export type AllocationSlice = {
   financeCategoryId: string | null;
+  costCenterId?: string | null;
   amount: Prisma.Decimal;
 };
 
@@ -66,6 +67,9 @@ export function baseOperatingWhere(input: FinanceReportFiltersInput): Prisma.Fin
       },
     ];
   }
+  if (input.costCenterIds?.length) {
+    where.allocationLines = { some: { costCenterId: { in: input.costCenterIds } } };
+  }
 
   if (input.accountTypes?.length) {
     where.financeAccount = { accountType: { in: input.accountTypes } };
@@ -127,6 +131,7 @@ export function directionForTipo(tipo: string): FinanceReportDirection {
 export function obligationReportAmount(
   lanc: LancamentoObligationSlice,
   categoryIds?: string[],
+  costCenterIds?: string[],
 ): number {
   const lines = lanc.allocationLines ?? [];
   if (lines.length > 0) {
@@ -136,10 +141,15 @@ export function obligationReportAmount(
         const cid = line.financeCategoryId;
         if (!cid || !categoryIds.includes(cid)) continue;
       }
+      if (costCenterIds?.length) {
+        const center = line.costCenterId;
+        if (!center || !costCenterIds.includes(center)) continue;
+      }
       sum += moneyToNumber(moneyDecimal(line.amount));
     }
     return sum;
   }
+  if (costCenterIds?.length) return 0;
   if (categoryIds?.length) {
     const cid = lanc.financeCategoryId;
     if (!cid || !categoryIds.includes(cid)) return 0;

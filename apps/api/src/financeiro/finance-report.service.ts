@@ -8,6 +8,7 @@ import {
   moneyToNumber,
   obligationAmount,
 } from './finance-money.util';
+import { operatingEffect } from './finance-operational.logic';
 import { parseReportFiltersFromQuery } from './finance-report-filter.util';
 import { resolveReportPeriod } from './finance-report-period.util';
 import {
@@ -106,6 +107,7 @@ export class FinanceReportService {
       });
       for (const s of settlements) {
         if (s.financeiroLancamento.transactionKind === 'internal_transfer') continue;
+        if (s.settlementKind === 'non_cash' || s.reversedAt) continue;
         const final = moneyToNumber(s.finalAmount);
         pagoRecebidoNoPeriodo += final;
         if (s.financeiroLancamento.tipo === 'receber') receitas += final;
@@ -121,10 +123,15 @@ export class FinanceReportService {
         include: { allocationLines: true },
       });
       for (const row of rows) {
-        const amt = obligationReportAmount(row, input.categoryIds);
-        if (amt <= 0) continue;
-        if (row.tipo === 'receber') receitas += amt;
-        else despesas += amt;
+        const amt = obligationReportAmount(row, input.categoryIds, input.costCenterIds);
+        const effect = operatingEffect({
+          tipo: row.tipo,
+          transactionKind: row.transactionKind,
+          cardEventKind: row.cardEventKind,
+          amount: amt,
+        });
+        receitas += effect.income;
+        despesas += effect.expense;
         juros += decNum(row.interestAmount);
         multas += decNum(row.penaltyAmount);
         descontos += decNum(row.discountAmount);
@@ -264,7 +271,7 @@ export class FinanceReportService {
         id: s.id,
         data: s.settledAt.toISOString(),
         valor: moneyToNumber(s.finalAmount),
-        conta: s.actualFinanceAccount.name,
+        conta: s.actualFinanceAccount?.name ?? null,
         conciliacao: null,
       })),
     };
@@ -334,7 +341,7 @@ export class FinanceReportService {
           else expenseBase += amt;
         }
       } else {
-        const amt = obligationReportAmount(row, input.categoryIds);
+        const amt = obligationReportAmount(row, input.categoryIds, input.costCenterIds);
         if (amt <= 0) continue;
         const key = categoryKeyForBreakdown(row.financeCategoryId, row.categoria);
         const label =
@@ -407,6 +414,7 @@ export class FinanceReportService {
     const actual = new Map<string, { id: string; name: string; tipo: string; cash: number }>();
     for (const s of settlements) {
       const acc = s.actualFinanceAccount;
+      if (!acc) continue;
       const prev = actual.get(acc.id) ?? { id: acc.id, name: acc.name, tipo: acc.accountType, cash: 0 };
       prev.cash += moneyToNumber(s.finalAmount);
       actual.set(acc.id, prev);
@@ -490,7 +498,7 @@ export class FinanceReportService {
         lancamentoId: r.financeiroLancamentoId,
         descricao: r.financeiroLancamento.descricao,
         referencia: r.financeiroLancamento.referencia,
-        conta: r.actualFinanceAccount.name,
+        conta: r.actualFinanceAccount?.name ?? null,
         valor: moneyToNumber(r.finalAmount),
         data: r.settledAt.toISOString(),
         actor: r.performedByName,

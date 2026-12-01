@@ -26,6 +26,11 @@ import { FinanceReconciliationService } from './finance-reconciliation.service';
 import { FinanceCardStatementService } from './finance-card-statement.service';
 import { FinancePayrollDeductionService } from './finance-payroll-deduction.service';
 import { FinancePhase2Controller } from './finance-phase2.controller';
+import { FinanceOperationalController } from './finance-operational.controller';
+import { FinanceCostCenterService } from './finance-cost-center.service';
+import { FinanceRecurrenceService } from './finance-recurrence.service';
+import { FinanceCardOperationsService } from './finance-card-operations.service';
+import { FinanceWorkQueueService } from './finance-work-queue.service';
 import { FinanceReportController } from './finance-report.controller';
 import { FinanceReportService } from './finance-report.service';
 import { FinanceImportController } from './import/finance-import.controller';
@@ -47,6 +52,7 @@ import { S3Module } from '../s3/s3.module';
     FinanceiroLancamentosController,
     FinanceCatalogController,
     FinancePhase2Controller,
+    FinanceOperationalController,
     FinanceReportController,
     FinanceImportController,
     CustomersController,
@@ -70,6 +76,10 @@ import { S3Module } from '../s3/s3.module';
     FinanceDocumentService,
     FinanceReconciliationService,
     FinanceCardStatementService,
+    FinanceCostCenterService,
+    FinanceRecurrenceService,
+    FinanceCardOperationsService,
+    FinanceWorkQueueService,
     FinancePayrollDeductionService,
     FinanceReportService,
     FinanceImportBatchService,

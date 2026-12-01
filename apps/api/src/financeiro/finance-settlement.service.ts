@@ -15,6 +15,7 @@ import { ModulesService } from '../modules/modules.service';
 import {
   computeSettlementFinal,
   moneyDecimal,
+  moneyEquals,
   moneyToNumber,
   moneyZero,
   obligationAmount,
@@ -32,7 +33,9 @@ export type CreateSettlementInput = {
   abatementAmount?: number;
   otherAdjustmentAmount?: number;
   financePaymentMethodId?: string;
-  actualFinanceAccountId: string;
+  actualFinanceAccountId?: string;
+  settlementKind?: 'monetary' | 'non_cash';
+  nonCashType?: 'permuta' | 'compensation' | 'other';
   manualSettlement?: boolean;
   manualReason?: string;
   accountOverrideReason?: string;
@@ -109,8 +112,9 @@ export class FinanceSettlementService {
     }
 
     const plannedId = lanc.financeAccountId;
-    const actualId = input.actualFinanceAccountId.trim();
-    const accountOverride = Boolean(plannedId && plannedId !== actualId);
+    const kind = input.settlementKind === 'non_cash' ? 'non_cash' : 'monetary';
+    const actualId = input.actualFinanceAccountId?.trim() || '';
+    const accountOverride = kind === 'monetary' && Boolean(plannedId && plannedId !== actualId);
     if (accountOverride && !input.accountOverrideReason?.trim()) {
       throw new BadRequestException('Informe o motivo da conta efetiva diferente da planejada.');
     }
@@ -120,12 +124,19 @@ export class FinanceSettlementService {
       accountOverride,
     });
 
-    const account = await this.prisma.financeAccount.findFirst({
-      where: { id: actualId, tenantId: input.tenantId, active: true },
-    });
-    if (!account) throw new BadRequestException('Conta financeira efetiva inválida.');
-    if (account.currency !== lanc.currency) {
-      throw new BadRequestException('Moeda da conta incompatível com o lançamento.');
+    if (kind === 'non_cash') {
+      if (!input.nonCashType) throw new BadRequestException('Informe o tipo da liquidação não monetária.');
+      if (!input.manualReason?.trim() && !input.referenceNotes?.trim()) {
+        throw new BadRequestException('Informe o motivo da liquidação não monetária.');
+      }
+    } else {
+      const account = await this.prisma.financeAccount.findFirst({
+        where: { id: actualId, tenantId: input.tenantId, active: true },
+      });
+      if (!account) throw new BadRequestException('Conta financeira efetiva inválida.');
+      if (account.currency !== lanc.currency) {
+        throw new BadRequestException('Moeda da conta incompatível com o lançamento.');
+      }
     }
 
     const amountSettled = moneyDecimal(input.amountSettled);
@@ -173,7 +184,9 @@ export class FinanceSettlementService {
             finalAmount,
             financePaymentMethodId: input.financePaymentMethodId ?? null,
             plannedFinanceAccountId: plannedId,
-            actualFinanceAccountId: actualId,
+            actualFinanceAccountId: kind === 'non_cash' ? null : actualId,
+            settlementKind: kind,
+            nonCashType: kind === 'non_cash' ? input.nonCashType : null,
             manualSettlement: input.manualSettlement ?? false,
             manualReason: input.manualReason?.trim() || null,
             accountOverride,
@@ -194,7 +207,7 @@ export class FinanceSettlementService {
           where: { id: lanc.id },
           data: {
             amountSettledTotal: newTotal,
-            financeAccountSettledId: actualId,
+            financeAccountSettledId: kind === 'non_cash' ? lanc.financeAccountSettledId : actualId,
             status: nextStatus,
             settledAt: fullySettled ? new Date(input.settledAt) : lanc.settledAt,
             settlementAmount: fullySettled ? finalAmount : lanc.settlementAmount,
@@ -207,7 +220,12 @@ export class FinanceSettlementService {
       await this.audit.log({
         tenantId: input.tenantId,
         financeiroLancamentoId: lanc.id,
-        eventType: input.manualSettlement ? 'manual_settlement' : 'settled',
+        eventType:
+          kind === 'non_cash'
+            ? 'non_cash_settlement'
+            : input.manualSettlement
+              ? 'manual_settlement'
+              : 'settled',
         actorUserId,
         actorName,
         metadata: {
@@ -216,6 +234,9 @@ export class FinanceSettlementService {
           actualFinanceAccountId: actualId,
           accountOverride,
           finalAmount: moneyToNumber(finalAmount),
+          settlementKind: kind,
+          nonCashType: input.nonCashType ?? null,
+          accountingReviewRequired: kind === 'non_cash',
         },
       });
 
@@ -254,6 +275,68 @@ export class FinanceSettlementService {
       }
       throw e;
     }
+  }
+
+  async reverseSettlement(
+    user: CognitoJwtPayload,
+    actorUserId: string | null,
+    actorName: string | null,
+    tenantId: string,
+    settlementId: string,
+    reason: string,
+  ) {
+    if (!reason.trim()) throw new BadRequestException('Informe o motivo do estorno.');
+    await this.assertPayPermission(user, tenantId, { manual: true });
+    const row = await this.prisma.financeSettlement.findFirst({
+      where: { id: settlementId, tenantId },
+    });
+    if (!row) throw new NotFoundException('Baixa não encontrada.');
+    if (row.reversedAt) throw new BadRequestException('Baixa já estornada.');
+    const lanc = await this.prisma.financeiroLancamento.findFirst({
+      where: { id: row.financeiroLancamentoId, tenantId },
+    });
+    if (!lanc) throw new NotFoundException('Lançamento não encontrado.');
+    const nextTotal = moneyDecimal(lanc.amountSettledTotal).sub(row.finalAmount);
+    if (nextTotal.lt(0)) throw new BadRequestException('Estorno deixaria o saldo inconsistente.');
+    const ob = obligationAmount(lanc);
+    const nextStatus = moneyEquals(nextTotal, moneyZero())
+      ? 'pendente'
+      : nextTotal.gte(ob)
+        ? 'pago'
+        : 'parcial';
+    await this.prisma.$transaction(async (tx) => {
+      await tx.financeSettlement.update({
+        where: { id: row.id },
+        data: {
+          reversedAt: new Date(),
+          reversedByUserId: actorUserId,
+          reversalReason: reason.trim(),
+        },
+      });
+      await tx.financeiroLancamento.update({
+        where: { id: lanc.id },
+        data: {
+          amountSettledTotal: nextTotal,
+          status: nextStatus,
+          settledAt: nextStatus === 'pago' ? lanc.settledAt : null,
+        },
+      });
+    });
+    await this.audit.log({
+      tenantId,
+      financeiroLancamentoId: lanc.id,
+      eventType: row.settlementKind === 'non_cash' ? 'non_cash_settlement_reversal' : 'settlement_reversal',
+      actorUserId,
+      actorName,
+      metadata: {
+        settlementId: row.id,
+        settlementKind: row.settlementKind,
+        restoredAmount: moneyToNumber(row.finalAmount),
+        reason: reason.trim(),
+        cashMovementCreated: false,
+      },
+    });
+    return { id: row.id, status: nextStatus, outstanding: moneyToNumber(ob.sub(nextTotal)) };
   }
 
   async listSettlements(tenantId: string, lancamentoId: string) {

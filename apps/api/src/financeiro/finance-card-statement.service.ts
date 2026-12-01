@@ -58,9 +58,14 @@ export class FinanceCardStatementService {
           notes: input.notes?.trim() || null,
         },
       });
+      const items = await tx.financeCardStatementItem.findMany({ where: { statementId } });
+      const payments = await tx.financeCardStatementPayment.findMany({ where: { statementId } });
+      const itemTotal = items.reduce((acc, item) => acc.add(item.amount), moneyDecimal(0));
+      const paidTotal = payments.reduce((acc, item) => acc.add(item.amount), moneyDecimal(0));
+      const status = itemTotal.gt(0) && paidTotal.gte(itemTotal) ? 'paid' : paidTotal.gt(0) ? 'partial' : statement.status;
       await tx.financeCardStatement.update({
         where: { id: statementId },
-        data: { status: 'paid' },
+        data: { status },
       });
       return row;
     });

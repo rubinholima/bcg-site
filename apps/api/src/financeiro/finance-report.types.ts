@@ -35,6 +35,7 @@ export interface FinanceReportFiltersInput {
   actualFinanceAccountIds?: string[];
   accountTypes?: string[];
   categoryIds?: string[];
+  costCenterIds?: string[];
   supplierId?: string;
   customerId?: string;
   employeeId?: string;

@@ -90,7 +90,14 @@ export class FinancePhase2Controller {
       financePaymentMethodId: body.financePaymentMethodId
         ? String(body.financePaymentMethodId)
         : undefined,
-      actualFinanceAccountId: String(body.actualFinanceAccountId ?? ''),
+      actualFinanceAccountId: body.actualFinanceAccountId
+        ? String(body.actualFinanceAccountId)
+        : undefined,
+      settlementKind: body.settlementKind === 'non_cash' ? 'non_cash' : 'monetary',
+      nonCashType:
+        body.nonCashType === 'permuta' || body.nonCashType === 'compensation' || body.nonCashType === 'other'
+          ? body.nonCashType
+          : undefined,
       manualSettlement: Boolean(body.manualSettlement),
       manualReason: body.manualReason ? String(body.manualReason) : undefined,
       accountOverrideReason: body.accountOverrideReason

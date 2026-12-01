@@ -268,6 +268,9 @@ model Tenant {
   financeSettlements FinanceSettlement[]
   financeSettlementProofs FinanceSettlementProof[]
   financeAllocationLines FinanceAllocationLine[]
+  financeCostCenters FinanceCostCenter[]
+  financeRecurrenceTemplates FinanceRecurrenceTemplate[]
+  financeRecurrenceOccurrences FinanceRecurrenceOccurrence[]
   financeLancamentoDocuments FinanceLancamentoDocument[]
   financePayrollDeductionLinks FinancePayrollDeductionLink[]
   financeInternalTransfers FinanceInternalTransfer[]
@@ -485,6 +488,10 @@ model FinanceiroLancamento {
   documents FinanceLancamentoDocument[]
   payrollDeductionLink FinancePayrollDeductionLink?
   cardStatementItems FinanceCardStatementItem[]
+  /// purchase | installment | refund | adjustment | fee | interest
+  cardEventKind String?
+  recurrenceTemplateId String?
+  recurrenceOccurrenceId String? @unique
 
   @@unique([tenantId, sourceModule, sourceType, sourceId])
   @@index([tenantId])
@@ -706,8 +713,15 @@ model FinanceSettlement {
   financePaymentMethod   FinancePaymentMethod? @relation(fields: [financePaymentMethodId], references: [id], onDelete: SetNull)
   plannedFinanceAccountId String?
   plannedFinanceAccount   FinanceAccount? @relation("SettlementPlannedAccount", fields: [plannedFinanceAccountId], references: [id], onDelete: SetNull)
-  actualFinanceAccountId String
-  actualFinanceAccount   FinanceAccount @relation("SettlementActualAccount", fields: [actualFinanceAccountId], references: [id], onDelete: Restrict)
+  /// monetary | non_cash
+  settlementKind String @default("monetary")
+  /// permuta | compensation | other
+  nonCashType String?
+  reversedAt DateTime?
+  reversedByUserId String?
+  reversalReason String? @db.Text
+  actualFinanceAccountId String?
+  actualFinanceAccount   FinanceAccount? @relation("SettlementActualAccount", fields: [actualFinanceAccountId], references: [id], onDelete: Restrict)
   manualSettlement Boolean @default(false)
   manualReason  String?  @db.Text
   accountOverride Boolean @default(false)
@@ -746,12 +760,21 @@ model FinanceAllocationLine {
   financeiroLancamento   FinanceiroLancamento @relation(fields: [financeiroLancamentoId], references: [id], onDelete: Cascade)
   financeCategoryId String?
   financeCategory   FinanceCategory? @relation(fields: [financeCategoryId], references: [id], onDelete: SetNull)
+  costCenterId String?
+  costCenter FinanceCostCenter? @relation(fields: [costCenterId], references: [id], onDelete: Restrict)
+  departmentId String?
+  projectLabel String?
+  footballCategory String?
+  /// amount | percent
+  allocationMode String @default("amount")
+  percent Decimal? @db.Decimal(8, 4)
   description   String?
   amount        Decimal  @db.Decimal(14, 2)
   sortOrder     Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   @@index([financeiroLancamentoId])
+  @@index([costCenterId])
 }
 
 model FinanceLancamentoDocument {
@@ -848,6 +871,8 @@ model FinanceCardStatementItem {
   settlement    FinanceSettlement? @relation(fields: [settlementId], references: [id], onDelete: SetNull)
   amount        Decimal  @db.Decimal(14, 2)
   description   String?
+  /// purchase | installment | fee | interest | refund | adjustment
+  itemKind      String   @default("purchase")
   @@index([statementId])
 }
 
@@ -864,6 +889,84 @@ model FinanceCardStatementPayment {
   notes         String?  @db.Text
   createdAt     DateTime @default(now())
   @@index([statementId])
+}
+
+model FinanceCostCenter {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code          String
+  name          String
+  description   String?  @db.Text
+  parentId      String?
+  parent        FinanceCostCenter? @relation("FinanceCostCenterTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children      FinanceCostCenter[] @relation("FinanceCostCenterTree")
+  departmentId  String?
+  department    Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  footballCategory String?
+  projectLabel  String?
+  legalEntityLabel String?
+  active        Boolean  @default(true)
+  createdByUserId String?
+  updatedByUserId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  allocationLines FinanceAllocationLine[]
+  recurrenceTemplates FinanceRecurrenceTemplate[]
+  @@unique([tenantId, code])
+  @@index([tenantId, active])
+  @@index([tenantId, parentId])
+  @@index([departmentId])
+}
+
+model FinanceRecurrenceTemplate {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tipo          String
+  descricao     String
+  amount        Decimal  @db.Decimal(14, 2)
+  currency      String   @default("BRL")
+  supplierId    String?
+  customerId    String?
+  financeCategoryId String?
+  costCenterId  String?
+  costCenter    FinanceCostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  financeAccountId String?
+  startDate     DateTime @db.Date
+  endDate       DateTime? @db.Date
+  /// weekly | biweekly | monthly | bimonthly | quarterly | semiannual | annual
+  frequency     String
+  anchorDay     Int
+  /// active | paused | ended
+  status        String   @default("active")
+  nextOccurrenceDate DateTime? @db.Date
+  notes         String?  @db.Text
+  allocationJson Json?
+  createdByUserId String?
+  updatedByUserId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  occurrences   FinanceRecurrenceOccurrence[]
+  @@index([tenantId, status])
+  @@index([tenantId, nextOccurrenceDate])
+}
+
+model FinanceRecurrenceOccurrence {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  templateId    String
+  template      FinanceRecurrenceTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  occurrenceKey String
+  dueDate       DateTime @db.Date
+  /// scheduled | generated | cancelled
+  status        String   @default("scheduled")
+  financeiroLancamentoId String?
+  generatedAt   DateTime?
+  createdAt     DateTime @default(now())
+  @@unique([tenantId, occurrenceKey])
+  @@index([templateId])
 }
 
 // ========== CUP360 Finance Historical Import (staging — not a second ledger) ==========
@@ -4207,6 +4310,7 @@ model Department {
   updatedAt  DateTime @updatedAt
   jobRoles   JobRole[]
   employments Employment[]
+  financeCostCenters FinanceCostCenter[]
   rhHiringRequests RhHiringRequest[]
   rhEpiRequirementGroups RhEpiRequirementGroup[]
   @@index([tenantId])

@@ -19,7 +19,12 @@ export type FinanceCapability =
   | 'finance_import_execute'
   | 'finance_omie_view'
   | 'finance_omie_sync'
-  | 'finance_omie_reconcile';
+  | 'finance_omie_reconcile'
+  | 'finance_cost_centers_manage'
+  | 'finance_allocations_manage'
+  | 'finance_recurrence_manage'
+  | 'finance_cards_manage'
+  | 'finance_queues_view';
 
 const CAPABILITY_MODULES: Record<FinanceCapability, string[]> = {
   finance_view: ['adm_financeiro', 'finance_view', 'finance_create', 'finance_edit'],
@@ -43,6 +48,11 @@ const CAPABILITY_MODULES: Record<FinanceCapability, string[]> = {
   finance_omie_view: ['adm_financeiro', 'finance_omie_view', 'finance_omie_sync', 'finance_omie_reconcile'],
   finance_omie_sync: ['adm_financeiro', 'finance_omie_sync'],
   finance_omie_reconcile: ['adm_financeiro', 'finance_omie_reconcile'],
+  finance_cost_centers_manage: ['adm_financeiro', 'finance_cost_centers_manage', 'finance_categories_manage', 'finance_edit'],
+  finance_allocations_manage: ['adm_financeiro', 'finance_allocations_manage', 'finance_edit'],
+  finance_recurrence_manage: ['adm_financeiro', 'finance_recurrence_manage', 'finance_edit'],
+  finance_cards_manage: ['adm_financeiro', 'finance_cards_manage', 'finance_accounts_manage', 'finance_edit'],
+  finance_queues_view: ['adm_financeiro', 'finance_queues_view', 'finance_view', 'finance_edit'],
 };
 
 const ADM_FINANCE_IMPLIES: FinanceCapability[] = [
@@ -67,6 +77,11 @@ const ADM_FINANCE_IMPLIES: FinanceCapability[] = [
   'finance_omie_view',
   'finance_omie_sync',
   'finance_omie_reconcile',
+  'finance_cost_centers_manage',
+  'finance_allocations_manage',
+  'finance_recurrence_manage',
+  'finance_cards_manage',
+  'finance_queues_view',
 ];
 
 export function hasFinanceCapability(
