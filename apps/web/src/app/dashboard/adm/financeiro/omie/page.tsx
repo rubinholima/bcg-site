@@ -44,6 +44,9 @@ export default function FinanceiroOmiePage() {
   const [coverage, setCoverage] = useState<Array<{ resourceType: string; status: string; nextPage: number | null; pagesProcessed: number; recordsReceived: number; lastError: string | null }>>([]);
   const [previewCounts, setPreviewCounts] = useState<Record<string, number> | null>(null);
   const [incompleteSettlements, setIncompleteSettlements] = useState<number | null>(null);
+  const [catalogRows, setCatalogRows] = useState<Array<{ externalId: string; name: string | null; mapped: boolean }>>([]);
+  const [targets, setTargets] = useState<Array<{ id: string; name: string }>>([]);
+  const [targetId, setTargetId] = useState("");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
@@ -114,6 +117,31 @@ export default function FinanceiroOmiePage() {
   async function loadPreview() {
     const result = await api.get<{ counts: Record<string, number>; total: number }>(`/financeiro/omie/previsao?tenantId=${encodeURIComponent(tenantId)}`);
     setPreviewCounts(result.data.counts ?? {});
+  }
+
+  async function loadCatalog() {
+    const result = await api.get<{ items: Array<{ externalId: string; name: string | null }>; mappings: Array<{ omieKey: string; confirmed: boolean }> }>(
+      `/financeiro/omie/catalogo?tenantId=${encodeURIComponent(tenantId)}&resource=${encodeURIComponent(resource)}`,
+    );
+    const mapped = new Set((result.data.mappings ?? []).filter((item) => item.confirmed).map((item) => item.omieKey));
+    setCatalogRows((result.data.items ?? []).map((item) => ({ externalId: item.externalId, name: item.name, mapped: mapped.has(item.externalId) })));
+    if (resource === "account" || resource === "category") {
+      const path = resource === "account" ? "contas" : "categorias";
+      const canonical = await api.get<Array<{ id: string; name: string }>>(`/financeiro/${path}?tenantId=${encodeURIComponent(tenantId)}`);
+      setTargets(Array.isArray(canonical.data) ? canonical.data : []);
+    } else {
+      setTargets([]);
+    }
+  }
+
+  async function linkSelected(externalId: string) {
+    if (!targetId) {
+      setFeedback({ title: "Vínculo", message: "Selecione o cadastro canônico." });
+      return;
+    }
+    const mappingKind = resource === "category" ? "category" : "account";
+    await api.post("/financeiro/omie/mapeamento", { tenantId, mappingKind, omieKey: externalId, targetId });
+    await loadCatalog();
   }
 
   return (
@@ -232,6 +260,29 @@ export default function FinanceiroOmiePage() {
               {Object.entries(previewCounts).map(([key, value]) => `${key}: ${value}`).join(" · ") || "Nenhum espelho."}
             </p>
           ) : null}
+          <Button type="button" variant="outline" onClick={() => void loadCatalog()}>
+            Ver catálogo e mapeamentos
+          </Button>
+          {targets.length ? (
+            <NativeSelectField
+              value={targetId}
+              onChange={(e) => setTargetId(e.target.value)}
+              placeholder="Cadastro canônico"
+              options={targets.map((item) => ({ value: item.id, label: item.name }))}
+            />
+          ) : null}
+          <div className="space-y-1 text-xs">
+            {catalogRows.slice(0, 20).map((item) => (
+              <p key={item.externalId} className="flex items-center justify-between gap-2">
+                <span>{item.name ?? "Sem nome"} · {item.mapped ? "mapeado" : "pendente"}</span>
+                {targets.length ? (
+                  <Button type="button" variant="outline" className="h-8" onClick={() => void linkSelected(item.externalId)}>
+                    Vincular
+                  </Button>
+                ) : null}
+              </p>
+            ))}
+          </div>
         </CardContent>
       </Card>
 
