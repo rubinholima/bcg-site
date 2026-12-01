@@ -1,0 +1,207 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { FeedbackModal } from "@/components/ui/feedback-modal";
+import { api } from "@/lib/api";
+import { useFinanceiroTenant } from "../financeiro-tenant-shell";
+import { extractFinanceError } from "../finance-api-helpers";
+
+type Template = {
+  id: string;
+  descricao: string;
+  amount: number;
+  frequency: string;
+  status: string;
+  tipo: string;
+  nextOccurrenceDate: string | null;
+  preview: string[];
+  automaticSchedulerEnabled: boolean;
+  occurrences: Array<{ id: string; dueDate: string; status: string; financeiroLancamentoId: string | null }>;
+};
+
+const FREQUENCIES = [
+  ["weekly", "Semanal"],
+  ["biweekly", "Quinzenal"],
+  ["monthly", "Mensal"],
+  ["bimonthly", "Bimestral"],
+  ["quarterly", "Trimestral"],
+  ["semiannual", "Semestral"],
+  ["annual", "Anual"],
+];
+
+export default function RecorrenciasPage() {
+  const { tenantId } = useFinanceiroTenant();
+  const [rows, setRows] = useState<Template[]>([]);
+  const [status, setStatus] = useState("");
+  const [frequency, setFrequency] = useState("monthly");
+  const [descricao, setDescricao] = useState("");
+  const [amount, setAmount] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [tipo, setTipo] = useState("pagar");
+  const [throughDate, setThroughDate] = useState("");
+  const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
+
+  const load = useCallback(async () => {
+    if (!tenantId) return;
+    const params = new URLSearchParams({ tenantId });
+    if (status) params.set("status", status);
+    const { data } = await api.get<Template[]>(`/financeiro/recorrencias?${params.toString()}`);
+    setRows(Array.isArray(data) ? data : []);
+  }, [tenantId, status]);
+
+  useEffect(() => {
+    void load().catch((e) => setFeedback({ title: "Erro", message: extractFinanceError(e) }));
+  }, [load]);
+
+  async function create() {
+    try {
+      await api.post("/financeiro/recorrencias", {
+        tenantId,
+        tipo,
+        descricao,
+        amount: Number(amount.replace(",", ".")),
+        frequency,
+        startDate,
+      });
+      setDescricao("");
+      setAmount("");
+      await load();
+    } catch (e) {
+      setFeedback({ title: "Erro", message: extractFinanceError(e) });
+    }
+  }
+
+  async function setState(id: string, next: "active" | "paused" | "ended") {
+    try {
+      await api.patch(`/financeiro/recorrencias/${id}`, { tenantId, status: next });
+      await load();
+    } catch (e) {
+      setFeedback({ title: "Erro", message: extractFinanceError(e) });
+    }
+  }
+
+  async function generate(id: string) {
+    if (!throughDate) {
+      setFeedback({ title: "Data", message: "Informe até qual data gerar." });
+      return;
+    }
+    try {
+      const { data } = await api.post<{ createdCount: number }>(`/financeiro/recorrencias/${id}/gerar`, {
+        tenantId,
+        throughDate,
+      });
+      setFeedback({
+        title: "Geração manual",
+        message: `${data.createdCount} obrigação(ões) gerada(s). Nenhuma baixa foi feita. A geração automática continua desligada.`,
+      });
+      await load();
+    } catch (e) {
+      setFeedback({ title: "Erro", message: extractFinanceError(e) });
+    }
+  }
+
+  if (!tenantId) return <p className="text-sm text-muted-foreground">Nenhuma empresa autorizada.</p>;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recorrências</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <p className="sm:col-span-2 lg:col-span-3 text-xs text-muted-foreground">
+            O modelo não é despesa até a ocorrência ser gerada. A geração automática está desligada.
+          </p>
+          <div>
+            <Label>Descrição</Label>
+            <Input className="text-foreground" value={descricao} onChange={(e) => setDescricao(e.target.value)} />
+          </div>
+          <div>
+            <Label>Valor</Label>
+            <Input className="text-foreground" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </div>
+          <div>
+            <Label>Início</Label>
+            <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </div>
+          <div>
+            <Label>Tipo</Label>
+            <NativeSelect value={tipo} onChange={(e) => setTipo(e.target.value)}>
+              <option value="pagar">Despesa / a pagar</option>
+              <option value="receber">Receita / a receber</option>
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Frequência</Label>
+            <NativeSelect value={frequency} onChange={(e) => setFrequency(e.target.value)}>
+              {FREQUENCIES.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Situação</Label>
+            <NativeSelect value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="active">Ativas</option>
+              <option value="paused">Pausadas</option>
+              <option value="ended">Encerradas</option>
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Gerar até</Label>
+            <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={throughDate} onChange={(e) => setThroughDate(e.target.value)} />
+          </div>
+          <div className="flex items-end">
+            <Button type="button" onClick={() => void create()} disabled={!descricao.trim() || !amount || !startDate}>
+              Criar modelo
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+      {rows.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma recorrência.</p> : null}
+      {rows.map((row) => (
+        <Card key={row.id}>
+          <CardHeader>
+            <CardTitle className="text-base">{row.descricao}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <p className="text-muted-foreground">
+              Modelo · {row.tipo} · {row.frequency} · {row.status} · próxima {row.nextOccurrenceDate?.slice(0, 10) ?? "—"} ·{" "}
+              {row.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+            </p>
+            <p className="text-xs text-muted-foreground">Prévia: {row.preview.join(", ") || "—"}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => void setState(row.id, "paused")}>Pausar</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void setState(row.id, "active")}>Retomar</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void setState(row.id, "ended")}>Encerrar</Button>
+              <Button type="button" size="sm" onClick={() => void generate(row.id)}>Gerar manualmente</Button>
+            </div>
+            {row.occurrences.map((occ) => (
+              <p key={occ.id} className="text-xs text-muted-foreground">
+                {occ.dueDate.slice(0, 10)} · {occ.status}
+                {occ.financeiroLancamentoId ? (
+                  <>
+                    {" · "}
+                    <Link className="text-primary underline" href={`/dashboard/adm/financeiro/lancamentos/${occ.financeiroLancamentoId}`}>
+                      obrigação gerada
+                    </Link>
+                  </>
+                ) : (
+                  " · ainda não é despesa"
+                )}
+              </p>
+            ))}
+          </CardContent>
+        </Card>
+      ))}
+      <FeedbackModal open={Boolean(feedback)} title={feedback?.title ?? ""} message={feedback?.message ?? ""} onOpenChange={(open) => { if (!open) setFeedback(null); }} />
+    </div>
+  );
+}

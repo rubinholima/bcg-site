@@ -49,6 +49,8 @@ type SettlementRow = {
   amountSettled: number;
   finalAmount: number;
   manualSettlement: boolean;
+  settlementKind?: string;
+  nonCashType?: string | null;
   paymentMethodName?: string | null;
   actualAccountName?: string | null;
   proofs?: Array<{ id: string; fileName: string }>;
@@ -62,6 +64,9 @@ export default function FinanceiroLancamentoDetailPage() {
   const { tenantId } = useFinanceiroTenant();
   const [lanc, setLanc] = useState<Lancamento | null>(null);
   const [settlements, setSettlements] = useState<SettlementRow[]>([]);
+  const [allocations, setAllocations] = useState<
+    Array<{ id: string; amount: number; percent?: string | number | null; allocationMode?: string; costCenter?: { code: string; name: string } | null }>
+  >([]);
   const [installments, setInstallments] = useState<InstallmentRow[]>([]);
   const [accounts, setAccounts] = useState<Array<{ id: string; name: string }>>([]);
   const [methods, setMethods] = useState<Array<{ id: string; name: string }>>([]);
@@ -104,14 +109,16 @@ export default function FinanceiroLancamentoDetailPage() {
     if (!tenantId || !id) return;
     setLoading(true);
     try {
-      const [detail, baixas, acc, met] = await Promise.all([
+      const [detail, baixas, rateio, acc, met] = await Promise.all([
         api.get<Lancamento>(`/financeiro/lancamentos/${id}`),
         api.get<SettlementRow[]>(`/financeiro/lancamentos/${id}/baixas?tenantId=${tenantId}`),
+        api.get<typeof allocations>(`/financeiro/lancamentos/${id}/rateio?tenantId=${tenantId}`),
         api.get<Array<{ id: string; name: string }>>(`/financeiro/contas?tenantId=${tenantId}&activeOnly=true`),
         api.get<Array<{ id: string; name: string }>>(`/financeiro/formas-pagamento?tenantId=${tenantId}&activeOnly=true`),
       ]);
       setLanc(detail.data);
       setSettlements(Array.isArray(baixas.data) ? baixas.data : []);
+      setAllocations(Array.isArray(rateio.data) ? rateio.data : []);
       const accList = Array.isArray(acc.data) ? acc.data : [];
       setAccounts(accList);
       setAccountNames(Object.fromEntries(accList.map((a) => [a.id, a.name])));
@@ -304,6 +311,25 @@ export default function FinanceiroLancamentoDetailPage() {
 
       <Card>
         <CardHeader>
+          <CardTitle className="text-base">Rateio financeiro</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1 text-sm">
+          {allocations.length === 0 ? (
+            <p className="text-muted-foreground">Sem rateio. O valor permanece não alocado.</p>
+          ) : (
+            allocations.map((line) => (
+              <p key={line.id}>
+                {line.costCenter ? `${line.costCenter.code} — ${line.costCenter.name}` : "Sem centro"} ·{" "}
+                {line.allocationMode === "percent" ? `${line.percent}%` : "valor"} ·{" "}
+                {Number(line.amount).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+              </p>
+            ))
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle className="text-base">Baixas</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
@@ -318,7 +344,7 @@ export default function FinanceiroLancamentoDetailPage() {
                   {s.manualSettlement ? " · manual" : ""}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {s.paymentMethodName ?? "—"} · {s.actualAccountName ?? "—"}
+                  {s.settlementKind === "non_cash" ? `Não monetária (${s.nonCashType ?? "outro"})` : "Monetária"} · {s.paymentMethodName ?? "—"} · {s.actualAccountName ?? "sem conta"}
                 </p>
                 {s.proofs?.length ? (
                   <ul className="mt-1 space-y-1">

@@ -58,6 +58,8 @@ export function FinanceSettlementDialog({
   const [manual, setManual] = useState(false);
   const [manualReason, setManualReason] = useState("");
   const [referenceNotes, setReferenceNotes] = useState("");
+  const [settlementKind, setSettlementKind] = useState<"monetary" | "non_cash">("monetary");
+  const [nonCashType, setNonCashType] = useState("permuta");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
@@ -96,8 +98,12 @@ export function FinanceSettlementDialog({
   }
 
   async function submit() {
-    if (!actualAccountId) {
+    if (settlementKind === "monetary" && !actualAccountId) {
       setFeedback({ title: "Conta obrigatória", message: "Selecione a conta efetivamente utilizada." });
+      return;
+    }
+    if (settlementKind === "non_cash" && !manualReason.trim() && !referenceNotes.trim()) {
+      setFeedback({ title: "Motivo obrigatório", message: "Informe o motivo da liquidação não monetária." });
       return;
     }
     if (needsOverride && !overrideReason.trim()) {
@@ -126,10 +132,12 @@ export function FinanceSettlementDialog({
         abatementAmount: parseMoney(abatement),
         otherAdjustmentAmount: parseMoney(otherAdj),
         financePaymentMethodId: paymentMethodId || undefined,
-        actualFinanceAccountId: actualAccountId,
+        settlementKind,
+        nonCashType: settlementKind === "non_cash" ? nonCashType : undefined,
+        actualFinanceAccountId: settlementKind === "non_cash" ? undefined : actualAccountId,
+        manualSettlement: settlementKind === "non_cash" ? true : manual,
+        manualReason: settlementKind === "non_cash" ? manualReason || referenceNotes : manual ? manualReason : undefined,
         accountOverrideReason: needsOverride ? overrideReason : undefined,
-        manualSettlement: manual,
-        manualReason: manual ? manualReason : undefined,
         referenceNotes: referenceNotes.trim() || undefined,
       });
       settlementId = data?.id;
@@ -232,6 +240,27 @@ export function FinanceSettlementDialog({
               </span>
             </p>
             <div>
+              <Label>Tipo de liquidação</Label>
+              <NativeSelect
+                value={settlementKind}
+                onChange={(e) => setSettlementKind(e.target.value as "monetary" | "non_cash")}
+              >
+                <option value="monetary">Monetária</option>
+                <option value="non_cash">Não monetária</option>
+              </NativeSelect>
+            </div>
+            {settlementKind === "non_cash" ? (
+              <div>
+                <Label>Tipo não monetário</Label>
+                <NativeSelect value={nonCashType} onChange={(e) => setNonCashType(e.target.value)}>
+                  <option value="permuta">Permuta</option>
+                  <option value="compensation">Compensação</option>
+                  <option value="other">Outra</option>
+                </NativeSelect>
+                <p className="mt-1 text-xs text-amber-400">Esta liquidação não movimenta conta bancária e exige revisão contábil.</p>
+              </div>
+            ) : null}
+            <div>
               <Label>Forma de pagamento</Label>
               <NativeSelect value={paymentMethodId} onChange={(e) => setPaymentMethodId(e.target.value)}>
                 <option value="">—</option>
@@ -242,6 +271,7 @@ export function FinanceSettlementDialog({
                 ))}
               </NativeSelect>
             </div>
+            {settlementKind === "monetary" ? (
             <div>
               <Label>Conta efetiva</Label>
               <NativeSelect value={actualAccountId} onChange={(e) => setActualAccountId(e.target.value)}>
@@ -253,7 +283,8 @@ export function FinanceSettlementDialog({
                 ))}
               </NativeSelect>
             </div>
-            {needsOverride ? (
+            ) : null}
+            {needsOverride && settlementKind === "monetary" ? (
               <p className="text-xs text-amber-400">Conta efetiva diferente da planejada — motivo obrigatório.</p>
             ) : null}
             {needsOverride ? (

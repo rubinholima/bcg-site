@@ -32,6 +32,10 @@ export default function FinanceiroCartoesPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payStmtId, setPayStmtId] = useState("");
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
+  const [purchaseDesc, setPurchaseDesc] = useState("");
+  const [purchaseAmount, setPurchaseAmount] = useState("");
+  const [purchaseDate, setPurchaseDate] = useState("");
+  const [installments, setInstallments] = useState("1");
 
   const load = useCallback(async () => {
     if (!tenantId) return;
@@ -180,6 +184,55 @@ export default function FinanceiroCartoesPage() {
               <Button type="submit">Registrar pagamento</Button>
             </div>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Compra no cartão</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <p className="sm:col-span-2 text-xs text-muted-foreground">
+            A compra é a despesa. O pagamento da fatura só movimenta o banco e não entra de novo como despesa.
+          </p>
+          <div>
+            <Label>Descrição</Label>
+            <Input className="text-foreground" value={purchaseDesc} onChange={(e) => setPurchaseDesc(e.target.value)} />
+          </div>
+          <div>
+            <Label>Valor</Label>
+            <Input className="text-foreground" value={purchaseAmount} onChange={(e) => setPurchaseAmount(e.target.value)} />
+          </div>
+          <div>
+            <Label>Data da compra</Label>
+            <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
+          </div>
+          <div>
+            <Label>Parcelas</Label>
+            <Input className="text-foreground" value={installments} onChange={(e) => setInstallments(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2 flex justify-end">
+            <Button
+              type="button"
+              onClick={() => {
+                void api
+                  .post("/financeiro/cartoes/compras", {
+                    tenantId,
+                    financeAccountId: cardId,
+                    descricao: purchaseDesc,
+                    amount: Number(purchaseAmount.replace(",", ".")),
+                    purchaseDate,
+                    installmentCount: Number(installments) || 1,
+                    idempotencyKey: crypto.randomUUID(),
+                  })
+                  .then(() => setFeedback({ title: "Compra registrada", message: "A despesa ficou no cartão, sem baixa automática." }))
+                  .catch((e) => setFeedback({ title: "Erro", message: extractFinanceError(e) }));
+              }}
+              disabled={!cardId || !purchaseDesc || !purchaseAmount || !purchaseDate}
+            >
+              Registrar compra
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

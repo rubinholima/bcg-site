@@ -10,23 +10,29 @@ type Cat = { id: string; name: string; parentId: string | null };
 
 export type AllocationRow = {
   financeCategoryId?: string;
+  costCenterId?: string;
   description?: string;
   amount: number;
+  percent?: number;
+  allocationMode?: "amount" | "percent";
 };
 
 export function FinanceAllocationEditor({
   documentTotal,
   categories,
+  costCenters = [],
   onChange,
   simpleCategoryId,
 }: {
   documentTotal: number;
   categories: Cat[];
+  costCenters?: Array<{ id: string; code: string; name: string }>;
   onChange: (rows: AllocationRow[]) => void;
   /** Quando só uma categoria principal está selecionada, sugere linha única. */
   simpleCategoryId?: string;
 }) {
-  const [rows, setRows] = useState<AllocationRow[]>([{ amount: documentTotal }]);
+  const [mode, setMode] = useState<"amount" | "percent">("amount");
+  const [rows, setRows] = useState<AllocationRow[]>([{ amount: documentTotal, allocationMode: "amount" }]);
 
   useEffect(() => {
     if (simpleCategoryId && rows.length === 1 && !rows[0].financeCategoryId) {
@@ -53,7 +59,11 @@ export function FinanceAllocationEditor({
     () => rows.reduce((s, r) => s + (Number.isFinite(r.amount) ? r.amount : 0), 0),
     [rows],
   );
-  const diff = Math.round((documentTotal - classified) * 100) / 100;
+  const percentTotal = useMemo(
+    () => rows.reduce((s, r) => s + (Number.isFinite(r.percent) ? r.percent ?? 0 : 0), 0),
+    [rows],
+  );
+  const diff = mode === "percent" ? Math.round((100 - percentTotal) * 100) / 100 : Math.round((documentTotal - classified) * 100) / 100;
 
   function update(next: AllocationRow[]) {
     setRows(next);
@@ -67,13 +77,24 @@ export function FinanceAllocationEditor({
   return (
     <div className="space-y-2 rounded-md border border-border/60 p-3">
       <div className="flex items-center justify-between gap-2">
-        <Label className="text-foreground">Classificações</Label>
+        <Label className="text-foreground">Rateio financeiro</Label>
+        <NativeSelect
+          value={mode}
+          onChange={(e) => {
+            const next = e.target.value as "amount" | "percent";
+            setMode(next);
+            update(rows.map((row) => ({ ...row, allocationMode: next })));
+          }}
+        >
+          <option value="amount">Valor fixo</option>
+          <option value="percent">Percentual</option>
+        </NativeSelect>
         <Button type="button" size="sm" variant="secondary" onClick={addRow}>
           Adicionar classificação
         </Button>
       </div>
       {rows.map((row, idx) => (
-        <div key={idx} className="grid gap-2 sm:grid-cols-3">
+        <div key={idx} className="grid gap-2 sm:grid-cols-4">
           <NativeSelect
             value={row.financeCategoryId ?? ""}
             onChange={(e) => {
@@ -90,6 +111,21 @@ export function FinanceAllocationEditor({
               </option>
             ))}
           </NativeSelect>
+          <NativeSelect
+            value={row.costCenterId ?? ""}
+            onChange={(e) => {
+              const copy = [...rows];
+              copy[idx] = { ...copy[idx], costCenterId: e.target.value || undefined, allocationMode: mode };
+              update(copy);
+            }}
+          >
+            <option value="">Centro de custo…</option>
+            {costCenters.map((center) => (
+              <option key={center.id} value={center.id}>
+                {center.code} — {center.name}
+              </option>
+            ))}
+          </NativeSelect>
           <Input
             placeholder="Descrição"
             className="text-foreground"
@@ -101,13 +137,17 @@ export function FinanceAllocationEditor({
             }}
           />
           <Input
-            placeholder="Valor"
+            placeholder={mode === "percent" ? "Percentual" : "Valor"}
             inputMode="decimal"
             className="text-foreground"
-            value={String(row.amount ?? "")}
+            value={String(mode === "percent" ? row.percent ?? "" : row.amount ?? "")}
             onChange={(e) => {
               const copy = [...rows];
-              copy[idx] = { ...copy[idx], amount: Number(e.target.value.replace(",", ".")) || 0 };
+              const value = Number(e.target.value.replace(",", ".")) || 0;
+              copy[idx] =
+                mode === "percent"
+                  ? { ...copy[idx], percent: value, allocationMode: "percent" }
+                  : { ...copy[idx], amount: value, allocationMode: "amount" };
               update(copy);
             }}
           />

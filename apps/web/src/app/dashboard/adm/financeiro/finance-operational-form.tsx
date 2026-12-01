@@ -35,6 +35,7 @@ export function FinanceOperationalForm({
   const router = useRouter();
   const [accounts, setAccounts] = useState<CatalogAccount[]>([]);
   const [categories, setCategories] = useState<CatalogCategory[]>([]);
+  const [costCenters, setCostCenters] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [methods, setMethods] = useState<CatalogMethod[]>([]);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [saving, setSaving] = useState(false);
@@ -78,11 +79,13 @@ export function FinanceOperationalForm({
       api.get<CatalogCategory[]>(`/financeiro/categorias?tenantId=${tenantId}&activeOnly=true`),
       api.get<CatalogMethod[]>(`/financeiro/formas-pagamento?tenantId=${tenantId}&activeOnly=true`),
       api.get<Array<{ id: string; name: string }>>(`/compras/suppliers?tenantId=${encodeURIComponent(tenantId)}`),
-    ]).then(([acc, cat, met, sup]) => {
+      api.get<Array<{ id: string; code: string; name: string }>>(`/financeiro/centros-custo?tenantId=${tenantId}&active=true`),
+    ]).then(([acc, cat, met, sup, centers]) => {
       setAccounts(Array.isArray(acc.data) ? acc.data : []);
       setCategories(Array.isArray(cat.data) ? cat.data : []);
       setMethods(Array.isArray(met.data) ? met.data : []);
       setSuppliers(Array.isArray(sup.data) ? sup.data : []);
+      setCostCenters(Array.isArray(centers.data) ? centers.data : []);
     });
   }, [tenantId]);
 
@@ -116,6 +119,10 @@ export function FinanceOperationalForm({
 
   function validateAllocation(lines: AllocationRow[]): boolean {
     if (lines.length === 0) return true;
+    if (lines.some((r) => r.allocationMode === "percent")) {
+      const total = lines.reduce((s, r) => s + (r.percent || 0), 0);
+      return Math.abs(total - 100) < 0.001;
+    }
     const total = lines.reduce((s, r) => s + (r.amount || 0), 0);
     return Math.abs(total - amountNum) < 0.01;
   }
@@ -397,6 +404,7 @@ export function FinanceOperationalForm({
                 <FinanceAllocationEditor
                   documentTotal={amountNum}
                   categories={categories}
+                  costCenters={costCenters}
                   simpleCategoryId={financeCategoryId || undefined}
                   onChange={setAllocationRows}
                 />
