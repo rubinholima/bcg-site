@@ -28,6 +28,13 @@ describe('finance-access.util', () => {
     }
   });
 
+  it('RH envia handoff sem ver o livro financeiro', () => {
+    expect(hasFinanceCapability(['rh_payroll_manage'], 'finance_rh_handoff_submit', 'user')).toBe(true);
+    expect(hasFinanceCapability(['rh_payroll_manage'], 'finance_view', 'user')).toBe(false);
+    expect(hasFinanceCapability(['rh_payroll_manage'], 'finance_rh_handoff_review', 'user')).toBe(false);
+    expect(hasFinanceCapability(['adm_financeiro'], 'finance_bank_reconcile', 'company_admin')).toBe(true);
+  });
+
   it('módulo explícito vale para qualquer cargo', () => {
     expect(hasFinanceCapability(['adm_financeiro'], 'finance_reports_export', 'ceo')).toBe(true);
     expect(hasFinanceCapability(['finance_pay'], 'finance_pay', 'company_admin')).toBe(true);

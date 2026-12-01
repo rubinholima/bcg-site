@@ -33,6 +33,8 @@ import { FinanceCardOperationsService } from './finance-card-operations.service'
 import { FinanceWorkQueueService } from './finance-work-queue.service';
 import { FinanceReportController } from './finance-report.controller';
 import { FinanceReportService } from './finance-report.service';
+import { FinanceManagementController } from './finance-management.controller';
+import { FinanceManagementService } from './finance-management.service';
 import { FinanceImportController } from './import/finance-import.controller';
 import { FinanceImportBatchService } from './import/finance-import-batch.service';
 import { FinanceImportSimulationService } from './import/finance-import-simulation.service';
@@ -54,6 +56,7 @@ import { S3Module } from '../s3/s3.module';
     FinancePhase2Controller,
     FinanceOperationalController,
     FinanceReportController,
+    FinanceManagementController,
     FinanceImportController,
     CustomersController,
   ],
@@ -82,6 +85,7 @@ import { S3Module } from '../s3/s3.module';
     FinanceWorkQueueService,
     FinancePayrollDeductionService,
     FinanceReportService,
+    FinanceManagementService,
     FinanceImportBatchService,
     FinanceImportSimulationService,
     FinanceImportExecutionService,

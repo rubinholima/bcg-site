@@ -24,7 +24,15 @@ export type FinanceCapability =
   | 'finance_allocations_manage'
   | 'finance_recurrence_manage'
   | 'finance_cards_manage'
-  | 'finance_queues_view';
+  | 'finance_queues_view'
+  | 'finance_dashboard_view'
+  | 'finance_cashflow_view'
+  | 'finance_consolidation_view'
+  | 'finance_bank_import'
+  | 'finance_bank_reconcile'
+  | 'finance_bank_reconcile_reverse'
+  | 'finance_rh_handoff_submit'
+  | 'finance_rh_handoff_review';
 
 const CAPABILITY_MODULES: Record<FinanceCapability, string[]> = {
   finance_view: ['adm_financeiro', 'finance_view', 'finance_create', 'finance_edit'],
@@ -53,6 +61,14 @@ const CAPABILITY_MODULES: Record<FinanceCapability, string[]> = {
   finance_recurrence_manage: ['adm_financeiro', 'finance_recurrence_manage', 'finance_edit'],
   finance_cards_manage: ['adm_financeiro', 'finance_cards_manage', 'finance_accounts_manage', 'finance_edit'],
   finance_queues_view: ['adm_financeiro', 'finance_queues_view', 'finance_view', 'finance_edit'],
+  finance_dashboard_view: ['adm_financeiro', 'finance_dashboard_view', 'finance_reports_view', 'finance_view'],
+  finance_cashflow_view: ['adm_financeiro', 'finance_cashflow_view', 'finance_reports_view'],
+  finance_consolidation_view: ['adm_financeiro', 'finance_consolidation_view', 'finance_reports_view'],
+  finance_bank_import: ['adm_financeiro', 'finance_bank_import', 'finance_import_create', 'finance_bank_data_manage'],
+  finance_bank_reconcile: ['adm_financeiro', 'finance_bank_reconcile', 'finance_bank_data_manage'],
+  finance_bank_reconcile_reverse: ['adm_financeiro', 'finance_bank_reconcile_reverse', 'finance_bank_data_manage'],
+  finance_rh_handoff_submit: ['adm_financeiro', 'finance_rh_handoff_submit', 'rh_payroll_manage'],
+  finance_rh_handoff_review: ['adm_financeiro', 'finance_rh_handoff_review', 'finance_edit'],
 };
 
 const ADM_FINANCE_IMPLIES: FinanceCapability[] = [
@@ -82,6 +98,13 @@ const ADM_FINANCE_IMPLIES: FinanceCapability[] = [
   'finance_recurrence_manage',
   'finance_cards_manage',
   'finance_queues_view',
+  'finance_dashboard_view',
+  'finance_cashflow_view',
+  'finance_consolidation_view',
+  'finance_bank_import',
+  'finance_bank_reconcile',
+  'finance_bank_reconcile_reverse',
+  'finance_rh_handoff_review',
 ];
 
 export function hasFinanceCapability(

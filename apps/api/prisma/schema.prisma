@@ -271,6 +271,11 @@ model Tenant {
   financeCostCenters FinanceCostCenter[]
   financeRecurrenceTemplates FinanceRecurrenceTemplate[]
   financeRecurrenceOccurrences FinanceRecurrenceOccurrence[]
+  financeBankStatementBatches FinanceBankStatementBatch[]
+  financeBankMovements FinanceBankMovement[]
+  financeBankReconciliations FinanceBankReconciliation[]
+  financeIntercompanyLinks FinanceIntercompanyLink[]
+  financeRhHandoffs FinanceRhHandoff[]
   financeLancamentoDocuments FinanceLancamentoDocument[]
   financePayrollDeductionLinks FinancePayrollDeductionLink[]
   financeInternalTransfers FinanceInternalTransfer[]
@@ -525,6 +530,10 @@ model FinanceAccount {
   accountRef    String?
   externalRef   String?
   currency      String   @default("BRL")
+  openingBalance Decimal? @db.Decimal(14, 2)
+  openingBalanceDate DateTime? @db.Date
+  /// manual | statement
+  openingBalanceSource String?
   active        Boolean  @default(true)
   notes         String?  @db.Text
   createdAt     DateTime @default(now())
@@ -539,6 +548,8 @@ model FinanceAccount {
   internalTransfersIn FinanceInternalTransfer[] @relation("TransferDest")
   cardStatements FinanceCardStatement[]
   cardStatementPayments FinanceCardStatementPayment[]
+  bankStatementBatches FinanceBankStatementBatch[]
+  bankMovements FinanceBankMovement[]
   @@index([tenantId, active])
   @@index([tenantId, accountType])
 }
@@ -733,6 +744,7 @@ model FinanceSettlement {
   createdAt     DateTime @default(now())
   proofs        FinanceSettlementProof[]
   cardStatementItems FinanceCardStatementItem[]
+  bankReconciliations FinanceBankReconciliation[]
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, financeiroLancamentoId])
   @@index([actualFinanceAccountId, settledAt])
@@ -967,6 +979,126 @@ model FinanceRecurrenceOccurrence {
   createdAt     DateTime @default(now())
   @@unique([tenantId, occurrenceKey])
   @@index([templateId])
+}
+
+model FinanceBankStatementBatch {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  financeAccountId String
+  financeAccount FinanceAccount @relation(fields: [financeAccountId], references: [id], onDelete: Restrict)
+  /// ofx | csv | xlsx
+  sourceFormat  String
+  fileName      String
+  fileKey       String
+  fileHash      String
+  currency      String
+  rowCount      Int      @default(0)
+  validCount    Int      @default(0)
+  invalidCount  Int      @default(0)
+  duplicateCount Int     @default(0)
+  openingBalance Decimal? @db.Decimal(14, 2)
+  closingBalance Decimal? @db.Decimal(14, 2)
+  /// ok | discrepancy | unavailable
+  balanceStatus String   @default("unavailable")
+  importedByUserId String?
+  createdAt     DateTime @default(now())
+  movements     FinanceBankMovement[]
+  @@index([tenantId, financeAccountId, createdAt])
+  @@index([tenantId, fileHash])
+}
+
+model FinanceBankMovement {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batchId       String
+  batch         FinanceBankStatementBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  financeAccountId String
+  financeAccount FinanceAccount @relation(fields: [financeAccountId], references: [id], onDelete: Restrict)
+  sourceKey     String
+  externalId    String?
+  fitId         String?
+  softFingerprint String
+  txnDate       DateTime @db.Date
+  postingDate   DateTime? @db.Date
+  description   String
+  /// credit | debit
+  direction     String
+  amount        Decimal  @db.Decimal(14, 2)
+  currency      String
+  runningBalance Decimal? @db.Decimal(14, 2)
+  sourceRow     Json?
+  /// clear | possible_duplicate | needs_review
+  reviewStatus  String   @default("clear")
+  createdAt     DateTime @default(now())
+  reconciliations FinanceBankReconciliation[]
+  @@unique([tenantId, financeAccountId, sourceKey])
+  @@index([tenantId, financeAccountId, txnDate])
+  @@index([tenantId, softFingerprint])
+}
+
+model FinanceBankReconciliation {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  movementId    String
+  movement      FinanceBankMovement @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  settlementId  String
+  settlement    FinanceSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  amount        Decimal  @db.Decimal(14, 2)
+  /// confirmed | reversed
+  status        String   @default("confirmed")
+  reason        String?  @db.Text
+  confirmedByUserId String?
+  confirmedAt   DateTime @default(now())
+  reversedAt    DateTime?
+  reversedByUserId String?
+  reversalReason String? @db.Text
+  @@index([tenantId, movementId, status])
+  @@index([tenantId, settlementId, status])
+}
+
+model FinanceIntercompanyLink {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  counterpartyTenantId String
+  sourceLancamentoId String
+  counterpartyLancamentoId String
+  verifiedByUserId String?
+  verifiedAt    DateTime @default(now())
+  active        Boolean  @default(true)
+  @@unique([tenantId, sourceLancamentoId, counterpartyLancamentoId])
+  @@index([tenantId, active])
+}
+
+model FinanceRhHandoff {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceModule  String
+  sourceType    String
+  sourceId      String
+  sourceVersion String   @default("1")
+  /// pending_review | returned | accepted
+  status        String   @default("pending_review")
+  amount        Decimal  @db.Decimal(14, 2)
+  currency      String   @default("BRL")
+  competenceDate DateTime? @db.Date
+  dueDate       DateTime @db.Date
+  beneficiaryLabel String
+  financeCategoryId String?
+  costCenterId  String?
+  notes         String?  @db.Text
+  returnReason  String?  @db.Text
+  financeiroLancamentoId String?
+  submittedByUserId String?
+  reviewedByUserId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@unique([tenantId, sourceModule, sourceType, sourceId, sourceVersion])
+  @@index([tenantId, status])
 }
 
 // ========== CUP360 Finance Historical Import (staging — not a second ledger) ==========
