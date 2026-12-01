@@ -36,6 +36,14 @@ export default function FinanceiroCartoesPage() {
   const [purchaseAmount, setPurchaseAmount] = useState("");
   const [purchaseDate, setPurchaseDate] = useState("");
   const [installments, setInstallments] = useState("1");
+  const [refundPurchaseId, setRefundPurchaseId] = useState("");
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundDate, setRefundDate] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [adjustStatementId, setAdjustStatementId] = useState("");
+  const [adjustAmount, setAdjustAmount] = useState("");
+  const [adjustKind, setAdjustKind] = useState("adjustment");
+  const [adjustDescription, setAdjustDescription] = useState("");
 
   const load = useCallback(async () => {
     if (!tenantId) return;
@@ -231,6 +239,98 @@ export default function FinanceiroCartoesPage() {
               disabled={!cardId || !purchaseDesc || !purchaseAmount || !purchaseDate}
             >
               Registrar compra
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Estorno e ajuste</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label>Compra</Label>
+            <Input className="text-foreground" value={refundPurchaseId} onChange={(e) => setRefundPurchaseId(e.target.value)} placeholder="Identificador da compra" />
+          </div>
+          <div>
+            <Label>Valor do estorno</Label>
+            <Input className="text-foreground" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} />
+          </div>
+          <div>
+            <Label>Data do estorno</Label>
+            <Input type="date" className="text-foreground [&::-webkit-datetime-edit]:text-foreground" value={refundDate} onChange={(e) => setRefundDate(e.target.value)} />
+          </div>
+          <div>
+            <Label>Motivo</Label>
+            <Input className="text-foreground" value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2 flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!refundPurchaseId || !refundAmount || !refundDate || !refundReason}
+              onClick={() => {
+                void api
+                  .post("/financeiro/cartoes/estornos", {
+                    tenantId,
+                    purchaseId: refundPurchaseId,
+                    amount: Number(refundAmount.replace(",", ".")),
+                    refundDate,
+                    reason: refundReason,
+                    idempotencyKey: crypto.randomUUID(),
+                  })
+                  .then(() => setFeedback({ title: "Estorno registrado", message: "A compra original foi preservada." }))
+                  .catch((e) => setFeedback({ title: "Erro", message: extractFinanceError(e) }));
+              }}
+            >
+              Registrar estorno
+            </Button>
+          </div>
+          <div>
+            <Label>Fatura do ajuste</Label>
+            <NativeSelect value={adjustStatementId} onChange={(e) => setAdjustStatementId(e.target.value)}>
+              <option value="">Selecione…</option>
+              {statements.map((s) => (
+                <option key={s.id} value={s.id}>{s.id.slice(0, 8)}… ({s.status})</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Tipo</Label>
+            <NativeSelect value={adjustKind} onChange={(e) => setAdjustKind(e.target.value)}>
+              <option value="adjustment">Ajuste</option>
+              <option value="fee">Tarifa</option>
+              <option value="interest">Juros</option>
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Valor do ajuste</Label>
+            <Input className="text-foreground" value={adjustAmount} onChange={(e) => setAdjustAmount(e.target.value)} />
+          </div>
+          <div>
+            <Label>Descrição</Label>
+            <Input className="text-foreground" value={adjustDescription} onChange={(e) => setAdjustDescription(e.target.value)} />
+          </div>
+          <div className="sm:col-span-2 flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!adjustStatementId || !adjustAmount || !adjustDescription}
+              onClick={() => {
+                void api
+                  .post("/financeiro/cartoes/ajustes", {
+                    tenantId,
+                    statementId: adjustStatementId,
+                    amount: Number(adjustAmount.replace(",", ".")),
+                    description: adjustDescription,
+                    kind: adjustKind,
+                  })
+                  .then(() => setFeedback({ title: "Ajuste registrado", message: "A fatura paga não é reescrita." }))
+                  .catch((e) => setFeedback({ title: "Erro", message: extractFinanceError(e) }));
+              }}
+            >
+              Registrar ajuste
             </Button>
           </div>
         </CardContent>

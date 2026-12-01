@@ -40,24 +40,52 @@ export default function RecorrenciasPage() {
   const [rows, setRows] = useState<Template[]>([]);
   const [status, setStatus] = useState("");
   const [frequency, setFrequency] = useState("monthly");
+  const [listFrequency, setListFrequency] = useState("");
+  const [search, setSearch] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [costCenterId, setCostCenterId] = useState("");
   const [descricao, setDescricao] = useState("");
   const [amount, setAmount] = useState("");
   const [startDate, setStartDate] = useState("");
   const [tipo, setTipo] = useState("pagar");
   const [throughDate, setThroughDate] = useState("");
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [centers, setCenters] = useState<Array<{ id: string; code: string; name: string }>>([]);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!tenantId) return;
     const params = new URLSearchParams({ tenantId });
     if (status) params.set("status", status);
+    if (listFrequency) params.set("frequency", listFrequency);
+    if (search.trim()) params.set("search", search.trim());
+    if (supplierId) params.set("supplierId", supplierId);
+    if (categoryId) params.set("financeCategoryId", categoryId);
+    if (costCenterId) params.set("costCenterId", costCenterId);
     const { data } = await api.get<Template[]>(`/financeiro/recorrencias?${params.toString()}`);
     setRows(Array.isArray(data) ? data : []);
-  }, [tenantId, status]);
+  }, [tenantId, status, listFrequency, search, supplierId, categoryId, costCenterId]);
 
   useEffect(() => {
     void load().catch((e) => setFeedback({ title: "Erro", message: extractFinanceError(e) }));
   }, [load]);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    void Promise.all([
+      api.get<Array<{ id: string; name: string }>>(`/compras/suppliers?tenantId=${encodeURIComponent(tenantId)}`),
+      api.get<Array<{ id: string; name: string }>>(`/financeiro/categorias?tenantId=${tenantId}&activeOnly=true`),
+      api.get<Array<{ id: string; code: string; name: string }>>(`/financeiro/centros-custo?tenantId=${tenantId}&active=true`),
+    ])
+      .then(([sup, cat, cc]) => {
+        setSuppliers(Array.isArray(sup.data) ? sup.data : []);
+        setCategories(Array.isArray(cat.data) ? cat.data : []);
+        setCenters(Array.isArray(cc.data) ? cc.data : []);
+      })
+      .catch(() => undefined);
+  }, [tenantId]);
 
   async function create() {
     try {
@@ -68,6 +96,9 @@ export default function RecorrenciasPage() {
         amount: Number(amount.replace(",", ".")),
         frequency,
         startDate,
+        supplierId: tipo === "pagar" && supplierId ? supplierId : undefined,
+        financeCategoryId: categoryId || undefined,
+        costCenterId: costCenterId || undefined,
       });
       setDescricao("");
       setAmount("");
@@ -138,8 +169,48 @@ export default function RecorrenciasPage() {
             </NativeSelect>
           </div>
           <div>
-            <Label>Frequência</Label>
+            <Label>Frequência do modelo</Label>
             <NativeSelect value={frequency} onChange={(e) => setFrequency(e.target.value)}>
+              {FREQUENCIES.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Fornecedor</Label>
+            <NativeSelect value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">Todos / nenhum</option>
+              {suppliers.map((row) => (
+                <option key={row.id} value={row.id}>{row.name}</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Categoria</Label>
+            <NativeSelect value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+              <option value="">Todas / nenhuma</option>
+              {categories.map((row) => (
+                <option key={row.id} value={row.id}>{row.name}</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Centro de custo</Label>
+            <NativeSelect value={costCenterId} onChange={(e) => setCostCenterId(e.target.value)}>
+              <option value="">Todos / nenhum</option>
+              {centers.map((row) => (
+                <option key={row.id} value={row.id}>{row.code} · {row.name}</option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div>
+            <Label>Busca</Label>
+            <Input className="text-foreground" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div>
+            <Label>Frequência da lista</Label>
+            <NativeSelect value={listFrequency} onChange={(e) => setListFrequency(e.target.value)}>
+              <option value="">Todas</option>
               {FREQUENCIES.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
               ))}

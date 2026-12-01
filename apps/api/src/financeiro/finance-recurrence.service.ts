@@ -41,12 +41,27 @@ export class FinanceRecurrenceService {
     return FINANCE_RECURRENCE_AUTO_ENABLED;
   }
 
-  async list(tenantId: string, filters?: { status?: string; frequency?: string; search?: string }) {
+  async list(
+    tenantId: string,
+    filters?: {
+      status?: string;
+      frequency?: string;
+      search?: string;
+      supplierId?: string;
+      customerId?: string;
+      financeCategoryId?: string;
+      costCenterId?: string;
+    },
+  ) {
     return this.prisma.financeRecurrenceTemplate.findMany({
       where: {
         tenantId,
         ...(filters?.status ? { status: filters.status } : {}),
         ...(filters?.frequency ? { frequency: filters.frequency } : {}),
+        ...(filters?.supplierId ? { supplierId: filters.supplierId } : {}),
+        ...(filters?.customerId ? { customerId: filters.customerId } : {}),
+        ...(filters?.financeCategoryId ? { financeCategoryId: filters.financeCategoryId } : {}),
+        ...(filters?.costCenterId ? { costCenterId: filters.costCenterId } : {}),
         ...(filters?.search ? { descricao: { contains: filters.search, mode: 'insensitive' } } : {}),
       },
       orderBy: { nextOccurrenceDate: 'asc' },
@@ -219,6 +234,7 @@ export class FinanceRecurrenceService {
             createdByUserId: actorUserId ?? null,
           },
         });
+        await this.copyAllocations(tx, tenantId, lanc.id, template);
         await tx.financeRecurrenceOccurrence.update({
           where: { id: occurrence.id },
           data: { status: 'generated', financeiroLancamentoId: lanc.id, generatedAt: new Date() },
@@ -245,6 +261,82 @@ export class FinanceRecurrenceService {
       metadata: { templateId, throughDate: isoDateOnly(throughDate), createdCount: created.length },
     });
     return { createdCount: created.length, lancamentoIds: created, automatic: false };
+  }
+
+  private async copyAllocations(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    lancamentoId: string,
+    template: {
+      allocationJson: Prisma.JsonValue | null;
+      costCenterId: string | null;
+      financeCategoryId: string | null;
+      amount: Prisma.Decimal;
+    },
+  ) {
+    const lines = this.allocationRows(template);
+    if (!lines.length) return;
+    const centerIds = [...new Set(lines.flatMap((line) => (line.costCenterId ? [line.costCenterId] : [])))];
+    const departmentIds = [...new Set(lines.flatMap((line) => (line.departmentId ? [line.departmentId] : [])))];
+    if (centerIds.length) {
+      const found = await tx.financeCostCenter.count({ where: { tenantId, id: { in: centerIds } } });
+      if (found !== centerIds.length) {
+        throw new BadRequestException('Centro de custo da recorrência não pertence à empresa.');
+      }
+    }
+    if (departmentIds.length) {
+      const found = await tx.department.count({ where: { tenantId, id: { in: departmentIds } } });
+      if (found !== departmentIds.length) {
+        throw new BadRequestException('Departamento da recorrência não pertence à empresa.');
+      }
+    }
+    await tx.financeAllocationLine.createMany({
+      data: lines.map((line) => ({ ...line, tenantId, financeiroLancamentoId: lancamentoId })),
+    });
+  }
+
+  private allocationRows(template: {
+    allocationJson: Prisma.JsonValue | null;
+    costCenterId: string | null;
+    financeCategoryId: string | null;
+    amount: Prisma.Decimal;
+  }) {
+    const raw = template.allocationJson;
+    if (Array.isArray(raw) && raw.length > 0) {
+      return raw.map((line, index) => {
+        if (!line || typeof line !== 'object' || Array.isArray(line)) {
+          throw new BadRequestException('Rateio da recorrência inválido.');
+        }
+        const row = line as Record<string, unknown>;
+        return {
+          financeCategoryId: typeof row.financeCategoryId === 'string' ? row.financeCategoryId : null,
+          costCenterId: typeof row.costCenterId === 'string' ? row.costCenterId : null,
+          departmentId: typeof row.departmentId === 'string' ? row.departmentId : null,
+          projectLabel: typeof row.projectLabel === 'string' ? row.projectLabel : null,
+          footballCategory: typeof row.footballCategory === 'string' ? row.footballCategory : null,
+          allocationMode: row.allocationMode === 'percent' ? 'percent' : 'amount',
+          percent: row.percent == null || row.percent === '' ? null : moneyDecimal(String(row.percent)),
+          description: typeof row.description === 'string' ? row.description : null,
+          amount: row.amount == null || row.amount === '' ? template.amount : moneyDecimal(String(row.amount)),
+          sortOrder: index,
+        };
+      });
+    }
+    if (!template.costCenterId) return [];
+    return [
+      {
+        financeCategoryId: template.financeCategoryId,
+        costCenterId: template.costCenterId,
+        departmentId: null,
+        projectLabel: null,
+        footballCategory: null,
+        allocationMode: 'amount',
+        percent: null,
+        description: null,
+        amount: template.amount,
+        sortOrder: 0,
+      },
+    ];
   }
 
   private assertTemplate(input: RecurrenceInput) {

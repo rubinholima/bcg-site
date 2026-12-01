@@ -13,7 +13,24 @@ const OPEN = ['pendente', 'parcial'] as const;
 export class FinanceWorkQueueService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async summary(tenantId: string, today = new Date().toISOString().slice(0, 10), canView = true) {
+  async summary(
+    tenantId: string,
+    today = new Date().toISOString().slice(0, 10),
+    canView = true,
+    filters?: {
+      financeAccountId?: string;
+      financeCategoryId?: string;
+      costCenterId?: string;
+      departmentId?: string;
+      status?: string;
+      search?: string;
+      dueFrom?: string;
+      dueTo?: string;
+      sort?: 'asc' | 'desc';
+      page?: number;
+      pageSize?: number;
+    },
+  ) {
     const [accountCount, categoryCount, omie] = await Promise.all([
       this.prisma.financeAccount.count({ where: { tenantId, active: true } }),
       this.prisma.financeCategory.count({ where: { tenantId, active: true } }),
@@ -26,8 +43,33 @@ export class FinanceWorkQueueService {
       canView,
       omieConfigured: Boolean(omie),
     });
+    const dueFrom = filters?.dueFrom ? new Date(`${isoDateOnly(filters.dueFrom)}T00:00:00.000Z`) : undefined;
+    const dueTo = filters?.dueTo ? new Date(`${isoDateOnly(filters.dueTo)}T23:59:59.999Z`) : undefined;
+    const allocationFilters = [
+      ...(filters?.costCenterId ? [{ costCenterId: filters.costCenterId }] : []),
+      ...(filters?.departmentId
+        ? [
+            {
+              OR: [
+                { departmentId: filters.departmentId },
+                { costCenter: { departmentId: filters.departmentId, tenantId } },
+              ],
+            },
+          ]
+        : []),
+    ];
     const rows = await this.prisma.financeiroLancamento.findMany({
-      where: { tenantId, status: { not: 'cancelado' } },
+      where: {
+        tenantId,
+        status: filters?.status ? filters.status : { not: 'cancelado' },
+        ...(filters?.financeAccountId ? { financeAccountId: filters.financeAccountId } : {}),
+        ...(filters?.financeCategoryId ? { financeCategoryId: filters.financeCategoryId } : {}),
+        ...(allocationFilters.length
+          ? { AND: allocationFilters.map((some) => ({ allocationLines: { some } })) }
+          : {}),
+        ...(filters?.search ? { descricao: { contains: filters.search, mode: 'insensitive' } } : {}),
+        ...(dueFrom || dueTo ? { dueDate: { ...(dueFrom ? { gte: dueFrom } : {}), ...(dueTo ? { lte: dueTo } : {}) } } : {}),
+      },
       select: {
         id: true,
         tipo: true,
@@ -41,12 +83,16 @@ export class FinanceWorkQueueService {
         financeCategoryId: true,
         _count: { select: { documents: true, settlements: true } },
       },
-      take: 500,
-      orderBy: { dueDate: 'asc' },
+      take: 2001,
+      orderBy: { dueDate: filters?.sort === 'desc' ? 'desc' : 'asc' },
     });
+    const truncated = rows.length > 2000;
+    const visibleRows = truncated ? rows.slice(0, 2000) : rows;
+    const page = Number.isFinite(filters?.page) && (filters?.page ?? 1) > 0 ? Math.floor(filters!.page!) : 1;
+    const pageSize = Math.min(50, Math.max(1, Math.floor(filters?.pageSize || 8)));
     const counts = {} as Record<QueueKind, number>;
     const items: Record<string, Array<{ id: string; descricao: string; dueDate: string; tipo: string }>> = {};
-    for (const row of rows) {
+    for (const row of visibleRows) {
       const kinds = classifyQueues(
         {
           tipo: row.tipo === 'receber' ? 'receber' : 'pagar',
@@ -64,14 +110,12 @@ export class FinanceWorkQueueService {
       for (const kind of kinds) {
         counts[kind] = (counts[kind] ?? 0) + 1;
         const bucket = items[kind] ?? [];
-        if (bucket.length < 25) {
-          bucket.push({
-            id: row.id,
-            descricao: row.descricao,
-            dueDate: isoDateOnly(row.dueDate),
-            tipo: row.tipo,
-          });
-        }
+        bucket.push({
+          id: row.id,
+          descricao: row.descricao,
+          dueDate: isoDateOnly(row.dueDate),
+          tipo: row.tipo,
+        });
         items[kind] = bucket;
       }
     }
@@ -94,14 +138,22 @@ export class FinanceWorkQueueService {
       },
     });
     if (conflicts) counts.omie_conflict = conflicts;
+    const start = (page - 1) * pageSize;
+    const paged: typeof items = {};
+    for (const [kind, bucket] of Object.entries(items)) {
+      paged[kind] = bucket.slice(start, start + pageSize);
+    }
     return {
       today,
       readiness,
       accountCount,
       categoryCount,
       counts,
-      items,
-      openPayable: rows.filter((row) => row.tipo === 'pagar' && OPEN.includes(row.status as 'pendente' | 'parcial')).length,
+      items: paged,
+      page,
+      pageSize,
+      truncated,
+      openPayable: visibleRows.filter((row) => row.tipo === 'pagar' && OPEN.includes(row.status as 'pendente' | 'parcial')).length,
     };
   }
 }

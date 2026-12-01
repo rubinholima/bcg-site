@@ -125,9 +125,21 @@ export class FinanceOperationalController {
     @Query('status') status?: string,
     @Query('frequency') frequency?: string,
     @Query('search') search?: string,
+    @Query('supplierId') supplierId?: string,
+    @Query('customerId') customerId?: string,
+    @Query('financeCategoryId') financeCategoryId?: string,
+    @Query('costCenterId') costCenterId?: string,
   ) {
     const tid = await this.requireTenant(req, tenantId);
-    const rows = await this.recurrences.list(tid, { status, frequency, search });
+    const rows = await this.recurrences.list(tid, {
+      status,
+      frequency,
+      search,
+      supplierId,
+      customerId,
+      financeCategoryId,
+      costCenterId,
+    });
     return rows.map((row) => ({
       ...row,
       amount: moneyToNumber(row.amount),
@@ -213,9 +225,32 @@ export class FinanceOperationalController {
     @Req() req: Request & { user: CognitoJwtPayload },
     @Query('tenantId') tenantId: string,
     @Query('today') today?: string,
+    @Query('financeAccountId') financeAccountId?: string,
+    @Query('financeCategoryId') financeCategoryId?: string,
+    @Query('costCenterId') costCenterId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('dueFrom') dueFrom?: string,
+    @Query('dueTo') dueTo?: string,
+    @Query('sort') sort?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
     const tid = await this.requireTenant(req, tenantId);
-    return this.queues.summary(tid, today ? isoDateOnly(today) : undefined, true);
+    return this.queues.summary(tid, today ? isoDateOnly(today) : undefined, true, {
+      financeAccountId,
+      financeCategoryId,
+      costCenterId,
+      departmentId,
+      status,
+      search,
+      dueFrom,
+      dueTo,
+      sort: sort === 'desc' ? 'desc' : 'asc',
+      page: page ? Number(page) : 1,
+      pageSize: pageSize ? Number(pageSize) : 8,
+    });
   }
 
   @Post('baixas/:id/estornar')
