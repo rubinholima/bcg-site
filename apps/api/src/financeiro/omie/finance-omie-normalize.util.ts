@@ -71,6 +71,12 @@ export function normalizeOmieTitulo(
     penaltyAmount: asMoney(row.valor_multa),
     discountAmount: asMoney(row.valor_desconto),
     paidAmount: settlement.paid,
+    settlementCompleteness:
+      settlement.paid != null && settlement.date
+        ? 'verified'
+        : /pago|recebido|liquidado/i.test(asText(row.status_titulo) ?? '')
+          ? 'incomplete'
+          : 'none',
     statusOmie: asText(row.status_titulo),
     settlementDate: settlement.date,
     accountLabel: asText(row.nome_conta_corrente),

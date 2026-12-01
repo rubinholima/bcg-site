@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { TenantsService } from '../../tenants/tenants.service';
+import { assertOmieFinanceReadOnly, redactOmieText } from '../../financeiro/omie/finance-omie-readonly.util';
 
 const OMIE_BASE = 'https://app.omie.com.br/api/v1';
 
@@ -42,6 +43,7 @@ export interface OmieListagemDto {
   pagina: number;
   registrosPorPagina: number;
   items: Record<string, unknown>[];
+  totalPages?: number | null;
   /** Quando há busca por texto, indica que o total/refino é local sobre o lote buscado na API. */
   buscaAplicadaLocal?: boolean;
   aviso?: string;
@@ -189,10 +191,10 @@ export class OmieService {
         const text = await res.text();
         let data: Record<string, unknown>;
         try {
-          data = JSON.parse(text) as Record<string, unknown>;
+          data = JSON.parse(text.replace(/(:\s*)(-?\d{16,})(\s*[,}\]])/g, '$1"$2"$3')) as Record<string, unknown>;
         } catch {
           throw new ServiceUnavailableException(
-            `Resposta inválida do Omie (${res.status}): ${text.slice(0, 240)}`,
+            `Resposta inválida do Omie (${res.status}): ${redactOmieText(text).slice(0, 240)}`,
           );
         }
         return data;
@@ -1710,6 +1712,7 @@ export class OmieService {
     },
   ): Promise<OmieListagemDto> {
     const cred = await this.getCredentialsForTenantOrThrow(tenantId);
+    assertOmieFinanceReadOnly('/financas/contareceber/', 'ListarContasReceber');
     const filtro: FinanceiroTituloFiltro = opts?.filtro ?? 'todos';
     const buscaRaw = opts?.busca?.trim().toLowerCase() ?? '';
     const comBusca = Boolean(buscaRaw);
@@ -1759,6 +1762,7 @@ export class OmieService {
     return {
       ok: true,
       total,
+      totalPages: this.totalPages(data, registrosPorPagina, total),
       pagina: paginaReq,
       registrosPorPagina,
       items,
@@ -1781,6 +1785,7 @@ export class OmieService {
     },
   ): Promise<OmieListagemDto> {
     const cred = await this.getCredentialsForTenantOrThrow(tenantId);
+    assertOmieFinanceReadOnly('/financas/contapagar/', 'ListarContasPagar');
     const filtro: FinanceiroTituloFiltro = opts?.filtro ?? 'todos';
     const buscaRaw = opts?.busca?.trim().toLowerCase() ?? '';
     const comBusca = Boolean(buscaRaw);
@@ -1831,6 +1836,7 @@ export class OmieService {
     return {
       ok: true,
       total,
+      totalPages: this.totalPages(data, registrosPorPagina, total),
       pagina: paginaReq,
       registrosPorPagina,
       items,
@@ -2029,4 +2035,55 @@ export class OmieService {
       ? { configured: true, ok: true }
       : { configured: true, ok: false, message: ping.message };
   }
+
+  async listFinanceRead(
+    tenantId: string,
+    resource: 'account' | 'category' | 'participant' | 'department' | 'project' | 'movement',
+    opts: { pagina: number; registrosPorPagina: number; dateFrom?: string; dateTo?: string },
+  ): Promise<OmieListagemDto> {
+    const spec = {
+      account: { path: '/geral/contacorrente/', call: 'ListarContasCorrentes', keys: ['ListarContasCorrentes'] },
+      category: { path: '/geral/categorias/', call: 'ListarCategorias', keys: ['categoria_cadastro'] },
+      participant: { path: '/geral/clientes/', call: 'ListarClientes', keys: ['clientes_cadastro'] },
+      department: { path: '/geral/departamentos/', call: 'ListarDepartamentos', keys: ['departamentos'] },
+      project: { path: '/geral/projetos/', call: 'ListarProjetos', keys: ['cadastro'] },
+      movement: { path: '/financas/mf/', call: 'ListarMovimentos', keys: ['movimentos'] },
+    }[resource];
+    assertOmieFinanceReadOnly(spec.path, spec.call);
+    const cred = await this.getCredentialsForTenantOrThrow(tenantId);
+    const page = Math.max(1, opts.pagina);
+    const size = resource === 'movement' ? Math.min(50, opts.registrosPorPagina) : Math.min(100, opts.registrosPorPagina);
+    const from = omieDay(opts.dateFrom);
+    const to = omieDay(opts.dateTo);
+    const param = resource === 'movement'
+      ? { nPagina: page, nRegPorPagina: size, cTpLancamento: 'BX', cExibirDepartamentos: 'S', ...(from ? { dDtAltDe: from } : {}), ...(to ? { dDtAltAte: to } : {}) }
+      : {
+          pagina: page,
+          registros_por_pagina: size,
+          ...(resource === 'participant' ? { apenas_importado_api: 'N' } : {}),
+          ...((resource === 'account' || resource === 'project') && from ? { filtrar_por_data_de: from, filtrar_apenas_alteracao: 'S' } : {}),
+          ...((resource === 'account' || resource === 'project') && to ? { filtrar_por_data_ate: to } : {}),
+        };
+    const data = await this.omiePost(cred, spec.path, spec.call, [param]);
+    if (data.faultstring) {
+      return { ok: false, message: redactOmieText(String(data.faultstring)), total: 0, pagina: page, registrosPorPagina: size, items: [] };
+    }
+    const raw = spec.keys.map((key) => data[key]).find(Array.isArray);
+    const items = (raw ?? []) as Record<string, unknown>[];
+    const total = Number(data.total_de_registros ?? data.nTotRegistros ?? items.length);
+    return { ok: true, total, totalPages: this.totalPages(data, size, total), pagina: page, registrosPorPagina: size, items };
+  }
+
+  private totalPages(data: Record<string, unknown>, pageSize: number, total: number): number | null {
+    const raw = Number(data.total_de_paginas ?? data.nTotPaginas);
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    if (total > 0 && pageSize > 0) return Math.ceil(total / pageSize);
+    return null;
+  }
+}
+
+function omieDay(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const [year, month, day] = iso.slice(0, 10).split('-');
+  return year && month && day ? `${day}/${month}/${year}` : undefined;
 }

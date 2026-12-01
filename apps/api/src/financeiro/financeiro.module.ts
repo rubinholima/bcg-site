@@ -45,6 +45,7 @@ import { FinanceOmieSyncController } from './omie/finance-omie-sync.controller';
 import { FinanceOmieConnectionService } from './omie/finance-omie-connection.service';
 import { FinanceOmieSyncService } from './omie/finance-omie-sync.service';
 import { FinanceOmieReconciliationService } from './omie/finance-omie-reconciliation.service';
+import { FinanceOmieCatalogService } from './omie/finance-omie-catalog.service';
 import { S3Module } from '../s3/s3.module';
 
 @Module({
@@ -95,6 +96,7 @@ import { S3Module } from '../s3/s3.module';
     FinanceOmieConnectionService,
     FinanceOmieSyncService,
     FinanceOmieReconciliationService,
+    FinanceOmieCatalogService,
   ],
   exports: [
     CustomersService,

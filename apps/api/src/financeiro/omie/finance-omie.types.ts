@@ -7,7 +7,8 @@ export type FinanceOmieSyncBatchStatus =
   | 'RUNNING'
   | 'COMPLETED'
   | 'COMPLETED_WITH_WARNINGS'
-  | 'FAILED';
+  | 'FAILED'
+  | 'PARTIAL';
 
 export type FinanceOmieReconciliationState =
   | 'UNMATCHED'
@@ -52,6 +53,7 @@ export type FinanceOmieNormalizedTitulo = {
   categoryLabel: string | null;
   installment: string | null;
   notes: string | null;
+  settlementCompleteness?: 'verified' | 'incomplete' | 'none';
   reconciliationConciliado: string | null;
 };
 

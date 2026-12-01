@@ -288,6 +288,9 @@ model Tenant {
   financeOmieMirrorRecords FinanceOmieMirrorRecord[]
   financeOmieReconciliationDecisions FinanceOmieReconciliationDecision[]
   financeOmieEntityMappings FinanceOmieEntityMapping[]
+  financeOmieCatalogItems FinanceOmieCatalogItem[]
+  financeOmieSettlementMirrors FinanceOmieSettlementMirror[]
+  financeOmieSyncCheckpoints FinanceOmieSyncCheckpoint[]
   customers             Customer[]
   registrationInvites   RegistrationInvite[]
   scouts                Scout[]
@@ -1322,6 +1325,77 @@ model FinanceOmieEntityMapping {
   updatedAt   DateTime @updatedAt
   @@unique([tenantId, mappingKind, omieKey])
   @@index([tenantId, mappingKind])
+}
+
+model FinanceOmieCatalogItem {
+  id               String   @id @default(cuid())
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// account | category | participant | department | project
+  resourceType     String
+  externalId       String
+  name             String?
+  parentExternalId String?
+  classification   String?
+  documentNumber   String?
+  active           Boolean?
+  maskedAccount    String?
+  institution      String?
+  accountType      String?
+  currency         String?
+  payload          Json
+  lastSyncedAt     DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  @@unique([tenantId, resourceType, externalId])
+  @@index([tenantId, resourceType])
+}
+
+model FinanceOmieSettlementMirror {
+  id                      String    @id @default(cuid())
+  tenantId                String
+  tenant                  Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  externalSettlementId    String
+  relatedTitleExternalId  String?
+  settlementDate          DateTime? @db.Date
+  principal               Decimal?  @db.Decimal(14, 2)
+  paidAmount              Decimal?  @db.Decimal(14, 2)
+  interest                Decimal?  @db.Decimal(14, 2)
+  penalty                 Decimal?  @db.Decimal(14, 2)
+  discount                Decimal?  @db.Decimal(14, 2)
+  accountExternalId       String?
+  status                  String?
+  incomplete              Boolean   @default(false)
+  payload                 Json
+  lastSyncedAt            DateTime  @default(now())
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  @@unique([tenantId, externalSettlementId])
+  @@index([tenantId, relatedTitleExternalId])
+}
+
+model FinanceOmieSyncCheckpoint {
+  id                String    @id @default(cuid())
+  tenantId          String
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resourceType      String
+  /// running | partial | complete | failed
+  status            String
+  nextPage          Int?
+  totalPages        Int?
+  totalRecords      Int?
+  pagesProcessed    Int       @default(0)
+  recordsReceived   Int       @default(0)
+  recordsCreated    Int       @default(0)
+  recordsUpdated    Int       @default(0)
+  recordsUnchanged  Int       @default(0)
+  recordsRejected   Int       @default(0)
+  lastError         String?   @db.Text
+  dateFrom          DateTime? @db.Date
+  dateTo            DateTime? @db.Date
+  updatedAt         DateTime  @updatedAt
+  @@unique([tenantId, resourceType])
+  @@index([tenantId, status])
 }
 
 // ========== CUP360 Payment Core (provider-independent) ==========

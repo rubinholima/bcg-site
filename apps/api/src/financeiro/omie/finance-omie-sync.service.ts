@@ -11,6 +11,10 @@ import {
   snapshotHashFromRow,
 } from './finance-omie-identity.util';
 import { normalizeOmieTitulo } from './finance-omie-normalize.util';
+import {
+  redactOmieText,
+  syncCoverage,
+} from './finance-omie-readonly.util';
 import { matchOmieMirrorToCup360, type Cup360LancamentoLike } from './finance-omie-matching.util';
 import {
   createSyncProgressAcc,
@@ -46,6 +50,7 @@ export class FinanceOmieSyncService {
       dateTo?: string;
       actorUserId?: string | null;
       actorName?: string | null;
+      resume?: boolean;
     },
   ) {
     const running = await this.prisma.financeOmieSyncBatch.findFirst({
@@ -115,8 +120,13 @@ export class FinanceOmieSyncService {
         : undefined;
 
     try {
+      const checkpoints = opts.resume
+        ? await this.prisma.financeOmieSyncCheckpoint.findMany({ where: { tenantId, resourceType: { in: ['ap', 'ar'] } } })
+        : [];
+      const startFor = (resource: 'ap' | 'ar') => checkpoints.find((item) => item.resourceType === resource)?.nextPage ?? 1;
+      let partial = false;
       if (opts.syncType === 'ap' || opts.syncType === 'both') {
-        const r = await this.syncTituloTipo(tenantId, batch.id, 'pagar', 'ap', filtros, acc);
+        const r = await this.syncTituloTipo(tenantId, batch.id, 'pagar', 'ap', filtros, acc, startFor('ap'));
         pagesProcessed += r.pages;
         recordsRead += r.read;
         recordsNew += r.created;
@@ -125,9 +135,11 @@ export class FinanceOmieSyncService {
         conflicts += r.conflicts;
         errors += r.errors;
         warnings.push(...r.warnings);
+        partial = partial || r.coverage.status === 'partial';
+        await this.saveCheckpoint(tenantId, 'ap', r.coverage, opts);
       }
       if (opts.syncType === 'ar' || opts.syncType === 'both') {
-        const r = await this.syncTituloTipo(tenantId, batch.id, 'receber', 'ar', filtros, acc);
+        const r = await this.syncTituloTipo(tenantId, batch.id, 'receber', 'ar', filtros, acc, startFor('ar'));
         pagesProcessed += r.pages;
         recordsRead += r.read;
         recordsNew += r.created;
@@ -136,10 +148,17 @@ export class FinanceOmieSyncService {
         conflicts += r.conflicts;
         errors += r.errors;
         warnings.push(...r.warnings);
+        partial = partial || r.coverage.status === 'partial';
+        await this.saveCheckpoint(tenantId, 'ar', r.coverage, opts);
       }
 
-      const finalStatus =
-        errors > 0 ? 'FAILED' : warnings.length ? 'COMPLETED_WITH_WARNINGS' : 'COMPLETED';
+      const finalStatus = partial
+        ? 'PARTIAL'
+        : errors > 0
+          ? 'FAILED'
+          : warnings.length
+            ? 'COMPLETED_WITH_WARNINGS'
+            : 'COMPLETED';
 
       await this.prisma.financeOmieSyncBatch.update({
         where: { id: batch.id },
@@ -230,6 +249,7 @@ export class FinanceOmieSyncService {
     kind: 'ap' | 'ar',
     filtros?: { dataMovimentoDe?: string; dataMovimentoAte?: string },
     acc?: FinanceOmieSyncProgressAcc,
+    startPage = 1,
   ) {
     if (acc) acc.failureStage = kind;
     const warnings: string[] = [];
@@ -280,7 +300,12 @@ export class FinanceOmieSyncService {
       ),
     );
 
-    for (let pagina = 1; pagina <= MAX_PAGES_PER_RUN; pagina++) {
+    const start = Math.max(1, startPage);
+    let totalPages: number | null = null;
+    let lastPageFull = false;
+    let failed = false;
+    let successfulPages = 0;
+    for (let pagina = start; pagina < start + MAX_PAGES_PER_RUN; pagina++) {
       const list =
         kind === 'ap'
           ? await this.omie.listContasPagar(tenantId, {
@@ -302,10 +327,16 @@ export class FinanceOmieSyncService {
         acc.pagesProcessed += 1;
       }
       if (!list.ok) {
-        warnings.push(list.message ?? 'Falha ao listar Omie');
+        warnings.push(redactOmieText(list.message ?? 'Falha ao listar Omie'));
+        failed = true;
         break;
       }
-      if (!list.items.length) break;
+      successfulPages += 1;
+      totalPages = list.totalPages ?? (list.total > 0 ? Math.ceil(list.total / PAGE_SIZE) : totalPages);
+      if (!list.items.length) {
+        lastPageFull = false;
+        break;
+      }
 
       for (const row of list.items) {
         read++;
@@ -385,9 +416,14 @@ export class FinanceOmieSyncService {
           if (acc) acc.conflicts += 1;
         }
 
+        const previousPaid = (existingMirror?.normalizedData as { paidAmount?: number | null } | null)?.paidAmount;
+        const invalidatedPaidAmount = previousPaid != null && normalized.paidAmount == null;
         const changeSummary =
-          existingMirror && existingMirror.snapshotHash && existingMirror.snapshotHash !== hash
-            ? { previousHash: existingMirror.snapshotHash, nextHash: hash }
+          existingMirror && (existingMirror.snapshotHash !== hash || invalidatedPaidAmount)
+            ? {
+                ...(existingMirror.snapshotHash !== hash ? { previousHash: existingMirror.snapshotHash, nextHash: hash } : {}),
+                ...(invalidatedPaidAmount ? { invalidatedPaidAmount: true } : {}),
+              }
             : undefined;
 
         if (existingMirror) {
@@ -463,10 +499,47 @@ export class FinanceOmieSyncService {
         }
       }
 
-      if (list.items.length < PAGE_SIZE) break;
-      if (pagina >= Math.ceil((list.total ?? 0) / PAGE_SIZE)) break;
+      lastPageFull = list.items.length >= PAGE_SIZE;
+      if (!lastPageFull) break;
+      if (totalPages != null && pagina >= totalPages) {
+        lastPageFull = false;
+        break;
+      }
     }
 
-    return { pages, read, created, updated, possible, conflicts, errors, warnings };
+    const coverage = syncCoverage({
+      startPage: start,
+      pagesProcessed: successfulPages,
+      totalPages,
+      lastPageFull,
+      failed,
+    });
+    return { pages, read, created, updated, possible, conflicts, errors, warnings, coverage };
+  }
+
+  private async saveCheckpoint(
+    tenantId: string,
+    resourceType: 'ap' | 'ar',
+    coverage: { status: 'complete' | 'partial'; nextPage: number | null },
+    opts: { dateFrom?: string; dateTo?: string },
+  ) {
+    await this.prisma.financeOmieSyncCheckpoint.upsert({
+      where: { tenantId_resourceType: { tenantId, resourceType } },
+      create: {
+        tenantId,
+        resourceType,
+        status: coverage.status,
+        nextPage: coverage.nextPage,
+        dateFrom: opts.dateFrom ? new Date(opts.dateFrom) : null,
+        dateTo: opts.dateTo ? new Date(opts.dateTo) : null,
+      },
+      update: {
+        status: coverage.status,
+        nextPage: coverage.nextPage,
+        lastError: null,
+        dateFrom: opts.dateFrom ? new Date(opts.dateFrom) : null,
+        dateTo: opts.dateTo ? new Date(opts.dateTo) : null,
+      },
+    });
   }
 }

@@ -19,6 +19,7 @@ import { FinanceCapabilityGuard } from '../finance-capability.guard';
 import { FinanceOmieConnectionService } from './finance-omie-connection.service';
 import { FinanceOmieSyncService } from './finance-omie-sync.service';
 import { FinanceOmieReconciliationService } from './finance-omie-reconciliation.service';
+import { FinanceOmieCatalogService } from './finance-omie-catalog.service';
 import type { FinanceOmieSyncType } from './finance-omie.types';
 
 @Controller('financeiro/omie')
@@ -29,6 +30,7 @@ export class FinanceOmieSyncController {
     private readonly connection: FinanceOmieConnectionService,
     private readonly sync: FinanceOmieSyncService,
     private readonly reconciliation: FinanceOmieReconciliationService,
+    private readonly catalog: FinanceOmieCatalogService,
     private readonly tenantAccess: TenantAccessService,
   ) {}
 
@@ -71,7 +73,7 @@ export class FinanceOmieSyncController {
   async runSync(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Body()
-    body: { tenantId: string; syncType?: FinanceOmieSyncType; dateFrom?: string; dateTo?: string },
+    body: { tenantId: string; syncType?: FinanceOmieSyncType; dateFrom?: string; dateTo?: string; resume?: boolean },
   ) {
     const tid = await this.requireTenant(req, body.tenantId);
     const actor = await this.actor(req);
@@ -83,6 +85,7 @@ export class FinanceOmieSyncController {
       syncType,
       dateFrom: body.dateFrom,
       dateTo: body.dateTo,
+      resume: body.resume,
       actorUserId: actor.userId,
       actorName: actor.name,
     });
@@ -187,5 +190,84 @@ export class FinanceOmieSyncController {
   ) {
     const tid = await this.requireTenant(req, tenantId);
     return this.reconciliation.importOmieCrosscheck(tid, batchId);
+  }
+
+  @Get('cobertura')
+  @RequireFinance('finance_omie_view')
+  async coverage(@Req() req: Request & { user: CognitoJwtPayload }, @Query('tenantId') tenantId?: string) {
+    return this.catalog.coverage(await this.requireTenant(req, tenantId));
+  }
+
+  @Get('catalogo')
+  @RequireFinance('finance_omie_view')
+  async listCatalogItems(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+    @Query('resource') resource?: string,
+    @Query('page') page?: string,
+  ) {
+    const tid = await this.requireTenant(req, tenantId);
+    return this.catalog.listCatalog(tid, resource ?? 'account', page ? parseInt(page, 10) : 1);
+  }
+
+  @Get('liquidacoes')
+  @RequireFinance('finance_omie_view')
+  async settlements(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+    @Query('page') page?: string,
+  ) {
+    return this.catalog.listSettlements(await this.requireTenant(req, tenantId), page ? parseInt(page, 10) : 1);
+  }
+
+  @Get('previsao')
+  @RequireFinance('finance_omie_view')
+  async preview(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+    @Query('page') page?: string,
+  ) {
+    return this.catalog.preview(await this.requireTenant(req, tenantId), page ? parseInt(page, 10) : 1);
+  }
+
+  @Post('catalogo/sincronizar')
+  @RequireFinance('finance_omie_sync')
+  async syncCatalog(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Body() body: { tenantId: string; resource: string; dateFrom?: string; dateTo?: string; resume?: boolean },
+  ) {
+    const tid = await this.requireTenant(req, body.tenantId);
+    return this.catalog.syncResource(tid, body.resource, body);
+  }
+
+  @Post('mapeamento')
+  @RequireFinance('finance_omie_reconcile')
+  async map(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Body() body: { tenantId: string; mappingKind: string; omieKey: string; targetId: string; label?: string; replaceConfirmed?: boolean },
+  ) {
+    return this.catalog.linkMapping(await this.requireTenant(req, body.tenantId), body);
+  }
+
+  @Post('catalogo/criar')
+  @RequireFinance('finance_accounts_manage')
+  async createCatalog(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Body() body: { tenantId: string; resource: string; externalId: string; role?: 'supplier' | 'customer'; currency?: string },
+  ) {
+    const tid = await this.requireTenant(req, body.tenantId);
+    const actor = await this.actor(req);
+    return this.catalog.createCanonicalFromCatalog(tid, body, actor.userId);
+  }
+
+  @Post('integracao/confirmar')
+  @RequireFinance('finance_import_execute')
+  async confirm(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Body() body: { tenantId: string; externalIds: string[] },
+  ) {
+    const tid = await this.requireTenant(req, body.tenantId);
+    const actor = await this.actor(req);
+    return this.catalog.confirmReady(tid, body.externalIds ?? [], actor.userId, actor.name);
   }
 }
