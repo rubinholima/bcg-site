@@ -45,6 +45,39 @@ describe('finance-omie AP/AR normalize', () => {
     expect(n?.supplierOmieId).toBe('7');
     expect(n?.documentNumber).toBe('NF-1');
     expect(n?.originalAmount).toBe(1500.5);
+    expect(n?.paidAmount).toBeNull();
+    expect(n?.settlementDate).toBeNull();
+    expect(n?.statusOmie).toBe('PAGO');
+  });
+
+  it('não copia o principal quando a baixa está ausente', () => {
+    const n = normalizeOmieTitulo(
+      {
+        codigo_lancamento_omie: '2800000001',
+        valor_documento: 475.23,
+        status_titulo: 'PAGO',
+        data_vencimento: '2502-05-06',
+      },
+      'pagar',
+    );
+    expect(n?.omieLancamentoId).toBe('2800000001');
+    expect(n?.paidAmount).toBeNull();
+    expect(n?.dueDate).toBeNull();
+  });
+
+  it('preserva valor e data só quando o bloco de baixa existe', () => {
+    const n = normalizeOmieTitulo(
+      {
+        codigo_lancamento_omie: '99',
+        valor_documento: 100,
+        status_titulo: 'PAGO',
+        pagamento: { valor: 110.5, data: '10/08/2026' },
+      },
+      'pagar',
+    );
+    expect(n?.paidAmount).toBe(110.5);
+    expect(n?.settlementDate).toBe('2026-08-10');
+    expect(n?.originalAmount).toBe(100);
   });
 
   it('normaliza AR', () => {

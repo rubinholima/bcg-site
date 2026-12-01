@@ -17,7 +17,7 @@ export class FinanceAccessService {
 
   async assertCapability(user: CognitoJwtPayload, capability: FinanceCapability): Promise<void> {
     const role = this.roleFrom(user);
-    if (role === 'super_admin' || role === 'company_admin') return;
+    if (role === 'super_admin') return;
     const slugs = await this.modulesService.getSlugsForActor(user.sub, role);
     if (!hasFinanceCapability(slugs, capability, role)) {
       throw new ForbiddenException('Sem permissão para esta ação no Financeiro.');
@@ -27,15 +27,12 @@ export class FinanceAccessService {
   async capabilityMap(user: CognitoJwtPayload): Promise<Record<FinanceCapability, boolean>> {
     const role = this.roleFrom(user);
     const slugs =
-      role === 'super_admin' || role === 'company_admin'
+      role === 'super_admin'
         ? ['*']
         : await this.modulesService.getSlugsForActor(user.sub, role);
     const out = {} as Record<FinanceCapability, boolean>;
     for (const c of ALL_FINANCE_CAPABILITIES) {
-      out[c] =
-        role === 'super_admin' ||
-        role === 'company_admin' ||
-        hasFinanceCapability(slugs, c, role);
+      out[c] = role === 'super_admin' || hasFinanceCapability(slugs, c, role);
     }
     return out;
   }

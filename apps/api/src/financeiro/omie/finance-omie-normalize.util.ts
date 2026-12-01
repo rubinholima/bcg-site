@@ -16,7 +16,12 @@ function asMoney(v: unknown): number | null {
 function asIsoDate(v: unknown): string | null {
   const s = asText(v);
   if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const iso = s.slice(0, 10);
+    const year = Number(iso.slice(0, 4));
+    if (year < 2000 || year > 2100) return null;
+    return iso;
+  }
   const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   if (m) return `${m[3]}-${m[2]}-${m[1]}`;
   return null;
@@ -65,7 +70,7 @@ export function normalizeOmieTitulo(
     interestAmount: asMoney(row.valor_juros),
     penaltyAmount: asMoney(row.valor_multa),
     discountAmount: asMoney(row.valor_desconto),
-    paidAmount: settlement.paid ?? asMoney(row.valor_documento),
+    paidAmount: settlement.paid,
     statusOmie: asText(row.status_titulo),
     settlementDate: settlement.date,
     accountLabel: asText(row.nome_conta_corrente),

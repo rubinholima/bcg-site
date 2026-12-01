@@ -23,10 +23,17 @@ type QueueRow = {
 
 type Account = { id: string; name: string };
 
+function formatDateOnly(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return value;
+}
+
 export default function FinanceiroFilaContaPage() {
   const searchParams = useSearchParams();
   const { tenantId } = useFinanceiroTenant();
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountsReady, setAccountsReady] = useState(false);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [accountId, setAccountId] = useState(searchParams.get("accountId") ?? "");
   const [tipo, setTipo] = useState<"pagar" | "receber">("pagar");
@@ -42,6 +49,7 @@ export default function FinanceiroFilaContaPage() {
     void api.get<Account[]>(`/financeiro/contas?tenantId=${tenantId}&activeOnly=true`).then(({ data }) => {
       const list = Array.isArray(data) ? data : [];
       setAccounts(list);
+      setAccountsReady(true);
       if (!accountId && list[0]) setAccountId(list[0].id);
     });
     void api
@@ -139,7 +147,11 @@ export default function FinanceiroFilaContaPage() {
       ) : null}
 
       <div className="space-y-2">
-        {rows.length === 0 ? (
+        {accountsReady && accounts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Nenhuma conta financeira configurada. A fila fica indisponível até existir uma conta.
+          </p>
+        ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nenhum título pendente nesta fila.</p>
         ) : (
           rows.map((r) => (
@@ -152,7 +164,7 @@ export default function FinanceiroFilaContaPage() {
                   {r.descricao}
                 </Link>
                 <p className="text-xs text-muted-foreground">
-                  {r.contraparte ?? "—"} · {new Date(r.dueDate).toLocaleDateString("pt-BR")} · {r.status}
+                  {r.contraparte ?? "—"} · {formatDateOnly(r.dueDate)} · {r.status}
                 </p>
               </div>
               <div className="text-sm tabular-nums text-foreground">

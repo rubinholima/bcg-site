@@ -15,4 +15,22 @@ describe('finance-access.util', () => {
     expect(hasFinanceCapability(['finance_bank_data_view'], 'finance_bank_data_view')).toBe(true);
     expect(hasFinanceCapability(['finance_view'], 'finance_bank_data_view')).toBe(false);
   });
+
+  it('super_admin acessa sem módulo explícito', () => {
+    expect(hasFinanceCapability([], 'finance_pay', 'super_admin')).toBe(true);
+  });
+
+  it('cargo organizacional não concede financeiro', () => {
+    for (const role of ['company_admin', 'ceo', 'diretoria', 'editor', 'analista']) {
+      expect(hasFinanceCapability([], 'finance_view', role)).toBe(false);
+      expect(hasFinanceCapability([], 'finance_pay', role)).toBe(false);
+      expect(hasFinanceCapability([], 'finance_omie_sync', role)).toBe(false);
+    }
+  });
+
+  it('módulo explícito vale para qualquer cargo', () => {
+    expect(hasFinanceCapability(['adm_financeiro'], 'finance_reports_export', 'ceo')).toBe(true);
+    expect(hasFinanceCapability(['finance_pay'], 'finance_pay', 'company_admin')).toBe(true);
+    expect(hasFinanceCapability(['finance_pay'], 'finance_omie_sync', 'company_admin')).toBe(false);
+  });
 });

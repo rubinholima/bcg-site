@@ -74,7 +74,7 @@ export function hasFinanceCapability(
   capability: FinanceCapability,
   platformRole?: string,
 ): boolean {
-  if (platformRole === 'super_admin' || platformRole === 'company_admin') return true;
+  if (platformRole === 'super_admin') return true;
   if (moduleSlugs.includes('adm_financeiro') && ADM_FINANCE_IMPLIES.includes(capability)) {
     return true;
   }

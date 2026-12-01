@@ -55,7 +55,7 @@ export class FinanceSettlementService {
     opts: { manual?: boolean; accountOverride?: boolean },
   ) {
     const role = user.role ?? user['cognito:groups']?.[0] ?? 'user';
-    if (role === 'super_admin' || role === 'company_admin') return;
+    if (role === 'super_admin') return;
     const slugs = await this.modulesService.getSlugsForActor(user.sub, role);
     const userId = user.sub;
     const canPay =
