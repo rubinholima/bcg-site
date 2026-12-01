@@ -39,6 +39,7 @@ const NAV = [
   { href: "/dashboard/adm/financeiro/contas/fila", label: "Fila por conta" },
   { href: "/dashboard/adm/financeiro/central", label: "Central de trabalho" },
   { href: "/dashboard/adm/financeiro/centros-custo", label: "Centros de custo" },
+  { href: "/dashboard/adm/financeiro/centros-custo/relatorio", label: "Relatório de centros" },
   { href: "/dashboard/adm/financeiro/recorrencias", label: "Recorrências" },
   { href: "/dashboard/adm/financeiro/transferencias", label: "Transferências" },
   { href: "/dashboard/adm/financeiro/cartoes", label: "Cartões" },

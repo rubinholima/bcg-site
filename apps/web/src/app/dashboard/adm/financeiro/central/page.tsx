@@ -11,6 +11,17 @@ import { api } from "@/lib/api";
 import { useFinanceiroTenant } from "../financeiro-tenant-shell";
 import { extractFinanceError } from "../finance-api-helpers";
 
+const QUEUE_LINKS: Record<string, string> = {
+  bank_review: "/dashboard/adm/financeiro/extratos",
+  rh_pending: "/dashboard/adm/financeiro/rh",
+  rh_returned: "/dashboard/adm/financeiro/rh",
+  unallocated: "/dashboard/adm/financeiro/centros-custo/relatorio",
+  missing_opening_balance: "/dashboard/adm/financeiro/contas",
+  unreconciled: "/dashboard/adm/financeiro/conciliacao-bancaria",
+  reconciliation_conflict: "/dashboard/adm/financeiro/conciliacao-bancaria",
+  missing_document: "/dashboard/adm/financeiro/relatorios",
+};
+
 const LABELS: Record<string, string> = {
   draft: "Rascunhos",
   awaiting_review: "Aguardando revisão",
@@ -68,6 +79,8 @@ export default function CentralTrabalhoPage() {
   const [sort, setSort] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
   const [responsibleUserId, setResponsibleUserId] = useState("");
+  const [responsibleQuery, setResponsibleQuery] = useState("");
+  const [responsibleOptions, setResponsibleOptions] = useState<Array<{ id: string; label: string }>>([]);
   const [responsibility, setResponsibility] = useState("creator");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -193,7 +206,16 @@ export default function CentralTrabalhoPage() {
         </div>
         <div>
           <Label>Responsável</Label>
-          <Input className="text-foreground" value={responsibleUserId} onChange={(e) => { setPage(1); setResponsibleUserId(e.target.value); }} placeholder="Id do usuário" />
+          <Input className="text-foreground" value={responsibleQuery} placeholder="Buscar por nome" onChange={(e) => {
+            const value = e.target.value;
+            setResponsibleQuery(value);
+            if (!tenantId) return;
+            void api.get<Array<{ id: string; label: string }>>(`/financeiro/gestao/responsaveis?tenantId=${tenantId}&q=${encodeURIComponent(value)}`).then(({ data: rows }) => setResponsibleOptions(rows));
+          }} />
+          <NativeSelect value={responsibleUserId} onChange={(e) => { setPage(1); setResponsibleUserId(e.target.value); }}>
+            <option value="">Todos</option>
+            {responsibleOptions.map((user) => <option key={user.id} value={user.id}>{user.label}</option>)}
+          </NativeSelect>
         </div>
         <div>
           <Label>Papel</Label>
@@ -248,6 +270,7 @@ export default function CentralTrabalhoPage() {
               {(data.counts[key] ?? 0) === 0 ? (
                 <p className="text-xs text-muted-foreground">Nenhum registro.</p>
               ) : null}
+              {QUEUE_LINKS[key] ? <Link href={QUEUE_LINKS[key]} className="block text-xs text-primary hover:underline">Abrir fila</Link> : null}
             </CardContent>
           </Card>
         ))}
