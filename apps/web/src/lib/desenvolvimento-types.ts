@@ -57,6 +57,23 @@ export interface LearningPlayerLesson {
   externalUrl: string | null;
   mimeType: string | null;
   progress: { status: string; completedAt: string | null } | null;
+  academy?: {
+    objectives: string[];
+    vocabulary: { en: string; pt: string; usage: string }[];
+    examples: { en: string; pt: string }[];
+    dialogue: { speaker: string; en: string; pt: string }[];
+    grammar: string;
+    context: string;
+    exercises: Array<{
+      id: string;
+      type: "mc" | "tf" | "fill" | "match_en_pt" | "match_pt_en";
+      prompt: string;
+      options?: string[];
+      lefts?: string[];
+      rights?: string[];
+      explanation: string;
+    }>;
+  } | null;
   quiz: {
     id: string;
     passingScore: number;
@@ -66,15 +83,17 @@ export interface LearningPlayerLesson {
 }
 
 export interface LearningPlayerResponse {
+  preview?: boolean;
   enrollment: {
     id: string;
     status: string;
     progressPct: number;
     mandatory: boolean;
     dueAt: string | null;
-  };
+  } | null;
   course: {
     id: string;
+    contentKey?: string;
     title: string;
     subtitle: string | null;
     modules: { id: string; title: string; sortOrder: number; lessons: { id: string; title: string }[] }[];

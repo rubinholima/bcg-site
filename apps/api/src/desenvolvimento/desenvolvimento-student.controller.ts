@@ -27,6 +27,63 @@ export class DesenvolvimentoStudentController {
     return { sub: req.user?.sub ?? '', role: req.user?.role };
   }
 
+  @Get('official-courses')
+  officialCourses(@Req() req: ReqUser) {
+    return this.service.listOfficialCourses(this.actor(req));
+  }
+
+  @Get('preview/:contentKey')
+  preview(@Req() req: ReqUser, @Param('contentKey') contentKey: string) {
+    return this.service.getOfficialPreview(this.actor(req), contentKey);
+  }
+
+  @Post('preview/:contentKey/lessons/:lessonKey/quiz')
+  previewQuiz(
+    @Req() req: ReqUser,
+    @Param('contentKey') contentKey: string,
+    @Param('lessonKey') lessonKey: string,
+    @Body() body: { answers: QuizAnswerInput[] },
+  ) {
+    return this.service.gradePreviewQuiz(this.actor(req), contentKey, lessonKey, body.answers ?? []);
+  }
+
+  @Post('preview/:contentKey/lessons/:lessonKey/exercises/:exerciseId')
+  previewExercise(
+    @Req() req: ReqUser,
+    @Param('contentKey') contentKey: string,
+    @Param('lessonKey') lessonKey: string,
+    @Param('exerciseId') exerciseId: string,
+    @Body() body: { selectedIndex?: number; value?: boolean | string; pairs?: Record<string, string> },
+  ) {
+    return this.service.gradePreviewExercise(this.actor(req), contentKey, lessonKey, exerciseId, body);
+  }
+
+  @Post('courses/:courseId/enroll')
+  enroll(@Req() req: ReqUser, @Param('courseId') courseId: string) {
+    return this.service.enroll(this.actor(req), courseId);
+  }
+
+  @Get('certificates')
+  certificates(@Req() req: ReqUser) {
+    return this.service.listMyCertificates(this.actor(req));
+  }
+
+  @Get('certificates/:certificateId')
+  certificate(@Req() req: ReqUser, @Param('certificateId') certificateId: string) {
+    return this.service.getMyCertificate(this.actor(req), certificateId);
+  }
+
+  @Post('enrollments/:enrollmentId/lessons/:lessonId/exercises/:exerciseId')
+  gradeExercise(
+    @Req() req: ReqUser,
+    @Param('enrollmentId') enrollmentId: string,
+    @Param('lessonId') lessonId: string,
+    @Param('exerciseId') exerciseId: string,
+    @Body() body: { selectedIndex?: number; value?: boolean | string; pairs?: Record<string, string> },
+  ) {
+    return this.service.gradeExercise(this.actor(req), enrollmentId, lessonId, exerciseId, body);
+  }
+
   @Get('hub')
   hub(@Req() req: ReqUser) {
     return this.service.getStudentHub(this.actor(req));

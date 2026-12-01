@@ -7,6 +7,7 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { DesenvolvimentoService } from './desenvolvimento.service';
 import { DesenvolvimentoAdminController } from './desenvolvimento-admin.controller';
 import { DesenvolvimentoStudentController } from './desenvolvimento-student.controller';
+import { LearningCertificatePublicController } from './learning-certificate-public.controller';
 import { LearningContentImportService } from './content/learning-content-import.service';
 
 @Module({
@@ -14,6 +15,7 @@ import { LearningContentImportService } from './content/learning-content-import.
   controllers: [
     DesenvolvimentoAdminController,
     DesenvolvimentoStudentController,
+    LearningCertificatePublicController,
   ],
   providers: [DesenvolvimentoService, LearningContentImportService, ModuleAccessGuard],
   exports: [DesenvolvimentoService, LearningContentImportService],

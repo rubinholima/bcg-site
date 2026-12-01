@@ -26,6 +26,30 @@ export type LearningLiveMeta = {
   curriculum?: LearningCurriculumShell;
   /** Experiência premium do player (versionado, backward-compatible) */
   player?: Record<string, unknown>;
+  academy?: AcademyLessonBody;
+};
+
+export type AcademyExerciseType = "mc" | "tf" | "fill" | "match_en_pt" | "match_pt_en";
+
+export type AcademyExercise = {
+  id: string;
+  type: AcademyExerciseType;
+  prompt: string;
+  options?: string[];
+  lefts?: string[];
+  rights?: string[];
+  answer: number | boolean | string | Record<string, string>;
+  explanation: string;
+};
+
+export type AcademyLessonBody = {
+  objectives: string[];
+  vocabulary: { en: string; pt: string; usage: string }[];
+  examples: { en: string; pt: string }[];
+  dialogue: { speaker: string; en: string; pt: string }[];
+  grammar: string;
+  context: string;
+  exercises: AcademyExercise[];
 };
 
 export type LearningContentMediaRef = {

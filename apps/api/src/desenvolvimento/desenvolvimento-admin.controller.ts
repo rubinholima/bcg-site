@@ -38,6 +38,20 @@ export class DesenvolvimentoAdminController {
     return { sub: req.user?.sub ?? '', role: req.user?.role };
   }
 
+  @Get('overview')
+  overview(@Req() req: ReqUser, @Query('tenantId') tenantId?: string) {
+    return this.service.managementOverview(this.actor(req), tenantId?.trim() || undefined);
+  }
+
+  @Post('certificates/:certificateId/revoke')
+  revoke(
+    @Req() req: ReqUser,
+    @Param('certificateId') certificateId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.revokeCertificate(this.actor(req), certificateId, body.reason ?? '');
+  }
+
   @Get('courses')
   listCourses(@Req() req: ReqUser, @Query('tenantId') tenantId?: string) {
     return this.service.listAdminCourses(this.actor(req), tenantId);

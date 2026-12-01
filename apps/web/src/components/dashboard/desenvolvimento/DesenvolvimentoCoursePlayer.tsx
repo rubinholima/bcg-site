@@ -11,8 +11,15 @@ import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { cn } from "@/lib/utils";
 import { cup360 } from "@/lib/cup360-design-tokens";
 import { PremiumLessonPlayer } from "./player/PremiumLessonPlayer";
+import { AcademyLessonPanel } from "./AcademyLessonPanel";
 
-export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) {
+export function DesenvolvimentoCoursePlayer({
+  courseId,
+  previewKey,
+}: {
+  courseId?: string;
+  previewKey?: string;
+}) {
   const [data, setData] = useState<LearningPlayerResponse | null>(null);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -22,7 +29,10 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
   const load = useCallback(async (pickFirstLesson = false) => {
     setLoading(true);
     try {
-      const { data: res } = await api.get<LearningPlayerResponse>(`/desenvolvimento/courses/${courseId}/player`);
+      const url = previewKey
+        ? `/desenvolvimento/preview/${previewKey}`
+        : `/desenvolvimento/courses/${courseId}/player`;
+      const { data: res } = await api.get<LearningPlayerResponse>(url);
       setData(res);
       if (pickFirstLesson && res.lessons[0]) setActiveLessonId(res.lessons[0].id);
     } catch {
@@ -34,7 +44,7 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
 
   useEffect(() => {
     void load(true);
-  }, [courseId, load]);
+  }, [courseId, previewKey]);
 
   const activeIndex = useMemo(
     () => (data?.lessons.findIndex((l) => l.id === activeLessonId) ?? -1),
@@ -48,12 +58,12 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
   }, [activeLesson]);
 
   useEffect(() => {
-    if (premiumPlayer || !data || !activeLessonId) return;
+    if (data?.preview || !data?.enrollment || !activeLessonId) return;
     void api.post(`/desenvolvimento/enrollments/${data.enrollment.id}/lessons/${activeLessonId}/touch`);
   }, [data, activeLessonId, premiumPlayer]);
 
   const handleComplete = async () => {
-    if (!data || !activeLesson) return;
+    if (!data?.enrollment || !activeLesson) return;
     try {
       await api.post(
         `/desenvolvimento/enrollments/${data.enrollment.id}/lessons/${activeLesson.id}/complete`,
@@ -76,8 +86,11 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
       selectedIndex: quizAnswers[q.id] ?? -1,
     }));
     try {
+      const url = data.preview
+        ? `/desenvolvimento/preview/${previewKey}/lessons/${activeLesson.contentKey}/quiz`
+        : `/desenvolvimento/enrollments/${data.enrollment?.id}/lessons/${activeLesson.id}/quiz/submit`;
       const { data: result } = await api.post<{ score: number; passed: boolean; passingScore: number }>(
-        `/desenvolvimento/enrollments/${data.enrollment.id}/lessons/${activeLesson.id}/quiz/submit`,
+        url,
         { answers },
       );
       if (result.passed) {
@@ -145,12 +158,16 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
         </Button>
         <div className="min-w-0 flex-1">
           <h1 className={cup360.type.pageTitle}>{data.course.title}</h1>
-          <p className={cup360.type.caption}>{data.enrollment.progressPct}% concluído</p>
+          <p className={cup360.type.caption}>
+            {data.preview
+              ? "Pré-visualização administrativa. O progresso não é gravado."
+              : `${data.enrollment?.progressPct ?? 0}% concluído`}
+          </p>
         </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(220px,280px)_1fr]">
-        <aside className="hidden rounded-lg border border-border/60 bg-muted/10 p-3 lg:block lg:max-h-[70vh] lg:overflow-y-auto">
+        <aside className="rounded-lg border border-border/60 bg-muted/10 p-3 max-h-[40vh] overflow-y-auto lg:max-h-[70vh]">
           {modulesWithLessons.map((mod) => (
             <div key={mod.id} className="mb-3 last:mb-0">
               <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{mod.title}</p>
@@ -186,6 +203,15 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
 
         <section className="min-w-0 rounded-lg border border-border/60 bg-card p-4 sm:p-6">
           <h2 className="text-lg font-semibold">{activeLesson.title}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{activeLesson.moduleTitle}</p>
+          {activeLesson.academy ? (
+            <AcademyLessonPanel
+              lesson={activeLesson}
+              preview={Boolean(data.preview)}
+              previewKey={previewKey}
+              enrollmentId={data.enrollment?.id}
+            />
+          ) : null}
           <div className="mt-4 space-y-4">
             {activeLesson.contentHtml ? (
               <div
@@ -252,6 +278,8 @@ export function DesenvolvimentoCoursePlayer({ courseId }: { courseId: string }) 
             </Button>
             {activeLesson.quiz ? (
               <span className="text-xs text-muted-foreground">Conclua via quiz aprovado</span>
+            ) : data.preview ? (
+              <span className="text-xs text-muted-foreground">Demonstração — conclusão não é gravada</span>
             ) : (
               <Button type="button" size="sm" onClick={() => void handleComplete()} className="min-h-[44px]">
                 Marcar como concluída

@@ -4,9 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { S3Service } from '../s3/s3.service';
+import { ModulesService } from '../modules/modules.service';
 import {
   LEARNING_ASSIGNMENT_MODES,
   LEARNING_COURSE_STATUSES,
@@ -17,11 +19,23 @@ import {
 } from './desenvolvimento.constants';
 import {
   computeProgressPct,
+  canSeePublishedCourse,
   isCourseVisibleToTenant,
   resolveEnrollmentStatus,
   scoreQuizAttempt,
   type QuizAnswerInput,
 } from './desenvolvimento.util';
+import {
+  buildCertificateNumber,
+  canPreviewOfficialCourse,
+  FOOTBALL_ENGLISH_CONTENT_KEY,
+  gradeAcademyExercise,
+  sanitizeLiveMeta,
+  workloadMinutes,
+} from './academy-access.util';
+import { LEARNING_CONTENT_MANIFEST_IDS, loadLearningContentManifest } from './content/learning-content.registry';
+import { academyFromLiveMeta, manifestToPreview, officialSummary } from './learning-player.mapper';
+import type { AcademyLessonBody } from './content/learning-content.types';
 
 type Actor = { sub: string; role?: string };
 
@@ -48,6 +62,7 @@ export class DesenvolvimentoService {
     private readonly prisma: PrismaService,
     private readonly tenantAccess: TenantAccessService,
     private readonly s3: S3Service,
+    private readonly modules: ModulesService,
   ) {}
 
   private async actorContext(actor: Actor) {
@@ -588,14 +603,13 @@ export class DesenvolvimentoService {
       where: {
         status: 'published',
         OR: [
-          { tenantId: null, enrollments: { some: { userId: ctx.userId } } },
-          ...(tenantIds === null
-            ? [{ tenantId: { not: null } }]
-            : [{ tenantId: { in: tenantIds } }]),
+          { tenantId: null },
+          ...(tenantIds === null ? [{ tenantId: { not: null } }] : [{ tenantId: { in: tenantIds } }]),
         ],
       },
       include: {
         tenant: { select: { id: true, name: true } },
+        modules: { select: { lessons: { select: { lessonType: true, estimatedMinutes: true } } } },
         enrollments: {
           where: { userId: ctx.userId },
           select: { id: true, status: true, progressPct: true },
@@ -605,14 +619,27 @@ export class DesenvolvimentoService {
     });
 
     return courses
-      .filter((c) => {
-        if (c.tenantId) return isCourseVisibleToTenant(c.tenantId, tenantIds);
-        return c.enrollments.length > 0;
-      })
-      .map((c) => ({
-        ...c,
-        enrolled: c.enrollments[0] ?? null,
-      }));
+      .filter((course) => canSeePublishedCourse(course, tenantIds))
+      .map((course) => {
+        const lessons = course.modules.flatMap((module) => module.lessons);
+        const contentLessons = lessons.filter((lesson) => lesson.lessonType !== 'QUIZ');
+        return {
+          id: course.id,
+          title: course.title,
+          subtitle: course.subtitle,
+          description: course.description,
+          category: course.category,
+          coverImageUrl: course.coverImageUrl,
+          tenant: course.tenant,
+          moduleCount: course.modules.length,
+          lessonCount: contentLessons.length,
+          assessmentCount: lessons.length - contentLessons.length,
+          estimatedMinutes: workloadMinutes(contentLessons),
+          certificateAvailable: course.contentKey === FOOTBALL_ENGLISH_CONTENT_KEY,
+          level: course.contentKey === FOOTBALL_ENGLISH_CONTENT_KEY ? 'Iniciante' : null,
+          enrolled: course.enrollments[0] ?? null,
+        };
+      });
   }
 
   async getPlayer(actor: Actor, courseId: string) {
@@ -666,7 +693,8 @@ export class DesenvolvimentoService {
         sortOrder: l.sortOrder,
         lessonType: l.lessonType,
         contentHtml: l.contentHtml,
-        liveMeta: l.liveMeta,
+        liveMeta: sanitizeLiveMeta(l.liveMeta),
+        academy: academyFromLiveMeta(l.liveMeta),
         estimatedMinutes: l.estimatedMinutes,
         fileUrl: l.fileUrl,
         externalUrl: l.externalUrl,
@@ -723,6 +751,17 @@ export class DesenvolvimentoService {
       include: { quiz: true },
     });
     if (!lesson) throw new NotFoundException('Lição não encontrada.');
+    const academy = (lesson.liveMeta as { academy?: AcademyLessonBody } | null)?.academy;
+    if (academy?.exercises?.length) {
+      const attempts = await this.prisma.learningExerciseAttempt.findMany({
+        where: { enrollmentId, lessonId, correct: true },
+        select: { exerciseKey: true },
+      });
+      const done = new Set(attempts.map((item) => item.exerciseKey));
+      if (academy.exercises.some((exercise) => !done.has(exercise.id))) {
+        throw new BadRequestException('Conclua os exercícios desta aula antes de marcá-la como concluída.');
+      }
+    }
     if (lesson.lessonType === 'QUIZ' || lesson.quiz) {
       throw new BadRequestException(
         'Conclua o quiz para finalizar esta lição.',
@@ -778,8 +817,12 @@ export class DesenvolvimentoService {
       throw new BadRequestException('Número máximo de tentativas atingido.');
     }
 
-    const scored = scoreQuizAttempt(lesson.quiz.questions, answers);
-    const passed = scored.score >= lesson.quiz.passingScore;
+    const scored = scoreQuizAttempt(
+      lesson.quiz.questions,
+      answers,
+      lesson.quiz.passingScore,
+    );
+    const passed = scored.passed;
 
     await this.prisma.learningQuizAttempt.create({
       data: {
@@ -846,12 +889,271 @@ export class DesenvolvimentoService {
       enrollment.assignment?.dueAt,
     );
 
-    return this.prisma.learningEnrollment.update({
+    const updated = await this.prisma.learningEnrollment.update({
       where: { id: enrollmentId },
       data: {
         progressPct,
         status,
-        completedAt: progressPct >= 100 ? new Date() : null,
+        completedAt: progressPct >= 100 ? enrollment.completedAt ?? new Date() : null,
+      },
+    });
+    if (updated.status === 'completed') {
+      await this.issueCertificateIfEligible(enrollmentId);
+    }
+    return updated;
+  }
+
+  private async canPreview(actor: Actor) {
+    if (actor.role === 'super_admin') return true;
+    const slugs = await this.modules.getSlugsForActor(actor.sub, actor.role ?? 'user');
+    return canPreviewOfficialCourse({
+      isSuperAdmin: false,
+      isCourseAdmin: slugs.includes('desenvolvimento__desenvolvimento_admin'),
+    });
+  }
+
+  async listOfficialCourses(actor: Actor) {
+    const ctx = await this.actorContext(actor);
+    const preview = await this.canPreview(actor);
+    const installed = await this.prisma.learningCourse.findMany({
+      where: { contentKey: { in: [...LEARNING_CONTENT_MANIFEST_IDS] } },
+      select: { id: true, contentKey: true, status: true },
+    });
+    const byKey = new Map(installed.map((course) => [course.contentKey, course]));
+    const enrollments = await this.prisma.learningEnrollment.findMany({
+      where: { userId: ctx.userId, course: { contentKey: { in: [...LEARNING_CONTENT_MANIFEST_IDS] } } },
+      select: { id: true, status: true, progressPct: true, course: { select: { contentKey: true } } },
+    });
+    return LEARNING_CONTENT_MANIFEST_IDS.filter((id) => preview || byKey.get(id)?.status === 'published').map((id) => {
+      const summary = officialSummary(loadLearningContentManifest(id));
+      const row = byKey.get(id);
+      const enrollment = enrollments.find((item) => item.course.contentKey === id) ?? null;
+      return {
+        ...summary,
+        installed: Boolean(row),
+        published: row?.status === 'published',
+        courseId: row?.id ?? null,
+        enrollment: enrollment
+          ? { id: enrollment.id, status: enrollment.status, progressPct: enrollment.progressPct }
+          : null,
+        preview,
+      };
+    });
+  }
+
+  async getOfficialPreview(actor: Actor, contentKey: string) {
+    if (!(await this.canPreview(actor))) {
+      throw new ForbiddenException('A pré-visualização é restrita à administração.');
+    }
+    if (!LEARNING_CONTENT_MANIFEST_IDS.includes(contentKey as (typeof LEARNING_CONTENT_MANIFEST_IDS)[number])) {
+      throw new NotFoundException('Curso oficial não encontrado.');
+    }
+    return manifestToPreview(loadLearningContentManifest(contentKey));
+  }
+
+  async gradePreviewQuiz(
+    actor: Actor,
+    contentKey: string,
+    lessonContentKey: string,
+    answers: QuizAnswerInput[],
+  ) {
+    if (!(await this.canPreview(actor))) {
+      throw new ForbiddenException('A pré-visualização é restrita à administração.');
+    }
+    const manifest = loadLearningContentManifest(contentKey);
+    const lesson = manifest.modules
+      .flatMap((module) => module.lessons ?? [])
+      .find((item) => item.contentKey === lessonContentKey);
+    if (!lesson?.quiz?.questions?.length) throw new NotFoundException('Avaliação não encontrada.');
+    const questions = lesson.quiz.questions.map((question) => ({
+      id: question.contentKey,
+      payload: { correctIndex: question.correctIndex, options: question.options },
+    }));
+    const scored = scoreQuizAttempt(questions, answers, lesson.quiz.passingScore ?? 70);
+    return {
+      score: scored.score,
+      passed: scored.passed,
+      passingScore: lesson.quiz.passingScore ?? 70,
+      persisted: false,
+    };
+  }
+
+  async gradePreviewExercise(
+    actor: Actor,
+    contentKey: string,
+    lessonContentKey: string,
+    exerciseId: string,
+    response: { selectedIndex?: number; value?: boolean | string; pairs?: Record<string, string> },
+  ) {
+    if (!(await this.canPreview(actor))) {
+      throw new ForbiddenException('A pré-visualização é restrita à administração.');
+    }
+    const manifest = loadLearningContentManifest(contentKey);
+    const lesson = manifest.modules
+      .flatMap((module) => module.lessons ?? [])
+      .find((item) => item.contentKey === lessonContentKey);
+    const exercise = lesson?.live?.academy?.exercises.find((item) => item.id === exerciseId);
+    if (!exercise) throw new NotFoundException('Exercício não encontrado.');
+    return { ...gradeAcademyExercise(exercise, response), persisted: false };
+  }
+
+  async enroll(actor: Actor, courseId: string) {
+    const ctx = await this.actorContext(actor);
+    const course = await this.prisma.learningCourse.findUnique({ where: { id: courseId } });
+    if (!course || !canSeePublishedCourse(course, ctx.allowedTenantIds)) {
+      throw new ForbiddenException('Curso indisponível para matrícula.');
+    }
+    const existing = await this.prisma.learningEnrollment.findUnique({
+      where: { courseId_userId: { courseId, userId: ctx.userId } },
+    });
+    if (existing) return existing;
+    return this.prisma.learningEnrollment.create({
+      data: { courseId, userId: ctx.userId, status: 'assigned' },
+    });
+  }
+
+  async gradeExercise(
+    actor: Actor,
+    enrollmentId: string,
+    lessonId: string,
+    exerciseId: string,
+    response: { selectedIndex?: number; value?: boolean | string; pairs?: Record<string, string> },
+  ) {
+    const ctx = await this.actorContext(actor);
+    const enrollment = await this.prisma.learningEnrollment.findFirst({
+      where: { id: enrollmentId, userId: ctx.userId },
+    });
+    if (!enrollment) throw new NotFoundException('Matrícula não encontrada.');
+    const lesson = await this.prisma.learningLesson.findFirst({
+      where: { id: lessonId, module: { courseId: enrollment.courseId } },
+    });
+    const exercise = ((lesson?.liveMeta as { academy?: AcademyLessonBody } | null)?.academy?.exercises ?? []).find(
+      (item) => item.id === exerciseId,
+    );
+    if (!exercise) throw new NotFoundException('Exercício não encontrado.');
+    const result = gradeAcademyExercise(exercise, response);
+    await this.prisma.learningExerciseAttempt.create({
+      data: { enrollmentId, lessonId, exerciseKey: exerciseId, correct: result.correct },
+    });
+    return { ...result, persisted: true };
+  }
+
+  async listMyCertificates(actor: Actor) {
+    const ctx = await this.actorContext(actor);
+    return this.prisma.learningCertificate.findMany({
+      where: { userId: ctx.userId },
+      orderBy: { issuedAt: 'desc' },
+      select: {
+        id: true,
+        certificateNumber: true,
+        verificationToken: true,
+        learnerName: true,
+        courseTitle: true,
+        workloadMinutes: true,
+        issuedAt: true,
+        revokedAt: true,
+      },
+    });
+  }
+
+  async getMyCertificate(actor: Actor, certificateId: string) {
+    const ctx = await this.actorContext(actor);
+    const certificate = await this.prisma.learningCertificate.findFirst({
+      where: { id: certificateId, userId: ctx.userId },
+    });
+    if (!certificate) throw new NotFoundException('Certificado não encontrado.');
+    return certificate;
+  }
+
+  async verifyCertificate(token: string) {
+    const certificate = await this.prisma.learningCertificate.findUnique({
+      where: { verificationToken: token },
+    });
+    if (!certificate) return { valid: false, revoked: false };
+    return {
+      valid: !certificate.revokedAt,
+      revoked: Boolean(certificate.revokedAt),
+      courseTitle: certificate.courseTitle,
+      certificateNumber: certificate.certificateNumber,
+      issuedAt: certificate.issuedAt,
+      issuer: 'CUP360',
+      learnerName: certificate.learnerName,
+    };
+  }
+
+  async revokeCertificate(actor: Actor, certificateId: string, reason: string) {
+    const ctx = await this.actorContext(actor);
+    if (!ctx.isSuperAdmin && !(await this.canPreview(actor))) {
+      throw new ForbiddenException('Sem permissão para revogar certificado.');
+    }
+    const certificate = await this.prisma.learningCertificate.findUnique({ where: { id: certificateId } });
+    if (!certificate) throw new NotFoundException('Certificado não encontrado.');
+    return this.prisma.learningCertificate.update({
+      where: { id: certificateId },
+      data: { revokedAt: new Date(), revokedReason: reason.trim() || 'Revogado pela administração.' },
+    });
+  }
+
+  async managementOverview(actor: Actor, tenantId?: string) {
+    const ctx = await this.actorContext(actor);
+    if (tenantId) this.tenantAccess.assertCanAccessTenant(ctx.allowedTenantIds, tenantId);
+    const courseWhere = tenantId
+      ? { tenantId }
+      : ctx.allowedTenantIds
+        ? { OR: [{ tenantId: null }, { tenantId: { in: ctx.allowedTenantIds } }] }
+        : {};
+    const [publishedCourses, enrollments, certificates, attempts] = await Promise.all([
+      this.prisma.learningCourse.count({ where: { ...courseWhere, status: 'published' } }),
+      this.prisma.learningEnrollment.findMany({
+        where: { course: courseWhere },
+        select: { status: true },
+      }),
+      this.prisma.learningCertificate.count({
+        where: { revokedAt: null, enrollment: { course: courseWhere } },
+      }),
+      this.prisma.learningQuizAttempt.findMany({
+        where: { enrollment: { course: courseWhere } },
+        select: { score: true },
+      }),
+    ]);
+    const completed = enrollments.filter((item) => item.status === 'completed').length;
+    const averageScore = attempts.length
+      ? Math.round(attempts.reduce((sum, item) => sum + item.score, 0) / attempts.length)
+      : 0;
+    return {
+      publishedCourses,
+      activeEnrollments: enrollments.length,
+      learnersInProgress: enrollments.filter((item) => item.status === 'in_progress' || item.status === 'assigned').length,
+      completedCourses: completed,
+      completionRate: enrollments.length ? Math.round((completed / enrollments.length) * 100) : 0,
+      certificatesIssued: certificates,
+      averageAssessmentScore: averageScore,
+    };
+  }
+
+  private async issueCertificateIfEligible(enrollmentId: string) {
+    const enrollment = await this.prisma.learningEnrollment.findUnique({
+      where: { id: enrollmentId },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        course: { include: { modules: { include: { lessons: true } } } },
+        certificate: true,
+      },
+    });
+    if (!enrollment || enrollment.status !== 'completed') return null;
+    if (enrollment.course.contentKey !== FOOTBALL_ENGLISH_CONTENT_KEY) return null;
+    if (enrollment.certificate) return enrollment.certificate;
+    const lessons = enrollment.course.modules.flatMap((module) => module.lessons);
+    const serial = randomBytes(3).toString('hex').toUpperCase();
+    return this.prisma.learningCertificate.create({
+      data: {
+        enrollmentId,
+        userId: enrollment.userId,
+        certificateNumber: buildCertificateNumber(new Date().getFullYear(), serial),
+        verificationToken: randomBytes(24).toString('hex'),
+        learnerName: enrollment.user.name?.trim() || enrollment.user.email,
+        courseTitle: enrollment.course.title,
+        workloadMinutes: workloadMinutes(lessons),
       },
     });
   }

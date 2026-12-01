@@ -1,4 +1,5 @@
 import { importLearningContentManifest } from './learning-content.importer';
+import { buildFootballEnglishManifest } from './football-english-course';
 import type { LearningContentManifest } from './learning-content.types';
 
 type Row = Record<string, unknown> & { id: string };
@@ -314,5 +315,17 @@ describe('importLearningContentManifest', () => {
     expect(db.lessonProgress[0].status).toBe('completed');
     expect(db.learningCourse.create).not.toHaveBeenCalled();
     expect(db.learningLesson.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('instala o inglês de futebol duas vezes sem duplicar', async () => {
+    const db = createMockDb();
+    const manifest = buildFootballEnglishManifest();
+    await importLearningContentManifest(db as never, manifest);
+    const first = db.counts();
+    await importLearningContentManifest(db as never, manifest);
+    expect(db.counts()).toEqual(first);
+    expect(first.courses).toBe(1);
+    expect(first.modules).toBe(9);
+    expect(first.lessons).toBe(33);
   });
 });

@@ -70,8 +70,9 @@ export function PremiumLessonPlayer({ data, lesson, player, onLessonChange, onRe
   const lessonsInModule = data.lessons.filter((l) => l.moduleId === lesson.moduleId).length;
 
   useEffect(() => {
+    if (data.preview || !data.enrollment?.id) return;
     void api.post(`/desenvolvimento/enrollments/${data.enrollment.id}/lessons/${lesson.id}/touch`);
-  }, [data.enrollment.id, lesson.id]);
+  }, [data.preview, data.enrollment, lesson.id]);
 
   const stepProgressPct = Math.round(((stepIndex + 1) / steps.length) * 100);
 
@@ -113,8 +114,11 @@ export function PremiumLessonPlayer({ data, lesson, player, onLessonChange, onRe
         questionId: q.id,
         selectedIndex: answers[q.id] ?? -1,
       }));
+      const url = data.preview
+        ? `/desenvolvimento/preview/${data.course.contentKey}/lessons/${lesson.contentKey}/quiz`
+        : `/desenvolvimento/enrollments/${data.enrollment?.id}/lessons/${lesson.id}/quiz/submit`;
       const { data: result } = await api.post<{ score: number; passed: boolean; passingScore: number }>(
-        `/desenvolvimento/enrollments/${data.enrollment.id}/lessons/${lesson.id}/quiz/submit`,
+        url,
         { answers: payload },
       );
       if (result.passed) {
@@ -123,7 +127,7 @@ export function PremiumLessonPlayer({ data, lesson, player, onLessonChange, onRe
       }
       return result;
     },
-    [data.enrollment.id, lesson.id, lesson.quiz, onReload],
+    [data.preview, data.course.contentKey, data.enrollment, lesson.id, lesson.contentKey, lesson.quiz, onReload],
   );
 
   const practiceItems = getPracticeItems(player);
@@ -157,7 +161,7 @@ export function PremiumLessonPlayer({ data, lesson, player, onLessonChange, onRe
           <p className="text-sm font-medium">
             Módulo {player.moduleNumber} · Lição {lessonNumber}/{lessonsInModule}
           </p>
-          <p className="text-xs text-muted-foreground">{data.enrollment.progressPct}% curso</p>
+          <p className="text-xs text-muted-foreground">{data.preview ? "Demonstração" : `${data.enrollment?.progressPct ?? 0}% curso`}</p>
         </div>
         <NativeSelect
           value={lesson.id}

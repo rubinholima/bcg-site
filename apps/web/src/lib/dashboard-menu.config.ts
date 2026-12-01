@@ -1563,13 +1563,20 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
         icon: BookOpen,
         moduleSlug: "desenvolvimento",
       },
-      {
-        slug: "desenvolvimento_catalogo",
-        label: "Catálogo",
-        href: "/dashboard/desenvolvimento/catalogo",
-        icon: FolderOpen,
-        moduleSlug: "desenvolvimento",
-      },
+          {
+            slug: "desenvolvimento_catalogo",
+            label: "Catálogo",
+            href: "/dashboard/desenvolvimento/catalogo",
+            icon: FolderOpen,
+            moduleSlug: "desenvolvimento",
+          },
+          {
+            slug: "desenvolvimento_certificados",
+            label: "Meus certificados",
+            href: "/dashboard/desenvolvimento/certificados",
+            icon: GraduationCap,
+            moduleSlug: "desenvolvimento",
+          },
       {
         slug: "desenvolvimento_admin",
         label: "Administração",

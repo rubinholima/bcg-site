@@ -46,6 +46,7 @@ model User {
   learningAssignmentsCreated LearningAssignment[] @relation("LearningAssignmentCreatedBy")
   learningEnrollments        LearningEnrollment[]
   learningQuizAttempts       LearningQuizAttempt[]
+  learningCertificates       LearningCertificate[]
   eventTicketCheckins        EventTicketCheckin[]
   eventComplimentaryAdmissionsCreated EventComplimentaryAdmission[] @relation("ComplimentaryCreatedBy")
   bchBarStockMovementsCreated         BchBarStockMovement[]         @relation("BchBarStockMovementCreatedBy")
@@ -8801,6 +8802,8 @@ model LearningEnrollment {
   progressPct    Int      @default(0)
   lessonProgress LearningLessonProgress[]
   quizAttempts   LearningQuizAttempt[]
+  certificate    LearningCertificate?
+  exerciseAttempts LearningExerciseAttempt[]
   @@unique([courseId, userId])
   @@index([userId, status])
 }
@@ -8856,6 +8859,35 @@ model LearningQuizAttempt {
   submittedAt  DateTime @default(now())
   @@index([enrollmentId, quizId])
   @@index([userId])
+}
+
+/// Certificado interno de conclusão. Não é acreditação acadêmica nem CEFR.
+model LearningCertificate {
+  id                 String    @id @default(cuid())
+  enrollmentId       String    @unique
+  enrollment         LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  certificateNumber  String    @unique
+  verificationToken  String    @unique
+  learnerName        String
+  courseTitle        String
+  workloadMinutes    Int
+  issuedAt           DateTime  @default(now())
+  revokedAt          DateTime?
+  revokedReason      String?
+  @@index([userId])
+}
+
+model LearningExerciseAttempt {
+  id           String   @id @default(cuid())
+  enrollmentId String
+  enrollment   LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lessonId     String
+  exerciseKey  String
+  correct      Boolean
+  submittedAt  DateTime @default(now())
+  @@index([enrollmentId, lessonId])
 }
 
 // ─── Análise de desempenho (vídeo / tagging) ─────────────────────────────────

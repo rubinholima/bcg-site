@@ -12,7 +12,13 @@ type CatalogItem = {
   id: string;
   title: string;
   subtitle: string | null;
+  description?: string | null;
   category: string | null;
+  level?: string | null;
+  moduleCount?: number;
+  lessonCount?: number;
+  estimatedMinutes?: number;
+  certificateAvailable?: boolean;
   tenant?: { name: string } | null;
   enrolled: { id: string; status: string; progressPct: number } | null;
 };
@@ -21,6 +27,13 @@ export default function DesenvolvimentoCatalogoPage() {
   const router = useRouter();
   const { canAccessModule, loading } = useAuth();
   const [items, setItems] = useState<CatalogItem[]>([]);
+  const load = () => {
+    void api.get<CatalogItem[]>("/desenvolvimento/catalog").then(({ data }) => setItems(Array.isArray(data) ? data : []));
+  };
+  const enroll = async (courseId: string) => {
+    await api.post(`/desenvolvimento/courses/${courseId}/enroll`);
+    load();
+  };
 
   useEffect(() => {
     if (loading) return;
@@ -39,16 +52,22 @@ export default function DesenvolvimentoCatalogoPage() {
             <div className="min-w-0 flex-1">
               <h2 className="font-semibold leading-snug">{c.title}</h2>
               {c.subtitle ? <p className="mt-1 text-sm text-muted-foreground">{c.subtitle}</p> : null}
-              <p className="mt-2 text-xs text-muted-foreground">{c.tenant?.name ?? "Grupo"}</p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {[c.category, c.level, c.lessonCount != null ? `${c.lessonCount} aulas` : null, c.moduleCount != null ? `${c.moduleCount} módulos` : null, c.estimatedMinutes ? `${c.estimatedMinutes} min` : null, c.certificateAvailable ? "Certificado interno" : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
             </div>
             {c.enrolled ? (
               <Button asChild size="sm">
                 <Link href={`/dashboard/desenvolvimento/curso/${c.id}`}>
-                  Continuar ({c.enrolled.progressPct}%)
+                  {c.enrolled.status === "completed" ? "Revisar" : `Continuar (${c.enrolled.progressPct}%)`}
                 </Link>
               </Button>
             ) : (
-              <p className="text-xs text-muted-foreground">Aguardando atribuição administrativa.</p>
+              <Button type="button" size="sm" onClick={() => void enroll(c.id)}>
+                Matricular
+              </Button>
             )}
           </article>
         ))}

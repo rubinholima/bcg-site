@@ -29,6 +29,15 @@ export function DesenvolvimentoAdminPanel() {
   const [newTitle, setNewTitle] = useState("");
   const [newTenantId, setNewTenantId] = useState("");
   const [feedback, setFeedback] = useState<{ title: string; message: string; variant?: "success" | "error" } | null>(null);
+  const [overview, setOverview] = useState<{
+    publishedCourses: number;
+    activeEnrollments: number;
+    learnersInProgress: number;
+    completedCourses: number;
+    completionRate: number;
+    certificatesIssued: number;
+    averageAssessmentScore: number;
+  } | null>(null);
 
   const load = useCallback(async () => {
     const q = tenantFilter ? `?tenantId=${encodeURIComponent(tenantFilter)}` : "";
@@ -41,6 +50,18 @@ export function DesenvolvimentoAdminPanel() {
     void api
       .get<LearningCourseSummary[]>(`/desenvolvimento/admin/courses${q}`)
       .then(({ data }) => setCourses(Array.isArray(data) ? data : []));
+    void api
+      .get<{
+        publishedCourses: number;
+        activeEnrollments: number;
+        learnersInProgress: number;
+        completedCourses: number;
+        completionRate: number;
+        certificatesIssued: number;
+        averageAssessmentScore: number;
+      }>(`/desenvolvimento/admin/overview${q}`)
+      .then(({ data }) => setOverview(data))
+      .catch(() => setOverview(null));
   }, [tenantFilter]);
 
   useEffect(() => {
@@ -73,6 +94,17 @@ export function DesenvolvimentoAdminPanel() {
   return (
     <Cup360PageShell>
       <div className="space-y-4">
+        {overview ? (
+          <div className="grid grid-cols-2 gap-2 text-sm lg:grid-cols-4">
+            <p>Publicados: {overview.publishedCourses}</p>
+            <p>Matrículas: {overview.activeEnrollments}</p>
+            <p>Em andamento: {overview.learnersInProgress}</p>
+            <p>Concluídos: {overview.completedCourses}</p>
+            <p>Conclusão: {overview.completionRate}%</p>
+            <p>Certificados: {overview.certificatesIssued}</p>
+            <p>Média das avaliações: {overview.averageAssessmentScore}%</p>
+          </div>
+        ) : null}
         <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-muted/10 p-4 sm:flex-row sm:flex-wrap sm:items-end">
           <div className="min-w-0 flex-1 space-y-1">
             <label className="text-xs text-muted-foreground">Novo curso</label>
