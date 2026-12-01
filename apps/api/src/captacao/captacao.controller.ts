@@ -359,7 +359,7 @@ export class CaptacaoController {
   @Post('competitions/manual')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
-  async createManual(@Body() body: { tenantId: string; name: string; season: string; country?: string | null; organizer?: string | null; category?: string | null; teams?: string[] }, @Req() req: Request & { user: CognitoJwtPayload }) {
+  async createManual(@Body() body: { tenantId: string; name: string; season: string; country?: string | null; organizer?: string | null; category?: string | null; teams?: string[]; coordinatorUserId?: string | null }, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
     return this.platform.createManual(body, userId, allowed, coordinator);
@@ -448,6 +448,19 @@ export class CaptacaoController {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
     return this.platform.bulkAssign(body, userId, allowed, coordinator);
+  }
+
+  @Patch('competitions/:id/coordinator')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async setCoordinator(
+    @Param('id') id: string,
+    @Body() body: { coordinatorUserId?: string | null },
+    @Req() req: Request & { user: CognitoJwtPayload },
+  ) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.setCoordinator(id, body.coordinatorUserId ?? null, userId, allowed, coordinator);
   }
 
   @Post('competitions/:id/sync-manual')

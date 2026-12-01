@@ -4,12 +4,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ExternalCompetitionService } from './external-competition.service';
 import {
+  assertCoordinatorCandidate,
   claimSync,
   competitionSourceKey,
+  decideCoordinator,
+  describeCompetitionReadiness,
   eligibleStaff,
   linkIdentity,
   planBulkAssignment,
   syncPlan,
+  withCoordinatorHistory,
 } from '../federation/competition-platform.logic';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
 import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, selectDueNotices, type GroupFact } from '../federation/competition-intelligence.logic';
@@ -43,6 +47,16 @@ export class CompetitionPlatformService {
     this.guard(coordinator);
     this.tenants.assertCanAccessTenant(allowed, body.tenantId);
     const sourceKey = competitionSourceKey('internal', String(body.season), body.competition);
+    const existing = await this.prisma.externalCompetition.findUnique({ where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } } });
+    const provided = Object.prototype.hasOwnProperty.call(body, 'coordinatorUserId');
+    const decision = decideCoordinator({ provided, value: body.coordinatorUserId, existing: existing?.coordinatorUserId ?? null, operatorId: actorId });
+    if (provided && decision.next) await this.assertEligibleCoordinator(decision.next, body.tenantId, allowed);
+    const reports = await this.prisma.fmfMatchReport.findMany({
+      where: { tenantId: body.tenantId, competition: body.competition, season: body.season },
+    });
+    const categories = [...new Set(reports.map((report) => report.category).filter(Boolean))];
+    const category = categories.length > 1 ? (existing?.category ?? null) : (body.category?.trim() || existing?.category || categories[0] || null);
+    const history = decision.changed ? { at: new Date().toISOString(), actorId, previous: existing?.coordinatorUserId ?? null, next: decision.next } : null;
     const competition = await this.prisma.externalCompetition.upsert({
       where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } },
       create: {
@@ -52,21 +66,19 @@ export class CompetitionPlatformService {
         name: body.competition,
         season: String(body.season),
         origin: 'internal',
-        category: body.category ?? null,
+        category,
         monitoringScope: body.scope ?? 'both',
-        coordinatorUserId: body.coordinatorUserId ?? actorId,
+        coordinatorUserId: decision.next,
         methodologyNote: 'Monitoramento ligado a jogos já importados da FMF. Notas operacionais não são copiadas.',
+        provenance: withCoordinatorHistory({}, history) as Prisma.InputJsonValue,
         syncEnabled: false,
       },
       update: {
         origin: 'internal',
-        category: body.category ?? undefined,
+        ...(category ? { category } : {}),
         monitoringScope: body.scope ?? 'both',
-        coordinatorUserId: body.coordinatorUserId ?? actorId,
+        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: withCoordinatorHistory(existing?.provenance, history) as Prisma.InputJsonValue } : {}),
       },
-    });
-    const reports = await this.prisma.fmfMatchReport.findMany({
-      where: { tenantId: body.tenantId, competition: body.competition, season: body.season, ...(body.category ? { category: body.category } : {}) },
     });
     let linked = 0;
     for (const report of reports) {
@@ -97,10 +109,15 @@ export class CompetitionPlatformService {
     return { competitionId: competition.id, linked, createdEvaluations: 0 };
   }
 
-  async createManual(body: { tenantId: string; name: string; season: string; country?: string | null; organizer?: string | null; category?: string | null; teams?: string[] }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+  async createManual(body: { tenantId: string; name: string; season: string; country?: string | null; organizer?: string | null; category?: string | null; teams?: string[]; coordinatorUserId?: string | null }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     this.guard(coordinator);
     this.tenants.assertCanAccessTenant(allowed, body.tenantId);
     const sourceKey = competitionSourceKey('manual', body.season, body.name);
+    const existing = await this.prisma.externalCompetition.findUnique({ where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } } });
+    const provided = Object.prototype.hasOwnProperty.call(body, 'coordinatorUserId');
+    const decision = decideCoordinator({ provided, value: body.coordinatorUserId, existing: existing?.coordinatorUserId ?? null, operatorId: actorId });
+    if (provided && decision.next) await this.assertEligibleCoordinator(decision.next, body.tenantId, allowed);
+    const history = decision.changed ? { at: new Date().toISOString(), actorId, previous: existing?.coordinatorUserId ?? null, next: decision.next } : null;
     const competition = await this.prisma.externalCompetition.upsert({
       where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } },
       create: {
@@ -113,11 +130,16 @@ export class CompetitionPlatformService {
         country: body.country ?? null,
         organizer: body.organizer ?? null,
         category: body.category ?? null,
-        coordinatorUserId: actorId,
-        provenance: { manual: true, verifiedByFederation: false },
+        monitoringScope: 'both',
+        coordinatorUserId: decision.next,
+        provenance: withCoordinatorHistory({ manual: true, verifiedByFederation: false }, history) as Prisma.InputJsonValue,
         syncEnabled: false,
       },
-      update: { name: body.name, category: body.category ?? undefined },
+      update: {
+        name: body.name,
+        category: body.category ?? undefined,
+        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: withCoordinatorHistory(existing?.provenance, history) as Prisma.InputJsonValue } : {}),
+      },
     });
     for (const team of body.teams ?? []) {
       const clubKey = team.trim().toLowerCase().replace(/\s+/g, '-');
@@ -197,27 +219,41 @@ export class CompetitionPlatformService {
       manual: competitions.filter((item) => item.origin === 'manual').length,
       fixtures: competitions.reduce((sum, item) => sum + item._count.fixtures, 0),
       monitoredTalents: monitors,
-      readiness: competitions.map((item) => ({
-        id: item.id,
-        name: item.name,
-        season: item.season,
-        origin: item.origin,
-        federation: item.federation,
-        teams: item._count.clubs,
-        groups: item._count.groups,
-        fixtures: item._count.fixtures,
-        reports: item.fixtures.filter((fixture) => fixture.fmfMatchReportId || fixture.homeScore != null).length,
-        lineups: item.fixtures.filter((fixture) => fixture.roster.some((slot) => slot.provisional === false)).length,
-        unassigned: item.fixtures.filter((fixture) => fixture.assignments.length === 0).length,
-        evaluations: item.fixtures.reduce((sum, fixture) => sum + fixture.evaluations.length, 0),
-        lastSyncStatus: item.lastSyncStatus,
-        lastSyncError: item.lastSyncError,
-        sourceKey: item.sourceKey,
-        lineupsPending: item.federation === 'fpf' && item.fixtures.every((fixture) => fixture.roster.every((slot) => slot.provisional !== false)),
-        limitation: item.federation === 'fpf' && item._count.fixtures === 0 ? 'A federação ainda não publicou a tabela neste canal.' : null,
-        syncEnabled: item.syncEnabled,
-        fixturesPending: item._count.fixtures === 0,
-      })),
+      readiness: competitions.map((item) => {
+        const evaluations = item.fixtures.reduce((sum, fixture) => sum + fixture.evaluations.length, 0);
+        const readiness = describeCompetitionReadiness({
+          monitoringScope: item.monitoringScope,
+          coordinatorUserId: item.coordinatorUserId,
+          fixtures: item._count.fixtures,
+          evaluations,
+          syncEnabled: item.syncEnabled,
+        });
+        return {
+          id: item.id,
+          name: item.name,
+          season: item.season,
+          origin: item.origin,
+          federation: item.federation,
+          teams: item._count.clubs,
+          groups: item._count.groups,
+          fixtures: item._count.fixtures,
+          reports: item.fixtures.filter((fixture) => fixture.fmfMatchReportId || fixture.homeScore != null).length,
+          lineups: item.fixtures.filter((fixture) => fixture.roster.some((slot) => slot.provisional === false)).length,
+          unassigned: item.fixtures.filter((fixture) => fixture.assignments.length === 0).length,
+          evaluations,
+          lastSyncStatus: item.lastSyncStatus,
+          lastSyncError: item.lastSyncError,
+          sourceKey: item.sourceKey,
+          lineupsPending: item.federation === 'fpf' && item.fixtures.every((fixture) => fixture.roster.every((slot) => slot.provisional !== false)),
+          limitation: item.federation === 'fpf' && item._count.fixtures === 0 ? 'A federação ainda não publicou a tabela neste canal.' : null,
+          syncEnabled: item.syncEnabled,
+          fixturesPending: item._count.fixtures === 0,
+          monitoringStatus: readiness.monitoringStatus,
+          coordinatorStatus: readiness.coordinatorStatus,
+          pendingCoordinator: readiness.pendingCoordinator,
+          technicalFailure: readiness.technicalFailure,
+        };
+      }),
     };
   }
 
@@ -416,6 +452,41 @@ export class CompetitionPlatformService {
       },
     });
     return { scheduled: false, syncEnabled: false, mode: 'manual' };
+  }
+
+  async setCoordinator(competitionId: string, coordinatorUserId: string | null, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    this.guard(coordinator);
+    const competition = await this.prisma.externalCompetition.findUnique({ where: { id: competitionId } });
+    if (!competition) throw new BadRequestException('Competição não encontrada.');
+    this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    const decision = decideCoordinator({ provided: true, value: coordinatorUserId, existing: competition.coordinatorUserId, operatorId: actorId });
+    if (decision.next) await this.assertEligibleCoordinator(decision.next, competition.tenantId, allowed);
+    if (!decision.changed) return { competitionId, coordinatorUserId: decision.next, changed: false };
+    const history = { at: new Date().toISOString(), actorId, previous: competition.coordinatorUserId, next: decision.next };
+    await this.prisma.externalCompetition.update({
+      where: { id: competition.id },
+      data: {
+        coordinatorUserId: decision.next,
+        provenance: withCoordinatorHistory(competition.provenance, history) as Prisma.InputJsonValue,
+      },
+    });
+    return { competitionId, coordinatorUserId: decision.next, changed: true };
+  }
+
+  private async assertEligibleCoordinator(userId: string, tenantId: string, allowed: string[] | null) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { blocked: true, userTenants: { select: { tenantId: true } } },
+    });
+    try {
+      assertCoordinatorCandidate({
+        user: user ? { blocked: user.blocked, tenantIds: user.userTenants.map((link) => link.tenantId) } : null,
+        competitionTenantId: tenantId,
+        allowedTenantIds: allowed,
+      });
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'Coordenador recusado.');
+    }
   }
 
   private guard(coordinator: boolean) {

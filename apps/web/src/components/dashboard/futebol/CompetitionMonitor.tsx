@@ -25,6 +25,7 @@ type Competition = {
 type Detail = Competition & {
   fixtureListAvailable: boolean;
   liveScoreFeed: boolean;
+  coordinatorUserId?: string | null;
   groups: Array<{ id: string; name: string; city: string | null; clubs: Array<{ id: string; name: string; state: string | null }> }>;
   fixtures: Array<{
     id: string;
@@ -108,7 +109,9 @@ export function CompetitionMonitor() {
   const [manualSeason, setManualSeason] = useState("2027");
   const [planDate, setPlanDate] = useState("");
   const [plan, setPlan] = useState<Array<{ id: string; competition: string; home: string | null; away: string | null; time: string | null; venue: string | null; evaluators: number; unassigned: boolean }>>([]);
-  const [readiness, setReadiness] = useState<Array<{ id: string; name: string; season: string; origin: string; teams: number; groups: number; fixtures: number; unassigned: number; evaluations: number; syncEnabled: boolean; fixturesPending: boolean }>>([]);
+  const [readiness, setReadiness] = useState<Array<{ id: string; name: string; season: string; origin: string; teams: number; groups: number; fixtures: number; unassigned: number; evaluations: number; syncEnabled: boolean; fixturesPending: boolean; monitoringStatus?: string; coordinatorStatus?: string }>>([]);
+  const [activationCoordinatorId, setActivationCoordinatorId] = useState("");
+  const [managedCoordinatorId, setManagedCoordinatorId] = useState("");
 
   useEffect(() => {
     void api.get<Array<{ id: string; name: string }>>("/tenants?clubsOnly=1").then((res) => {
@@ -131,7 +134,10 @@ export function CompetitionMonitor() {
 
   useEffect(() => {
     if (!selectedId) return;
-    void api.get<Detail>(`/captacao/competitions/${selectedId}`).then((res) => setDetail(res.data)).catch(() => setDetail(null));
+    void api.get<Detail>(`/captacao/competitions/${selectedId}`).then((res) => {
+      setDetail(res.data);
+      setManagedCoordinatorId(res.data?.coordinatorUserId ?? "");
+    }).catch(() => setDetail(null));
     void api.get<typeof summary>(`/captacao/competitions/${selectedId}/evaluation-summary`).then((res) => setSummary(res.data ?? [])).catch(() => setSummary([]));
   }, [selectedId]);
 
@@ -233,17 +239,32 @@ export function CompetitionMonitor() {
       </PageSection>
 
       <PageSection title="Ativar monitoramento de atletas">
+        <label className="mb-2 block text-sm" htmlFor="activation-coordinator">Coordenador responsável (opcional)</label>
+        <NativeSelect id="activation-coordinator" value={activationCoordinatorId} onChange={(event) => setActivationCoordinatorId(event.target.value)} className="mb-2 max-w-md">
+          <option value="">Sem coordenador</option>
+          {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.label}</option>)}
+        </NativeSelect>
+        {activationCoordinatorId ? null : <p className="mb-3 text-sm text-muted-foreground">O monitoramento poderá ser ativado agora. O coordenador responsável poderá ser definido posteriormente.</p>}
         {internal.map((row) => (
           <div key={`${row.season}-${row.competition}-${row.category}`} className="flex flex-col gap-2 rounded border border-border p-2 text-sm sm:flex-row sm:items-center">
             <p className="flex-1">{row.competition} · {row.season} · {row.category} · {row.matches} jogos já importados</p>
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.post("/captacao/competitions/enable-internal", { tenantId, competition: row.competition, season: row.season, category: row.category, scope: "both" }).then(() => setMessage("Monitoramento ligado aos jogos existentes. Nenhum dado da FMF foi reimportado."))}>Ativar monitoramento de atletas</Button>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.post("/captacao/competitions/enable-internal", { tenantId, competition: row.competition, season: row.season, scope: "both", ...(activationCoordinatorId ? { coordinatorUserId: activationCoordinatorId } : {}) }).then(() => setMessage(activationCoordinatorId ? "Monitoramento ligado com o coordenador selecionado." : "Monitoramento ativo. Coordenador não definido."))}>Ativar monitoramento de atletas</Button>
           </div>
         ))}
         <div className="mt-3 flex flex-wrap gap-2">
           <Input value={manualName} onChange={(event) => setManualName(event.target.value)} placeholder="Competição manual" className="h-11 max-w-xs text-foreground" />
           <Input value={manualSeason} onChange={(event) => setManualSeason(event.target.value)} placeholder="Temporada" className="h-11 w-28 text-foreground" />
-          <Button type="button" variant="outline" className="min-h-11" disabled={!manualName.trim()} onClick={() => void api.post("/captacao/competitions/manual", { tenantId, name: manualName, season: manualSeason }).then(() => setMessage("Competição manual registrada. Não é dado verificado por federação."))}>Registrar competição manual</Button>
+          <Button type="button" variant="outline" className="min-h-11" disabled={!manualName.trim()} onClick={() => void api.post("/captacao/competitions/manual", { tenantId, name: manualName, season: manualSeason, ...(activationCoordinatorId ? { coordinatorUserId: activationCoordinatorId } : {}) }).then(() => setMessage("Competição manual registrada. Não é dado verificado por federação."))}>Registrar competição manual</Button>
         </div>
+        {selectedId ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <NativeSelect value={managedCoordinatorId} onChange={(event) => setManagedCoordinatorId(event.target.value)} className="max-w-md">
+              <option value="">Sem coordenador</option>
+              {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.label}</option>)}
+            </NativeSelect>
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.patch(`/captacao/competitions/${selectedId}/coordinator`, { coordinatorUserId: managedCoordinatorId || null }).then(() => setMessage(managedCoordinatorId ? "Coordenador definido." : "Coordenador removido."))}>Salvar coordenador</Button>
+          </div>
+        ) : null}
       </PageSection>
 
       <PageSection title="Planejamento do dia">
@@ -259,7 +280,7 @@ export function CompetitionMonitor() {
       <PageSection title="Prontidão">
         <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.get<{ readiness: typeof readiness }>(`/captacao/competitions/intelligence?tenantId=${tenantId}`).then((res) => setReadiness(res.data?.readiness ?? []))}>Atualizar indicadores</Button>
         {readiness.map((row) => (
-          <p key={row.id} className="text-sm">{row.name} · {row.season} · {row.origin} · times {row.teams} · grupos {row.groups} · jogos {row.fixtures} · sem designação {row.unassigned} · avaliações {row.evaluations} · agenda automática {row.syncEnabled ? "ligada" : "desligada"}{row.fixturesPending ? " · tabela oficial pendente" : ""}</p>
+          <p key={row.id} className="text-sm">{row.monitoringStatus ?? "Monitoramento ativo"} · {row.coordinatorStatus ?? "Coordenador não definido"} · {row.name} · {row.season} · {row.origin} · times {row.teams} · grupos {row.groups} · jogos {row.fixtures} · sem designação {row.unassigned} · avaliações {row.evaluations} · agenda automática {row.syncEnabled ? "ligada" : "desligada"}{row.fixturesPending ? " · tabela oficial pendente" : ""}</p>
         ))}
       </PageSection>
 

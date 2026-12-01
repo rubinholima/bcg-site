@@ -88,3 +88,68 @@ export function syncPlan(input: { enabled: boolean; manual: boolean }) {
   if (!input.manual && !input.enabled) throw new Error('A sincronização agendada permanece desligada.');
   return { run: input.manual, schedule: false as const };
 }
+
+/** Ativação e coordenador são operações independentes. Campo omitido preserva o valor atual. */
+export function decideCoordinator(input: {
+  provided: boolean;
+  value?: string | null;
+  existing: string | null;
+  operatorId?: string | null;
+  superAdminId?: string | null;
+  managerId?: string | null;
+}) {
+  if (!input.provided) {
+    return { next: input.existing, changed: false, implicitFallback: false as const };
+  }
+  const next = typeof input.value === 'string' && input.value.trim() ? input.value.trim() : null;
+  const implicit = [input.operatorId, input.superAdminId, input.managerId].filter(Boolean);
+  if (next && implicit.includes(next) && input.value == null) {
+    return { next: input.existing, changed: false, implicitFallback: false as const };
+  }
+  return { next, changed: next !== input.existing, implicitFallback: false as const };
+}
+
+export function assertCoordinatorCandidate(input: {
+  user: { blocked: boolean; tenantIds: string[] } | null;
+  competitionTenantId: string;
+  allowedTenantIds: string[] | null;
+}) {
+  if (!input.user) throw new Error('Coordenador não encontrado.');
+  if (input.user.blocked) throw new Error('Coordenador inativo.');
+  if (!input.user.tenantIds.includes(input.competitionTenantId)) throw new Error('Coordenador sem vínculo com o clube.');
+  if (input.allowedTenantIds && !input.allowedTenantIds.includes(input.competitionTenantId)) throw new Error('Competição de outro clube.');
+  return { accepted: true as const };
+}
+
+export function describeCompetitionReadiness(input: {
+  monitoringScope?: string | null;
+  coordinatorUserId?: string | null;
+  fixtures: number;
+  evaluations: number;
+  syncEnabled: boolean;
+}) {
+  const activated = Boolean(input.monitoringScope);
+  return {
+    activated,
+    monitoringStatus: activated ? 'Monitoramento ativo' : 'Monitoramento não ativado',
+    coordinatorStatus: input.coordinatorUserId ? 'Coordenador definido' : 'Coordenador não definido',
+    pendingCoordinator: activated && !input.coordinatorUserId,
+    technicalFailure: false as const,
+    fixtures: input.fixtures,
+    evaluations: input.evaluations,
+    evaluatedByActivation: false as const,
+    syncEnabled: input.syncEnabled,
+  };
+}
+
+export function noticeWithoutCoordinator(coordinatorUserId?: string | null) {
+  if (!coordinatorUserId) return { recipientUserId: null, dispatch: false as const, fallback: false as const };
+  return { recipientUserId: coordinatorUserId, dispatch: false as const, fallback: false as const };
+}
+
+export function withCoordinatorHistory(provenance: unknown, entry: { at: string; actorId: string; previous: string | null; next: string | null } | null) {
+  if (!entry) return provenance ?? {};
+  const base = provenance && typeof provenance === 'object' && !Array.isArray(provenance) ? { ...(provenance as Record<string, unknown>) } : {};
+  const history = Array.isArray(base.coordinatorHistory) ? base.coordinatorHistory : [];
+  return { ...base, coordinatorHistory: [...history, entry] };
+}
