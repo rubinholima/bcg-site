@@ -110,9 +110,26 @@ export class TryoutWorkflowController {
   async coachInbox(
     @Req() req: Request & { user: CognitoJwtPayload },
     @Query('tenantId') tenantId?: string,
+    @Query('status') status?: string,
   ) {
     const allowed = await this.allowedTenants(req);
-    return this.service.listCoachInbox(this.userId(req), allowed, tenantId?.trim() || undefined);
+    return this.service.listCoachInbox(
+      this.userId(req),
+      allowed,
+      tenantId?.trim() || undefined,
+      status?.trim() || undefined,
+    );
+  }
+
+  @Get('coach-inbox/:prospectId')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule(['futebol_treinadores', 'futebol_tryouts'])
+  async coachAssignment(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Param('prospectId') prospectId: string,
+  ) {
+    const allowed = await this.allowedTenants(req);
+    return this.service.getCoachAssignment(prospectId, this.userId(req), allowed);
   }
 
   @Get('manager-inbox')

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { authFetch } from "@/lib/authFetch";
 import { useAuth } from "@/context/AuthContext";
 import type { AnnouncementType, UserAnnouncement } from "@/lib/master-ops-types";
+import { destinationFromTryoutNotice } from "@/lib/tryout-notice";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +21,7 @@ const TYPE_STYLES: Record<
 };
 
 export function PlatformAnnouncementBanner() {
+  const router = useRouter();
   const { canAccessDashboard, loading } = useAuth();
   const [items, setItems] = useState<UserAnnouncement[]>([]);
 
@@ -32,6 +35,14 @@ export function PlatformAnnouncementBanner() {
     if (loading || !canAccessDashboard) return;
     void load();
   }, [loading, canAccessDashboard, load]);
+
+  const openNotice = async (item: UserAnnouncement) => {
+    const destination = destinationFromTryoutNotice(item);
+    if (!destination) return;
+    await authFetch(`/api/me/announcements/${item.id}/read`, { method: "POST" });
+    setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, readAt: new Date().toISOString() } : row)));
+    router.push(destination);
+  };
 
   const handleDismiss = async (id: string, dismissible: boolean) => {
     if (!dismissible) {
@@ -50,6 +61,7 @@ export function PlatformAnnouncementBanner() {
       {items.map((item) => {
         const style = TYPE_STYLES[item.type] ?? TYPE_STYLES.info;
         const Icon = style.icon;
+        const destination = destinationFromTryoutNotice(item);
         return (
           <div
             key={item.id}
@@ -61,7 +73,17 @@ export function PlatformAnnouncementBanner() {
             <Icon className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-foreground">{item.title}</p>
-              <p className="mt-1 text-sm text-muted-foreground whitespace-pre-wrap">{item.message}</p>
+              {destination ? (
+                <button
+                  type="button"
+                  className="mt-1 text-left text-sm text-muted-foreground whitespace-pre-wrap underline-offset-2 hover:underline"
+                  onClick={() => void openNotice(item)}
+                >
+                  {item.message}
+                </button>
+              ) : (
+                <p className="mt-1 text-sm text-muted-foreground whitespace-pre-wrap">{item.message}</p>
+              )}
             </div>
             <Button
               type="button"

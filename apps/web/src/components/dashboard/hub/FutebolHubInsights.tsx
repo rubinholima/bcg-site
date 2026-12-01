@@ -78,6 +78,7 @@ export function FutebolHubInsights() {
   const [playersCount, setPlayersCount] = useState(0);
   const [staffCount, setStaffCount] = useState(0);
 
+  const canTreinadores = canAccessModule("futebol_treinadores");
   const canLogistica = canAccessModule("futebol_logistica");
   const canComissao = canAccessModule("futebol_comissao");
   const canPlayers = canAccessModule("tipos");
@@ -188,12 +189,13 @@ export function FutebolHubInsights() {
 
   const showManagerTryouts = role === "gerente" || role === "gestor" || role === "super_admin";
 
-  if (!hasAnyData && !canLogistica && !canPlayers && !canComissao && !showManagerTryouts) {
+  if (!hasAnyData && !canLogistica && !canPlayers && !canComissao && !showManagerTryouts && !canTreinadores) {
     return null;
   }
 
   return (
     <div className="space-y-6">
+      {canTreinadores ? <TryoutOperationalInbox mode="coach" /> : null}
       {showManagerTryouts ? <TryoutOperationalInbox mode="manager" /> : null}
       {showManagerTryouts ? <PurchaseOperationalInbox mode="manager" /> : null}
       <div>

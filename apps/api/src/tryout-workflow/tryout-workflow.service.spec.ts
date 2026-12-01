@@ -259,7 +259,7 @@ describe('Tryout — treinador, handoff e isolamento', () => {
         findMany: jest.fn(),
         findFirst: jest.fn(),
       },
-      tryoutCoachEvaluation: { findFirst: jest.fn() },
+      tryoutCoachEvaluation: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
       user: { findFirst: jest.fn(), findMany: jest.fn() },
       platformAnnouncement: {
         findFirst: jest.fn(),
@@ -453,6 +453,54 @@ describe('Tryout — treinador, handoff e isolamento', () => {
     ]);
     const inbox = await service.listCoachInbox('u1', ['tenant-a'], 'tenant-a');
     expect(inbox.count).toBe(1);
+    expect(inbox.pendingAthleteCount).toBe(1);
+    expect(inbox.items[0]?.href).toBe('/dashboard/futebol/treinadores/tryouts/p1');
+    expect(inbox.items[0]?.status).toBe('in_progress');
+
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-b',
+      responsibleCoachStaffId: 'coach',
+    });
+    await expect(service.getCoachAssignment('p1', 'u1', ['tenant-a'])).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    prisma.scoutingProspect.findUnique.mockResolvedValue({
+      id: 'p1',
+      tenantId: 'tenant-a',
+      responsibleCoachStaffId: 'outro',
+    });
+    prisma.user.findFirst.mockResolvedValue({ id: 'u2', email: 'intruso@club.com', role: 'editor' });
+    prisma.technicalStaff.findFirst.mockResolvedValue(null);
+    await expect(service.getCoachAssignment('p1', 'u2', ['tenant-a'])).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    prisma.technicalStaff.findMany.mockResolvedValue([]);
+    const missing = await service.listCoachInbox('u1', ['tenant-a']);
+    expect(missing.eligible).toBe(true);
+    expect(missing.count).toBe(0);
+    expect(missing.unresolved).toContain('comissão técnica');
+
+    prisma.technicalStaff.findMany.mockResolvedValue([{ id: 'coach' }]);
+    prisma.scoutingProspect.findMany.mockResolvedValue([
+      {
+        id: 'p9',
+        tenantId: 'tenant-a',
+        name: 'EXTRA',
+        targetCategory: 'sub12',
+        position: 'MEI',
+        tryoutCycleNumber: 2,
+        tryoutWorkflowStage: 'em_avaliacao_campo',
+        responsibleCoachHistory: [],
+      },
+    ]);
+    prisma.tryoutCoachEvaluation.findMany.mockResolvedValue([
+      { prospectId: 'p9', cycleNumber: 1, outcome: 'mais_uma_semana' },
+    ]);
+    const extra = await service.listCoachInbox('u1', ['tenant-a']);
+    expect(extra.pendingAthleteCount).toBe(1);
+    expect(extra.items[0]?.status).toBe('additional');
+
     expect(prisma.scoutingProspect.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({

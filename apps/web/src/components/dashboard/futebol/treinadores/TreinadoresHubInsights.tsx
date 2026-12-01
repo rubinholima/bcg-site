@@ -258,25 +258,31 @@ export function TreinadoresHubInsights({
 
   if (contextLoading || disciplineLoading) {
     return (
-      <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="space-y-6">
+        <TryoutOperationalInbox mode="coach" />
+        <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
       </div>
     );
   }
 
   if (!context) {
     return (
-      <Card className="border-border/60">
-        <CardContent className="py-10 text-center text-sm text-muted-foreground">
-          {loadError ?? "Não foi possível carregar os indicadores do clube."}
-        </CardContent>
-      </Card>
+      <div className="space-y-6">
+        <TryoutOperationalInbox mode="coach" />
+        <Card className="border-border/60">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {loadError ?? "Não foi possível carregar os indicadores do clube."}
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <TryoutOperationalInbox mode="coach" tenantId={tenantId} />
+      <TryoutOperationalInbox mode="coach" />
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <HubStatCard
           label="Pendurados"

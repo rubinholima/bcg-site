@@ -17,7 +17,8 @@ export type TreinadoresSectionId =
   | "avaliacao-jogador"
   | "relatorio-equipe"
   | "melhores-temporada"
-  | "treinos";
+  | "treinos"
+  | "tryouts";
 
 export const TREINADORES_SECTIONS: Array<{
   id: TreinadoresSectionId;
@@ -80,6 +81,7 @@ export function treinadoresSectionFromPath(pathname: string | null): Treinadores
   if (pathname.startsWith(`${TREINADORES_BASE}/relatorio-equipe`)) return "relatorio-equipe";
   if (pathname.startsWith(`${TREINADORES_BASE}/melhores-temporada`)) return "melhores-temporada";
   if (pathname.startsWith(`${TREINADORES_BASE}/treinos`)) return "treinos";
+  if (pathname.startsWith(`${TREINADORES_BASE}/tryouts`)) return "tryouts";
   return "dash";
 }
 

@@ -929,6 +929,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             moduleSlug: "futebol_treinadores",
           },
           {
+            slug: "futebol_treinadores_tryouts",
+            label: "Avaliações de Tryouts",
+            href: "/dashboard/futebol/treinadores/tryouts",
+            icon: ClipboardList,
+            moduleSlug: "futebol_treinadores",
+          },
+          {
             slug: "futebol_treinadores_jogos",
             label: "Jogos designados",
             href: "/dashboard/futebol/captacao/competicoes",

@@ -48,6 +48,13 @@ import {
   isEligibleTryoutCoach,
 } from './tryout-coach-eligibility.util';
 import {
+  classifyCoachTryoutTask,
+  coachEvaluationPath,
+  isOpenCoachTryoutTask,
+  pendingAthleteCount,
+  type CoachTryoutTaskStatus,
+} from './tryout-coach-inbox.util';
+import {
   DuplicateMatch,
   normalizeDocument,
   normalizePersonKey,
@@ -1436,23 +1443,45 @@ export class TryoutWorkflowService {
     return null;
   }
 
-  async listCoachInbox(actorRef: string | undefined, allowed: string[] | null, tenantId?: string) {
+  async listCoachInbox(
+    actorRef: string | undefined,
+    allowed: string[] | null,
+    tenantId?: string,
+    status?: string,
+  ) {
+    const empty = {
+      eligible: true,
+      unresolved: null as string | null,
+      pendingAthleteCount: 0,
+      pendingTaskCount: 0,
+      count: 0,
+      items: [] as const,
+    };
     const user = await this.resolveActorUser(actorRef);
-    if (!user?.email) return { count: 0, items: [] as const };
+    if (!user?.email) {
+      return {
+        ...empty,
+        unresolved: 'Seu usuário não tem e-mail para vincular à comissão técnica.',
+      };
+    }
     if (tenantId) this.tenantAccess.assertCanAccessTenant(allowed, tenantId);
     const staffRows = await this.prisma.technicalStaff.findMany({
       where: {
         email: { equals: user.email, mode: 'insensitive' },
-        ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
+        ...(allowed ? { tenantId: { in: allowed } } : {}),
       },
-      select: { id: true },
+      select: { id: true, email: true },
     });
-    const staffIds = staffRows.map((s) => s.id);
-    if (!staffIds.length) return { count: 0, items: [] as const };
+    const staffIds = staffRows.map((row) => row.id);
+    if (!staffIds.length) {
+      return {
+        ...empty,
+        unresolved: 'Nenhum cadastro da comissão técnica usa o e-mail desta conta.',
+      };
+    }
     const rows = await this.prisma.scoutingProspect.findMany({
       where: {
         responsibleCoachStaffId: { in: staffIds },
-        tryoutWorkflowStage: { in: ['em_avaliacao_campo', 'aguardando_treinador'] },
         ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
       },
       select: {
@@ -1464,25 +1493,101 @@ export class TryoutWorkflowService {
         tryoutCycleNumber: true,
         tryoutWorkflowStage: true,
         responsibleCoachHistory: true,
+        player: { select: { photoUrl: true } },
       },
       orderBy: { updatedAt: 'desc' },
-      take: 50,
+      take: 100,
     });
-    const items = rows.map((row) => ({
-      prospectId: row.id,
-      tenantId: row.tenantId,
-      athleteName: row.name,
-      category: row.targetCategory,
-      position: row.position,
-      week: row.tryoutCycleNumber > 0 ? row.tryoutCycleNumber : 1,
-      assignedAt: this.lastAssignmentAt(row.responsibleCoachHistory),
-      statusLabel:
-        row.tryoutWorkflowStage === 'aguardando_treinador'
-          ? 'Avaliação pendente'
-          : 'Avaliação em andamento',
-      href: `/dashboard/futebol/captacao/prospects/${row.id}?tenantId=${row.tenantId}`,
-    }));
-    return { count: items.length, items };
+    const evaluations = rows.length
+      ? await this.prisma.tryoutCoachEvaluation.findMany({
+          where: { prospectId: { in: rows.map((row) => row.id) } },
+          select: { prospectId: true, cycleNumber: true, outcome: true },
+        })
+      : [];
+    const byProspect = new Map<string, Array<{ cycleNumber: number; outcome: string }>>();
+    for (const evaluation of evaluations) {
+      const list = byProspect.get(evaluation.prospectId) ?? [];
+      list.push(evaluation);
+      byProspect.set(evaluation.prospectId, list);
+    }
+    const items = rows.flatMap((row) => {
+      const taskStatus = classifyCoachTryoutTask({
+        stage: row.tryoutWorkflowStage,
+        cycleNumber: row.tryoutCycleNumber,
+        evaluations: byProspect.get(row.id) ?? [],
+      });
+      if (!taskStatus) return [];
+      if (status && status !== 'all' && taskStatus !== status) return [];
+      return [
+        {
+          prospectId: row.id,
+          tenantId: row.tenantId,
+          athleteName: row.name,
+          photoUrl: row.player?.photoUrl ?? null,
+          category: row.targetCategory,
+          position: row.position,
+          week: row.tryoutCycleNumber > 0 ? row.tryoutCycleNumber : 1,
+          assignedAt: this.lastAssignmentAt(row.responsibleCoachHistory),
+          status: taskStatus,
+          statusLabel: this.coachTaskLabel(taskStatus),
+          href: coachEvaluationPath(row.id),
+        },
+      ];
+    });
+    const openItems = items.filter((item) => isOpenCoachTryoutTask(item.status));
+    const athletes = pendingAthleteCount(items);
+    return {
+      eligible: true,
+      unresolved: null,
+      pendingAthleteCount: athletes,
+      pendingTaskCount: openItems.length,
+      count: athletes,
+      items,
+    };
+  }
+
+  async getCoachAssignment(prospectId: string, actorRef: string | undefined, allowed: string[] | null) {
+    const prospect = await this.findProspectForAccess(prospectId, allowed);
+    const user = await this.resolveActorUser(actorRef);
+    if (!user?.email || !prospect.responsibleCoachStaffId) {
+      throw new ForbiddenException('Esta avaliação não está atribuída a você.');
+    }
+    const staff = await this.prisma.technicalStaff.findFirst({
+      where: {
+        id: prospect.responsibleCoachStaffId,
+        tenantId: prospect.tenantId,
+        email: { equals: user.email, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    if (!staff) {
+      throw new ForbiddenException('Esta avaliação não está atribuída a você.');
+    }
+    const evaluations = await this.prisma.tryoutCoachEvaluation.findMany({
+      where: { prospectId },
+      select: { prospectId: true, cycleNumber: true, outcome: true },
+    });
+    const taskStatus = classifyCoachTryoutTask({
+      stage: prospect.tryoutWorkflowStage,
+      cycleNumber: prospect.tryoutCycleNumber,
+      evaluations,
+    });
+    if (!taskStatus) {
+      throw new ForbiddenException('Esta avaliação não está atribuída a você.');
+    }
+    return {
+      prospectId: prospect.id,
+      tenantId: prospect.tenantId,
+      athleteName: prospect.name,
+      photoUrl: null,
+      category: prospect.targetCategory,
+      position: prospect.position,
+      week: prospect.tryoutCycleNumber > 0 ? prospect.tryoutCycleNumber : 1,
+      assignedAt: this.lastAssignmentAt(prospect.responsibleCoachHistory),
+      status: taskStatus,
+      statusLabel: this.coachTaskLabel(taskStatus),
+      href: coachEvaluationPath(prospect.id),
+    };
   }
 
   async listManagerInbox(actor: { role?: string }, allowed: string[] | null, tenantId?: string) {
@@ -1726,6 +1831,13 @@ export class TryoutWorkflowService {
       select: { id: true },
     });
     return user?.id ?? null;
+  }
+
+  private coachTaskLabel(status: CoachTryoutTaskStatus): string {
+    if (status === 'awaiting') return 'Aguardando avaliação';
+    if (status === 'in_progress') return 'Avaliação em andamento';
+    if (status === 'additional') return 'Nova semana de avaliação';
+    return 'Avaliação enviada';
   }
 
   private lastAssignmentAt(history: unknown): string | null {
