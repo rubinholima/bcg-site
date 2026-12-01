@@ -35,6 +35,7 @@ import { FinanceReportController } from './finance-report.controller';
 import { FinanceReportService } from './finance-report.service';
 import { FinanceManagementController } from './finance-management.controller';
 import { FinanceManagementService } from './finance-management.service';
+import { FinanceCompletionService } from './finance-completion.service';
 import { FinanceImportController } from './import/finance-import.controller';
 import { FinanceImportBatchService } from './import/finance-import-batch.service';
 import { FinanceImportSimulationService } from './import/finance-import-simulation.service';
@@ -86,6 +87,7 @@ import { S3Module } from '../s3/s3.module';
     FinancePayrollDeductionService,
     FinanceReportService,
     FinanceManagementService,
+    FinanceCompletionService,
     FinanceImportBatchService,
     FinanceImportSimulationService,
     FinanceImportExecutionService,

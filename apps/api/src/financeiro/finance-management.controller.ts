@@ -8,6 +8,8 @@ import { RequireFinance, RequireModule } from '../auth/require-module.decorator'
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { FinanceCapabilityGuard } from './finance-capability.guard';
 import { FinanceManagementService, type ManagementFilters } from './finance-management.service';
+import { FinanceCompletionService } from './finance-completion.service';
+import type { CashGrain } from './finance-completion.logic';
 import { assertAuthorizedCompanies, type DateOrder } from './finance-management.logic';
 
 @Controller('financeiro/gestao')
@@ -16,6 +18,7 @@ export class FinanceManagementController {
   constructor(
     private readonly tenantAccess: TenantAccessService,
     private readonly management: FinanceManagementService,
+    private readonly completion: FinanceCompletionService,
   ) {}
 
   @Get('painel')
@@ -79,7 +82,7 @@ export class FinanceManagementController {
       fileCurrency: body.fileCurrency || null,
       openingBalance: body.openingBalance || null,
       closingBalance: body.closingBalance || null,
-      mapping: body.dateColumn ? { date: body.dateColumn, description: body.descriptionColumn, amount: body.amountColumn, externalId: body.externalIdColumn, fitId: body.fitIdColumn, balance: body.balanceColumn } : undefined,
+      mapping: body.dateColumn ? { date: body.dateColumn, description: body.descriptionColumn, amount: body.amountColumn, debit: body.debitColumn, credit: body.creditColumn, postingDate: body.postingDateColumn, externalId: body.externalIdColumn, fitId: body.fitIdColumn, balance: body.balanceColumn, currency: body.currencyColumn } : undefined,
     });
   }
 
@@ -103,7 +106,7 @@ export class FinanceManagementController {
       fileCurrency: body.fileCurrency || null,
       openingBalance: body.openingBalance || null,
       closingBalance: body.closingBalance || null,
-      mapping: body.dateColumn ? { date: body.dateColumn, description: body.descriptionColumn, amount: body.amountColumn } : undefined,
+      mapping: body.dateColumn ? { date: body.dateColumn, description: body.descriptionColumn, amount: body.amountColumn, debit: body.debitColumn, credit: body.creditColumn, postingDate: body.postingDateColumn, externalId: body.externalIdColumn, fitId: body.fitIdColumn, balance: body.balanceColumn, currency: body.currencyColumn } : undefined,
     }, await this.actor(req));
   }
 
@@ -190,6 +193,150 @@ export class FinanceManagementController {
     res.send(file.body);
   }
 
+  @Get('painel/operacional')
+  @RequireModule(['adm_financeiro', 'finance_view'])
+  @RequireFinance('finance_dashboard_view')
+  async operational(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.operationalDashboard(await this.filters(req, query));
+  }
+
+  @Get('painel/detalhe')
+  @RequireModule(['adm_financeiro', 'finance_view'])
+  @RequireFinance('finance_dashboard_view')
+  async drill(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    if (!query.indicator) throw new BadRequestException('Informe o indicador.');
+    return this.completion.drill(await this.filters(req, query), query.indicator, Number(query.page || 1));
+  }
+
+  @Get('fluxo-caixa/visao')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_cashflow_view')
+  async cashView(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    const grain: CashGrain = query.grain === 'week' || query.grain === 'month' ? query.grain : 'day';
+    return this.completion.cashView(await this.filters(req, query), grain);
+  }
+
+  @Post('fluxo-caixa/simular')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_cashflow_view')
+  async simulate(@Req() req: Request & { user: CognitoJwtPayload }, @Body() body: { tenantId?: string; tenantIds?: string; shifts?: Record<string, string>; grain?: CashGrain; includeForecast?: boolean; dateFrom?: string; dateTo?: string; currency?: string; financeAccountId?: string }) {
+    const grain: CashGrain = body.grain === 'week' || body.grain === 'month' ? body.grain : 'day';
+    return this.completion.simulate(await this.filters(req, { tenantId: body.tenantId, tenantIds: body.tenantIds, dateFrom: body.dateFrom, dateTo: body.dateTo, currency: body.currency, financeAccountId: body.financeAccountId, includeForecast: body.includeForecast ? '1' : undefined }), body.shifts ?? {}, grain, Boolean(body.includeForecast));
+  }
+
+  @Get('consolidado/detalhe')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_consolidation_view')
+  async consolidationDetail(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    const filters = await this.filters(req, query);
+    if (!query.focusTenantId) throw new BadRequestException('Informe a empresa do detalhe.');
+    return this.completion.consolidationDetail(filters.tenantIds, query.focusTenantId, query.currency);
+  }
+
+  @Get('centros-custo/arvore')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_reports_view')
+  async costTree(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.costCenterTree(await this.filters(req, query));
+  }
+
+  @Get('centros-custo/linhas')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_reports_view')
+  async costLines(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    if (!query.costCenterId) throw new BadRequestException('Informe o centro de custo.');
+    return this.completion.allocationLines(await this.filters(req, query), query.costCenterId);
+  }
+
+  @Post('extratos/colunas')
+  @RequireModule(['adm_financeiro', 'finance_import_create'])
+  @RequireFinance('finance_bank_import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5_000_000 } }))
+  columns(@UploadedFile() file: { buffer: Buffer; originalname: string } | undefined) {
+    if (!file?.buffer?.length) throw new BadRequestException('Envie o extrato bancário.');
+    return this.completion.statementHeaders(file.originalname, file.buffer);
+  }
+
+  @Post('conciliacao/rejeitar')
+  @RequireModule(['adm_financeiro', 'finance_bank_data_manage'])
+  @RequireFinance('finance_bank_reconcile')
+  async reject(@Req() req: Request & { user: CognitoJwtPayload }, @Body() body: { tenantId?: string; movementId?: string; settlementId?: string; reason?: string }) {
+    const tid = await this.oneTenant(req, body.tenantId);
+    if (!body.movementId || !body.settlementId) throw new BadRequestException('Informe o movimento e a baixa.');
+    return this.completion.rejectCandidate(tid, body.movementId, body.settlementId, body.reason ?? '', await this.actor(req));
+  }
+
+  @Get('conciliacao/rejeicoes')
+  @RequireModule(['adm_financeiro', 'finance_bank_data_view'])
+  @RequireFinance('finance_bank_reconcile')
+  async rejections(@Req() req: Request & { user: CognitoJwtPayload }, @Query('tenantId') tenantId: string) {
+    return this.completion.rejectedPairs(await this.oneTenant(req, tenantId));
+  }
+
+  @Get('rh-fontes')
+  @RequireModule(['adm_financeiro', 'adm_rh', 'rh_payroll_manage'])
+  @RequireFinance('finance_rh_handoff_submit')
+  async payrollSources(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.payrollSources((await this.filters(req, query)).tenantIds);
+  }
+
+  @Post('rh-fontes/enviar')
+  @RequireModule(['adm_financeiro', 'adm_rh', 'rh_payroll_manage'])
+  @RequireFinance('finance_rh_handoff_submit')
+  async sendPayroll(@Req() req: Request & { user: CognitoJwtPayload }, @Body() body: { tenantId?: string; payrollClosingId?: string }) {
+    const tid = await this.oneTenant(req, body.tenantId);
+    if (!body.payrollClosingId) throw new BadRequestException('Selecione a folha aprovada.');
+    return this.completion.submitPayroll(tid, body.payrollClosingId, await this.actor(req));
+  }
+
+  @Get('rh-handoffs')
+  @RequireModule(['adm_financeiro', 'finance_view'])
+  @RequireFinance('finance_rh_handoff_review')
+  async handoffs(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.handoffQueue((await this.filters(req, query)).tenantIds, query.status);
+  }
+
+  @Get('relatorios')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_reports_view')
+  reports() {
+    return this.completion.reportCatalog();
+  }
+
+  @Get('relatorios/dados')
+  @RequireModule(['adm_financeiro', 'finance_reports_view'])
+  @RequireFinance('finance_reports_view')
+  async reportData(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    if (!query.report) throw new BadRequestException('Informe o relatório.');
+    return this.completion.reportPreview(await this.filters(req, query), query.report, Number(query.page || 1));
+  }
+
+  @Get('relatorios/arquivo')
+  @RequireModule(['adm_financeiro', 'finance_reports_export'])
+  @RequireFinance('finance_reports_export')
+  async reportFile(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>, @Res() res: Response) {
+    if (!query.report) throw new BadRequestException('Informe o relatório.');
+    const format = query.format === 'xlsx' || query.format === 'html' ? query.format : 'csv';
+    const file = await this.completion.reportExport(await this.filters(req, query), query.report, format);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.body);
+  }
+
+  @Get('filtros')
+  @RequireModule(['adm_financeiro', 'finance_view'])
+  @RequireFinance('finance_view')
+  async filterOptions(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.filterOptions((await this.filters(req, query)).tenantIds);
+  }
+
+  @Get('responsaveis')
+  @RequireModule(['adm_financeiro', 'finance_view'])
+  @RequireFinance('finance_view')
+  async users(@Req() req: Request & { user: CognitoJwtPayload }, @Query() query: Record<string, string | undefined>) {
+    return this.completion.searchUsers((await this.filters(req, query)).tenantIds, query.q ?? '');
+  }
+
   @Post('saldo-abertura')
   @RequireModule(['adm_financeiro', 'finance_accounts_manage'])
   @RequireFinance('finance_accounts_manage')
@@ -216,7 +363,7 @@ export class FinanceManagementController {
       financeAccountId: query.financeAccountId,
       departmentId: query.departmentId,
       costCenterId: query.costCenterId,
-      financeCategoryId: query.financeCategoryId,
+      financeCategoryId: query.subcategoryId || query.financeCategoryId,
       currency: query.currency,
       status: query.status,
       origin: query.origin,

@@ -70,15 +70,6 @@ export class FinanceManagementService {
         select: { createdAt: true, balanceStatus: true },
       }),
     ]);
-    if (accounts === 0) {
-      return {
-        configuration: 'accounts',
-        message: 'Nenhuma conta financeira configurada.',
-        indicators: [],
-        charts: {},
-        freshness: { omie: omie, lastBankImportAt: null },
-      };
-    }
     const rows = await this.prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
       SELECT "currency" AS currency,
         COALESCE(SUM(CASE WHEN "tipo" = 'pagar' AND "status" IN ('pendente','parcial') THEN GREATEST("valor" - "amountSettledTotal", 0) ELSE 0 END), 0) AS "openPay",
@@ -97,8 +88,10 @@ export class FinanceManagementService {
       where: { tenantId: { in: filters.tenantIds }, active: true, openingBalance: null, accountType: { in: ['BANK', 'CASH'] } },
     });
     return {
-      configuration: categories === 0 ? 'categories' : 'ready',
-      message: categories === 0 ? 'Nenhuma categoria financeira configurada.' : null,
+      configuration: accounts === 0 ? 'accounts' : categories === 0 ? 'categories' : 'ready',
+      message: accounts === 0
+        ? 'Nenhuma conta financeira configurada. As obrigações continuam visíveis. O saldo de caixa fica indisponível.'
+        : categories === 0 ? 'Nenhuma categoria financeira configurada.' : null,
       referenceDate: today,
       indicators: rows.map((row) => ({
         currency: String(row.currency),
@@ -323,7 +316,7 @@ export class FinanceManagementService {
     filename: string;
     buffer: Buffer;
     dateOrder?: DateOrder | null;
-    mapping?: { date: string; description: string; amount: string; externalId?: string; fitId?: string; balance?: string };
+    mapping?: { date: string; description?: string; amount?: string; debit?: string; credit?: string; postingDate?: string; externalId?: string; fitId?: string; balance?: string; currency?: string };
     fileCurrency?: string | null;
     openingBalance?: string | null;
     closingBalance?: string | null;
@@ -431,7 +424,7 @@ export class FinanceManagementService {
         where: { tenantId, financeAccountId },
         orderBy: { txnDate: 'desc' },
         take: 100,
-        include: { reconciliations: { where: { status: 'confirmed' }, select: { amount: true } } },
+        include: { reconciliations: { where: { status: 'confirmed' }, select: { id: true, amount: true, settlementId: true } } },
       }),
       this.prisma.financeSettlement.findMany({
         where: {
@@ -473,8 +466,14 @@ export class FinanceManagementService {
       }).filter(Boolean);
     });
     return {
-      movements: movements.map((row) => ({ id: row.id, date: isoDateOnly(row.txnDate), description: row.description, direction: row.direction, amount: moneyToNumber(row.amount), reviewStatus: row.reviewStatus })),
-      settlements: settlements.map((row) => ({ id: row.id, lancamentoId: row.financeiroLancamento.id, description: row.financeiroLancamento.descricao, amount: moneyToNumber(row.finalAmount) })),
+      movements: movements.map((row) => {
+        const used = row.reconciliations.reduce((sum, item) => sum.plus(item.amount), moneyDecimal(0));
+        return { id: row.id, date: isoDateOnly(row.txnDate), description: row.description, direction: row.direction, amount: moneyToNumber(row.amount), remaining: moneyToNumber(outstandingAmount(row.amount, used)), reviewStatus: row.reviewStatus, reconciliations: row.reconciliations.map((item) => ({ id: item.id, amount: moneyToNumber(item.amount), settlementId: item.settlementId })) };
+      }),
+      settlements: settlements.map((row) => {
+        const used = row.bankReconciliations.reduce((sum, item) => sum.plus(item.amount), moneyDecimal(0));
+        return { id: row.id, lancamentoId: row.financeiroLancamento.id, description: row.financeiroLancamento.descricao, amount: moneyToNumber(row.finalAmount), remaining: moneyToNumber(outstandingAmount(row.finalAmount, used)) };
+      }),
       suggestions,
       automaticConfirmation: false,
     };

@@ -435,7 +435,7 @@ export function previewStatement(input: {
   accountCurrency: string;
   fileCurrency?: string | null;
   dateOrder?: DateOrder | null;
-  mapping?: { date: string; description: string; amount: string; externalId?: string; fitId?: string; balance?: string };
+  mapping?: StatementColumnMapping;
   existingSourceKeys?: string[];
   existingFingerprints?: string[];
   openingBalance?: string | null;
@@ -510,14 +510,47 @@ function parseOfx(text: string, hash: string): { valid: StatementRow[]; invalid:
   return { valid, invalid };
 }
 
+export type StatementColumnMapping = {
+  date: string;
+  description?: string;
+  amount?: string;
+  debit?: string;
+  credit?: string;
+  postingDate?: string;
+  externalId?: string;
+  fitId?: string;
+  balance?: string;
+  currency?: string;
+};
+
+export function signedFromColumns(amount: string | null | undefined, debit: string | null | undefined, credit: string | null | undefined): Prisma.Decimal | null {
+  const parsedAmount = amount?.trim() ? parseBankAmount(amount) : null;
+  if (parsedAmount) return parsedAmount;
+  const parsedDebit = debit?.trim() ? parseBankAmount(debit) : null;
+  const parsedCredit = credit?.trim() ? parseBankAmount(credit) : null;
+  if (parsedDebit && parsedCredit && !parsedDebit.isZero() && !parsedCredit.isZero()) return null;
+  if (parsedDebit && !parsedDebit.isZero()) return parsedDebit.abs().negated();
+  if (parsedCredit && !parsedCredit.isZero()) return parsedCredit.abs();
+  return null;
+}
+
+export function statementColumnHeaders(filename: string, buffer: Buffer): string[] {
+  const format = detectFormat(filename, buffer);
+  if (format === 'ofx') return ['DTPOSTED', 'TRNAMT', 'MEMO', 'FITID', 'REFNUM'];
+  const book = XLSX.read(buffer, { type: 'buffer', cellDates: false, cellFormula: false });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: '' });
+  return (rows[0] ?? []).map((cell) => String(cell ?? '').trim()).filter(Boolean);
+}
+
 function parseTabular(
   buffer: Buffer,
   format: 'csv' | 'xlsx',
   hash: string,
   order: DateOrder | null,
-  mapping?: { date: string; description: string; amount: string; externalId?: string; fitId?: string; balance?: string },
+  mapping?: StatementColumnMapping,
 ): { valid: StatementRow[]; invalid: Array<{ row: number; reason: string }> } {
-  if (!mapping?.date || !mapping.description || !mapping.amount) {
+  if (!mapping?.date || !mapping.description || (!mapping.amount && !mapping.debit && !mapping.credit)) {
     return { valid: [], invalid: [{ row: 0, reason: 'Mapeamento de colunas obrigatório para CSV e XLSX.' }] };
   }
   const book = XLSX.read(buffer, { type: 'buffer', cellDates: false, cellFormula: false });
@@ -528,7 +561,7 @@ function parseTabular(
   rows.forEach((row, index) => {
     const asText = (key: string) => String(row[key] ?? '').trim();
     const date = parseBankDate(asText(mapping.date), order);
-    const signed = parseBankAmount(asText(mapping.amount));
+    const signed = signedFromColumns(mapping.amount ? asText(mapping.amount) : null, mapping.debit ? asText(mapping.debit) : null, mapping.credit ? asText(mapping.credit) : null);
     if (!date) {
       invalid.push({ row: index + 2, reason: 'Data ausente, inválida ou ambígua.' });
       return;
@@ -543,7 +576,7 @@ function parseTabular(
       fileHash: hash,
       rowNumber: index + 2,
       date,
-      description: asText(mapping.description) || 'Movimento bancário',
+      description: (mapping.description ? asText(mapping.description) : '') || 'Movimento bancário',
       signed,
       externalId: mapping.externalId ? asText(mapping.externalId) : null,
       fitId: mapping.fitId ? asText(mapping.fitId) : null,
