@@ -8,6 +8,7 @@ import { S3Service } from '../s3/s3.service';
 import { actorSub, assertAthleteContractAccess, resolveAthleteContractAccess } from './athlete-contract-access.util';
 import { ambiguousAmountPlaceholders, docxPlainText, fillDocxTemplate, listPlaceholders } from './contract-docx.util';
 import {
+  bonusFieldsFromRules,
   buildDocumentValues,
   installmentRepeats,
   missingDocumentValues,
@@ -262,7 +263,11 @@ export class AthleteLegalTemplateService {
   private async render(playerId: string, contractId: string, allowed: string[] | null, canViewFinancial: boolean) {
     const contract = await this.prisma.athleteContract.findFirst({
       where: { id: contractId, playerId },
-      include: { templateVersion: { include: { template: true } }, player: { include: { tenant: true, guardians: true } } },
+      include: {
+        templateVersion: { include: { template: true } },
+        player: { include: { tenant: true, guardians: true } },
+        bonusRules: { orderBy: { createdAt: 'asc' } },
+      },
     });
     if (!contract?.templateVersion?.fileKey) throw new BadRequestException('Selecione um modelo DOCX.');
     this.tenantAccess.assertCanAccessTenant(allowed, contract.tenantId);
@@ -324,6 +329,13 @@ function documentInput(contract: {
   endDate: Date | null;
   financialTerms: Prisma.JsonValue | null;
   documentData: Prisma.JsonValue | null;
+  bonusRules?: Array<{
+    metric: string;
+    amount: Prisma.Decimal | number;
+    currency?: string | null;
+    competitionLabel?: string | null;
+    paymentDeadlineDays?: number | null;
+  }>;
   player: {
     name: string;
     birthDate: string | null;
@@ -344,6 +356,16 @@ function documentInput(contract: {
   };
   const terms = (contract.financialTerms ?? {}) as Record<string, unknown>;
   const extra = (contract.documentData ?? {}) as Record<string, unknown>;
+  const bonus = bonusFieldsFromRules(
+    (contract.bonusRules ?? []).map((rule) => ({
+      metric: rule.metric,
+      amount: Number(rule.amount),
+      currency: rule.currency,
+      competitionLabel: rule.competitionLabel,
+      paymentDeadlineDays: rule.paymentDeadlineDays,
+    })),
+    terms,
+  );
   const address = [profile.address?.main?.street, profile.address?.main?.city].filter(Boolean).join(', ');
   return {
     club: {
@@ -374,7 +396,18 @@ function documentInput(contract: {
       endDate: contract.endDate?.toISOString().slice(0, 10),
       signatureDate: stringValue(extra.signatureDate),
       signatureLocation: stringValue(extra.signatureLocation),
-      currency: stringValue(terms.currency),
+      currency: contract.instrumentKind === 'performance_bonus' ? bonus.currency || null : stringValue(terms.currency),
+      goalBonus: bonus.goalBonus,
+      assistBonus: bonus.assistBonus,
+      qualificationBonus: bonus.qualificationBonus,
+      qualificationSecondaryBonus: bonus.qualificationSecondaryBonus,
+      titleBonus: bonus.titleBonus,
+      qualificationCompetition: bonus.qualificationCompetition,
+      qualificationCompetitionDetail: bonus.qualificationCompetitionDetail,
+      qualificationSecondaryCompetition: bonus.qualificationSecondaryCompetition,
+      qualificationSecondaryCompetitionDetail: bonus.qualificationSecondaryCompetitionDetail,
+      titleCompetition: bonus.titleCompetition,
+      paymentDeadlineDays: bonus.paymentDeadlineDays,
       monthlyAmount: numberValue(terms.salaryMonthly),
       imageRightsMonthly: numberValue(terms.imageRightsMonthly),
       scholarshipMonthly: numberValue(terms.scholarshipMonthly),

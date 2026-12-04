@@ -75,15 +75,17 @@ export const DRAFT_TEMPLATE_CATALOG: DraftTemplateCatalogItem[] = [
     name: 'Villa Nova — direito de imagem (rascunho)',
     approvalStatus: 'draft',
   },
-];
-
-export const PENDING_TEMPLATE_CATALOG = [
   {
+    code: 'villa-performance-bonus',
+    file: 'villa-performance-bonus.docx',
     instrumentKind: 'performance_bonus',
     clubModel: 'villa_nova',
-    reason: 'Arquivo ausente: TERMO DE COMPROMISSO DE PAGAMENTO DE BONIFICAÇÃO. O pré-contrato citado permanece pendente de revisão jurídica.',
+    name: 'Villa Nova — metas e bonificações (rascunho)',
+    approvalStatus: 'draft',
   },
 ];
+
+export const PENDING_TEMPLATE_CATALOG: Array<{ instrumentKind: string; clubModel: string; reason: string }> = [];
 
 export function readDraftTemplate(file: string): Buffer {
   const candidates = [

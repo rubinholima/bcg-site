@@ -1,4 +1,4 @@
-import { moneyDigitsPtBr, moneyWordsPtBr } from './contract-money.util';
+import { integerWordsPtBr, moneyDigitsPtBr, moneyWordsPtBr } from './contract-money.util';
 
 export type ContractDocumentInput = {
   club?: { legalName?: string | null; taxId?: string | null; address?: string | null; representative?: string | null; qualification?: string | null };
@@ -31,6 +31,17 @@ export type ContractDocumentInput = {
     signingBonusTotal?: number | null;
     installmentAmount?: number | null;
     performanceBonus?: number | null;
+    goalBonus?: number | null;
+    assistBonus?: number | null;
+    qualificationBonus?: number | null;
+    qualificationSecondaryBonus?: number | null;
+    titleBonus?: number | null;
+    qualificationCompetition?: string | null;
+    qualificationCompetitionDetail?: string | null;
+    qualificationSecondaryCompetition?: string | null;
+    qualificationSecondaryCompetitionDetail?: string | null;
+    titleCompetition?: string | null;
+    paymentDeadlineDays?: number | null;
     indemnificationAmount?: number | null;
     compensatoryAmount?: number | null;
     formationCostMonthly?: number | null;
@@ -65,6 +76,16 @@ const FINANCIAL_KEYS = new Set([
   'contract.installmentAmountWords',
   'contract.performanceBonus',
   'contract.performanceBonusWords',
+  'contract.goalBonus',
+  'contract.goalBonusWords',
+  'contract.assistBonus',
+  'contract.assistBonusWords',
+  'contract.qualificationBonus',
+  'contract.qualificationBonusWords',
+  'contract.qualificationSecondaryBonus',
+  'contract.qualificationSecondaryBonusWords',
+  'contract.titleBonus',
+  'contract.titleBonusWords',
   'contract.indemnificationAmount',
   'contract.indemnificationAmountWords',
   'contract.compensatoryAmount',
@@ -124,6 +145,63 @@ function primaryAmount(input: ContractDocumentInput): number | null {
   return present.length === 1 ? present[0] : null;
 }
 
+export type BonusRuleDocument = {
+  metric: string;
+  amount: number;
+  currency?: string | null;
+  competitionLabel?: string | null;
+  paymentDeadlineDays?: number | null;
+};
+
+function currencyLabel(currency: string): string {
+  const folded = currency.trim().toUpperCase();
+  if (!folded) return '';
+  if (folded === 'BRL' || folded === 'R$') return 'R$';
+  return currency.trim();
+}
+
+function termNumber(terms: Record<string, unknown>, key: string): number | null {
+  const value = terms[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function termText(terms: Record<string, unknown>, key: string): string {
+  const value = terms[key];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function bonusFieldsFromRules(rules: BonusRuleDocument[], terms: Record<string, unknown> = {}) {
+  const matches = (metric: string) => rules.filter((rule) => rule.metric === metric);
+  const amountOf = (metric: string, index: number, termKey: string): number | null => {
+    const rule = matches(metric)[index];
+    if (rule && Number.isFinite(Number(rule.amount))) return Number(rule.amount);
+    return termNumber(terms, termKey);
+  };
+  const labelOf = (metric: string, index: number, termKey: string): string => {
+    const label = matches(metric)[index]?.competitionLabel?.trim();
+    return label || termText(terms, termKey);
+  };
+  const deadlineRule = rules.find((rule) => rule.paymentDeadlineDays != null);
+  const deadline = deadlineRule?.paymentDeadlineDays ?? termNumber(terms, 'paymentDeadlineDays');
+  const currency = currencyLabel(rules.find((rule) => rule.currency?.trim())?.currency || termText(terms, 'currency'));
+  const qualificationCompetition = labelOf('qualification', 0, 'qualificationCompetition');
+  const qualificationSecondaryCompetition = labelOf('qualification', 1, 'qualificationSecondaryCompetition');
+  return {
+    currency,
+    goalBonus: amountOf('goal', 0, 'goalAmount'),
+    assistBonus: amountOf('assist', 0, 'assistAmount'),
+    qualificationBonus: amountOf('qualification', 0, 'qualificationAmount'),
+    qualificationSecondaryBonus: amountOf('qualification', 1, 'qualificationSecondaryAmount'),
+    titleBonus: amountOf('title', 0, 'titleAmount'),
+    qualificationCompetition,
+    qualificationCompetitionDetail: labelOf('qualification', 0, 'qualificationCompetitionDetail') || qualificationCompetition,
+    qualificationSecondaryCompetition,
+    qualificationSecondaryCompetitionDetail: labelOf('qualification', 1, 'qualificationSecondaryCompetitionDetail') || qualificationSecondaryCompetition,
+    titleCompetition: labelOf('title', 0, 'titleCompetition'),
+    paymentDeadlineDays: deadline,
+  };
+}
+
 export function buildDocumentValues(input: ContractDocumentInput): Record<string, string> {
   const guardian = input.guardians?.[0];
   const monthly = moneyPair(input.contract?.monthlyAmount);
@@ -132,6 +210,12 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
   const signing = moneyPair(input.contract?.signingBonusTotal ?? (input.contract?.instrumentKind === 'signing_bonus' ? input.contract?.totalAmount : null));
   const installment = moneyPair(sameInstallment(input));
   const performance = moneyPair(input.contract?.performanceBonus);
+  const goal = moneyPair(input.contract?.goalBonus);
+  const assist = moneyPair(input.contract?.assistBonus);
+  const qualification = moneyPair(input.contract?.qualificationBonus);
+  const qualificationSecondary = moneyPair(input.contract?.qualificationSecondaryBonus);
+  const title = moneyPair(input.contract?.titleBonus);
+  const deadline = input.contract?.paymentDeadlineDays;
   const indemnification = moneyPair(input.contract?.indemnificationAmount);
   const compensatory = moneyPair(input.contract?.compensatoryAmount);
   const formationCost = moneyPair(input.contract?.formationCostMonthly);
@@ -185,6 +269,23 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
     'contract.installmentAmountWords': installment.words,
     'contract.performanceBonus': performance.digits,
     'contract.performanceBonusWords': performance.words,
+    'contract.goalBonus': goal.digits,
+    'contract.goalBonusWords': goal.words,
+    'contract.assistBonus': assist.digits,
+    'contract.assistBonusWords': assist.words,
+    'contract.qualificationBonus': qualification.digits,
+    'contract.qualificationBonusWords': qualification.words,
+    'contract.qualificationSecondaryBonus': qualificationSecondary.digits,
+    'contract.qualificationSecondaryBonusWords': qualificationSecondary.words,
+    'contract.titleBonus': title.digits,
+    'contract.titleBonusWords': title.words,
+    'contract.qualificationCompetition': input.contract?.qualificationCompetition ?? '',
+    'contract.qualificationCompetitionDetail': input.contract?.qualificationCompetitionDetail ?? '',
+    'contract.qualificationSecondaryCompetition': input.contract?.qualificationSecondaryCompetition ?? '',
+    'contract.qualificationSecondaryCompetitionDetail': input.contract?.qualificationSecondaryCompetitionDetail ?? '',
+    'contract.titleCompetition': input.contract?.titleCompetition ?? '',
+    'contract.paymentDeadlineDays': deadline == null ? '' : String(deadline),
+    'contract.paymentDeadlineDaysWords': deadline == null ? '' : integerWordsPtBr(deadline),
     'contract.indemnificationAmount': indemnification.digits,
     'contract.indemnificationAmountWords': indemnification.words,
     'contract.compensatoryAmount': compensatory.digits,

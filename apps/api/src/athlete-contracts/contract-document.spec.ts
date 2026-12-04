@@ -2,7 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { ambiguousAmountPlaceholders, fillDocxTemplate, listPlaceholders, readZip, writeZip } from './contract-docx.util';
-import { buildDocumentValues, formationScholarship, missingDocumentValues } from './contract-document-data.util';
+import { bonusFieldsFromRules, buildDocumentValues, formationScholarship, missingDocumentValues } from './contract-document-data.util';
+import { legalReviewFlags } from './contract-legal-review.util';
 import { assertTermsMutable } from './contract-workflow.util';
 import { DRAFT_TEMPLATE_CATALOG } from './draft-template-catalog';
 
@@ -94,6 +95,52 @@ describe('geração do contrato', () => {
     }
     expect(formationText).not.toContain('{{contract.amount}}');
     expect(formationText).not.toContain('{{contract.scholarshipMonthly}}');
+    const bonus = readZip(readFileSync(join(dir, 'villa-performance-bonus.docx')));
+    const bonusText = bonus.filter((entry) => entry.name.endsWith('.xml')).map((entry) => entry.data.toString('utf8')).join('\n');
+    expect(bonus.map((entry) => entry.name)).toEqual(expect.arrayContaining([
+      'word/header1.xml',
+      'word/footer1.xml',
+      'word/media/header.png',
+      'word/media/footer.png',
+    ]));
+    for (const field of [
+      'contract.goalBonus',
+      'contract.assistBonus',
+      'contract.qualificationBonus',
+      'contract.qualificationSecondaryBonus',
+      'contract.titleBonus',
+      'contract.paymentDeadlineDays',
+      'contract.currency',
+    ]) {
+      expect(bonusText).toContain(field);
+    }
+    const bonusPlain = fold(bonusText);
+    expect(bonusPlain).toContain('nao duplicidade');
+    expect(bonusPlain).toContain('partidas oficiais');
+    expect(bonusPlain).toContain('pre-contrato');
+    expect(bonusPlain).toContain('testemunha');
+    expect(bonusPlain).not.toMatch(/quinhentos reais|cinco mil reais|tres mil reais/);
+    expect(bonusText).not.toMatch(/\d{2}\/\d{2}\/\d{4}/);
+  });
+
+  it('liga gols, assistências, classificação e título às regras do contrato', () => {
+    const fields = bonusFieldsFromRules([
+      { metric: 'goal', amount: 1000, currency: 'BRL', paymentDeadlineDays: 10 },
+      { metric: 'qualification', amount: 2000, currency: 'BRL', competitionLabel: 'Competição A' },
+      { metric: 'qualification', amount: 1500, currency: 'BRL', competitionLabel: 'Competição B' },
+      { metric: 'title', amount: 2000, currency: 'BRL', competitionLabel: 'Competição A' },
+    ], {});
+    expect(fields.assistBonus).toBeNull();
+    expect(fields.qualificationSecondaryBonus).toBe(1500);
+    const values = buildDocumentValues({ contract: { instrumentKind: 'performance_bonus', ...fields } });
+    const source = docxWith('{{contract.goalBonus}} {{contract.goalBonusWords}} {{contract.assistBonus}} {{contract.paymentDeadlineDaysWords}}');
+    const text = readZip(fillDocxTemplate(source, values)).map((entry) => entry.data.toString('utf8')).join('');
+    expect(text).toContain('1.000,00');
+    expect(text).toContain('mil reais');
+    expect(text).toContain('dez');
+    expect(text).toContain('{{contract.assistBonus}}');
+    expect(legalReviewFlags({ instrumentKind: 'performance_bonus', financialTerms: {} })).toContain('missing_pre_contract');
+    expect(legalReviewFlags({ instrumentKind: 'performance_bonus', financialTerms: { preContractId: 'pre' } })).not.toContain('missing_pre_contract');
   });
 });
 

@@ -23,7 +23,9 @@ export function legalReviewFlags(input: LegalReviewInput): string[] {
   if (input.instrumentKind === 'economic_rights_assignment') flags.push('economic_rights_conditions');
   if (input.instrumentKind === 'intermediation_exclusivity') flags.push('intermediation_exclusivity');
   if (isMinor(input.athleteBirthDate)) flags.push('minor_representation');
-  if (terms.referencesPreContract && !terms.preContractId) flags.push('missing_pre_contract');
+  if ((terms.referencesPreContract || input.instrumentKind === 'performance_bonus') && !terms.preContractId) {
+    flags.push('missing_pre_contract');
+  }
   if (terms.scholarshipMonthly != null && !terms.scholarshipCategory && !input.category) {
     flags.push('missing_scholarship_category');
   }
