@@ -368,7 +368,9 @@ export default function ManualPage() {
               <p>
                 O formulário do atleta está organizado em abas (identificação, pessoal, esportivo, documentos e
                 logística). O cabeçalho com foto e nome permanece fixo ao rolar a página; use <strong>Salvar</strong> no
-                canto inferior da tela.
+                canto inferior da tela. <strong>Inativar atleta</strong> pede motivo e data e mantém o histórico em
+                Atletas desligados. <strong>Mover para a lixeira</strong> é outra ação, com confirmação e motivo. A
+                lixeira e a restauração são do super admin. Não há exclusão permanente.
               </p>
               <p>
                 <strong>Aptidão para jogo:</strong> na lista e na ficha, o atleta só aparece como{" "}

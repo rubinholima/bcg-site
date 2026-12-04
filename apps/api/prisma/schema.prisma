@@ -2928,9 +2928,41 @@ model Player {
   analysisEventsRelated      AnalysisEvent[] @relation("AnalysisEventRelatedPlayer")
   analysisClipPlayers        AnalysisClipPlayer[]
   analysisPlayerMaterial     AnalysisPlayerMaterialItem[]
+  /// Lixeira. Null = cadastro operacional. Não dispara exclusão dos vínculos.
+  deletedAt                   DateTime?
+  deletedByUserId             String?
+  deletionReason              String?   @db.Text
+  statusBeforeDelete          String?
+  situationBeforeDelete       String?
+  /// Inativação (atleta desligado). Não apaga histórico.
+  inactivatedAt               DateTime?
+  inactivationReason          String?   @db.Text
+  inactivatedByUserId         String?
+  situationBeforeInactivation String?
+  lifecycleAudits             PlayerLifecycleAudit[]
   @@index([tenantId])
   @@index([tenantId, category])
   @@index([tenantId, cbfRegistration])
+  @@index([deletedAt])
+}
+
+/// Auditoria de inativação, reativação, lixeira e restauração do atleta.
+model PlayerLifecycleAudit {
+  id              String   @id @default(cuid())
+  playerId        String
+  player          Player   @relation(fields: [playerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  tenantId        String
+  /// inactivation | reactivation | soft_deletion | restoration
+  action          String
+  userId          String
+  reason          String?  @db.Text
+  previousStatus  String?
+  resultingStatus String?
+  createdAt       DateTime @default(now())
+
+  @@index([playerId, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([userId])
 }
 
 /// Negociação comercial de atleta (transferência, empréstimo, direitos parciais)

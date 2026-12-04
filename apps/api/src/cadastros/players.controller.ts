@@ -19,6 +19,7 @@ import type { Request } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard, CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
+import { SuperAdminGuard } from '../auth/super-admin.guard';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { PlayersService } from './players.service';
 import { CreatePlayerDto } from './dto/create-player.dto';
@@ -337,6 +338,51 @@ export class PlayersController {
     });
   }
 
+  @Get('recycle-bin')
+  @UseGuards(SuperAdminGuard)
+  async recycleBin(@Req() req: Request & { user: CognitoJwtPayload }) {
+    const allowed = await this.allowedTenants(req);
+    return this.service.listRecycleBin(this.actor(req), allowed);
+  }
+
+  @Post('lifecycle')
+  async lifecycle(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Body()
+    body: {
+      action?: 'inactivate' | 'reactivate' | 'soft_delete';
+      playerIds?: string[];
+      reason?: string;
+      inactivatedOn?: string;
+    },
+  ) {
+    if (body.action !== 'inactivate' && body.action !== 'reactivate' && body.action !== 'soft_delete') {
+      throw new BadRequestException('Ação inválida.');
+    }
+    const allowed = await this.allowedTenants(req);
+    return this.service.applyPlayerLifecycle(
+      {
+        action: body.action,
+        playerIds: body.playerIds ?? [],
+        reason: body.reason,
+        inactivatedOn: body.inactivatedOn,
+      },
+      this.actor(req),
+      allowed,
+    );
+  }
+
+  @Post(':id/restore')
+  @UseGuards(SuperAdminGuard)
+  async restore(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+  ) {
+    const allowed = await this.allowedTenants(req);
+    return this.service.restorePlayer(id, body.reason, this.actor(req), allowed);
+  }
+
   @Get(':id')
   async findOne(@Req() req: Request & { user: CognitoJwtPayload }, @Param('id') id: string) {
     const allowed = await this.allowedTenants(req);
@@ -382,5 +428,12 @@ export class PlayersController {
   async remove(@Req() req: Request & { user: CognitoJwtPayload }, @Param('id') id: string) {
     const allowed = await this.allowedTenants(req);
     return this.service.remove(id, allowed);
+  }
+
+  private actor(req: Request & { user: CognitoJwtPayload }) {
+    const userId = req.user?.sub?.trim();
+    if (!userId) throw new BadRequestException('Usuário autenticado obrigatório.');
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    return { userId, role };
   }
 }

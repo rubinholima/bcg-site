@@ -102,7 +102,7 @@ function PlayerCard({ player }: { player: JogadorListItem }) {
           </Button>
         </Link>
         <Link href={`/dashboard/cadastros/jogadores/${player.id}/delete`}>
-          <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Excluir">
+          <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Inativar ou lixeira">
             <Trash2 className="h-3 w-3 text-destructive" />
           </Button>
         </Link>

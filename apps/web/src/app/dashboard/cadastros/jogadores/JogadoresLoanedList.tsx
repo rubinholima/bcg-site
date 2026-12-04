@@ -125,7 +125,7 @@ export function JogadoresLoanedList({ players }: JogadoresLoanedListProps) {
                         </Button>
                       </Link>
                       <Link href={`/dashboard/cadastros/jogadores/${p.id}/delete`}>
-                        <Button variant="ghost" size="icon" aria-label="Excluir">
+                        <Button variant="ghost" size="icon" aria-label="Inativar ou lixeira">
                           <Trash2 className="h-4 w-4 text-destructive" />
                         </Button>
                       </Link>

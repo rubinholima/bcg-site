@@ -1,5 +1,6 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { withOperationalPlayerVisibility } from '../cadastros/player-lifecycle.util';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
@@ -13,6 +14,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit() {
+    this.$use(async (params, next) => {
+      if (params.model === 'Player' && (params.action === 'delete' || params.action === 'deleteMany')) {
+        throw new BadRequestException('Exclusão permanente de atleta não é permitida.');
+      }
+      if (
+        params.model === 'Player' &&
+        (params.action === 'findMany' || params.action === 'findFirst' || params.action === 'count')
+      ) {
+        const args = (params.args ?? {}) as { where?: Record<string, unknown> };
+        args.where = withOperationalPlayerVisibility(args.where);
+        params.args = args;
+      }
+      return next(params);
+    });
     await this.$connect();
   }
 

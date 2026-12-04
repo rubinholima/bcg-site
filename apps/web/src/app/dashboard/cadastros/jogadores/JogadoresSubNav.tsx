@@ -16,14 +16,17 @@ const BASE_LINKS = [
 ] as const;
 
 interface JogadoresSubNavProps {
-  active: (typeof BASE_LINKS)[number]["href"];
+  active: string;
 }
 
 export function JogadoresSubNav({ active }: JogadoresSubNavProps) {
-  const { canAccessModule } = useAuth();
-  const links = BASE_LINKS.filter(
-    (link) => !("moduleSlug" in link) || canAccessModule(link.moduleSlug),
-  );
+  const { canAccessModule, isSuperAdmin } = useAuth();
+  const links = [
+    ...BASE_LINKS.filter((link) => !("moduleSlug" in link) || canAccessModule(link.moduleSlug)),
+    ...(isSuperAdmin
+      ? [{ href: "/dashboard/cadastros/jogadores/lixeira", label: "Lixeira de atletas" }]
+      : []),
+  ];
 
   return (
     <nav className="flex flex-wrap gap-2 border-b border-border pb-3">

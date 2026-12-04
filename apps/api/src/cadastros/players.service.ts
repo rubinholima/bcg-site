@@ -44,6 +44,13 @@ import {
   isArchivedSportsSituation,
   isLoanedSportsSituation,
 } from '../common/sports-situation.util';
+import {
+  profileWithSituation,
+  readSportsSituation,
+  requireInactivationDate,
+  requireLifecycleReason,
+  situationBeforeInactivation,
+} from './player-lifecycle.util';
 import { normalizeRegistrationProfile } from '../common/registration-profile-normalize.util';
 import { AthleteContractsService } from '../athlete-contracts/athlete-contracts.service';
 
@@ -98,7 +105,7 @@ export class PlayersService {
     },
     allowedTenantIds: string[] | null = null,
   ) {
-    const where: Prisma.PlayerWhereInput = {};
+    const where: Prisma.PlayerWhereInput = { deletedAt: null };
     this.applyAllowedTenantsToWhere(where, allowedTenantIds, filters?.tenantId);
     if (filters?.category) where.category = filters.category;
     if (filters?.position?.trim()) where.position = filters.position.trim();
@@ -1240,9 +1247,207 @@ export class PlayersService {
     };
   }
 
-  async remove(id: string, allowedTenantIds: string[] | null = null) {
-    await this.findOne(id, allowedTenantIds);
-    await this.prisma.player.delete({ where: { id } });
+  async remove(_id: string, _allowedTenantIds: string[] | null = null) {
+    throw new BadRequestException(
+      'Exclusão permanente de atleta não é permitida. Inative o atleta ou mova para a lixeira.',
+    );
+  }
+
+  async applyPlayerLifecycle(
+    input: {
+      action: 'inactivate' | 'reactivate' | 'soft_delete';
+      playerIds: string[];
+      reason?: string;
+      inactivatedOn?: string;
+    },
+    actor: { userId: string; role: string },
+    allowedTenantIds: string[] | null,
+  ) {
+    const ids = [...new Set(input.playerIds.map((id) => id.trim()).filter(Boolean))];
+    if (!ids.length) throw new BadRequestException('Selecione ao menos um atleta.');
+    if (ids.length > 100) throw new BadRequestException('Selecione no máximo 100 atletas por vez.');
+    if (!actor.userId?.trim()) throw new BadRequestException('Usuário autenticado obrigatório.');
+    const reason = requireLifecycleReason(input.reason);
+    const inactivatedOn = input.action === 'inactivate' ? requireInactivationDate(input.inactivatedOn) : null;
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated: string[] = [];
+      for (const id of ids) {
+        const player = await tx.player.findUnique({ where: { id } });
+        if (!player) throw new NotFoundException('Jogador não encontrado');
+        this.assertTenantAccess(allowedTenantIds, player.tenantId);
+        if (player.deletedAt) {
+          throw new BadRequestException('Atleta está na lixeira. A restauração é feita pelo super admin.');
+        }
+        const situation = readSportsSituation(player.registrationProfile);
+        if (input.action === 'inactivate') {
+          if (player.inactivatedAt) throw new BadRequestException('Atleta já está inativo.');
+          const previous = situation;
+          const restoreTo = situationBeforeInactivation(situation, player.situationBeforeInactivation);
+          await tx.player.update({
+            where: { id },
+            data: {
+              inactivatedAt: inactivatedOn,
+              inactivationReason: reason,
+              inactivatedByUserId: actor.userId,
+              situationBeforeInactivation: restoreTo,
+              registrationProfile: profileWithSituation(player.registrationProfile, 'desligado'),
+            },
+          });
+          await tx.playerLifecycleAudit.create({
+            data: {
+              playerId: id,
+              tenantId: player.tenantId,
+              action: 'inactivation',
+              userId: actor.userId,
+              reason,
+              previousStatus: previous,
+              resultingStatus: 'desligado',
+            },
+          });
+        } else if (input.action === 'reactivate') {
+          if (!player.inactivatedAt) throw new BadRequestException('Atleta não está inativo.');
+          const resulting = normalizeSportsSituation(player.situationBeforeInactivation || 'ativo');
+          await tx.player.update({
+            where: { id },
+            data: {
+              inactivatedAt: null,
+              inactivationReason: null,
+              inactivatedByUserId: null,
+              situationBeforeInactivation: null,
+              registrationProfile: profileWithSituation(player.registrationProfile, resulting),
+            },
+          });
+          await tx.playerLifecycleAudit.create({
+            data: {
+              playerId: id,
+              tenantId: player.tenantId,
+              action: 'reactivation',
+              userId: actor.userId,
+              reason,
+              previousStatus: situation,
+              resultingStatus: resulting,
+            },
+          });
+        } else {
+          await tx.player.update({
+            where: { id },
+            data: {
+              deletedAt: new Date(),
+              deletedByUserId: actor.userId,
+              deletionReason: reason,
+              statusBeforeDelete: player.status,
+              situationBeforeDelete: situation,
+            },
+          });
+          await tx.playerLifecycleAudit.create({
+            data: {
+              playerId: id,
+              tenantId: player.tenantId,
+              action: 'soft_deletion',
+              userId: actor.userId,
+              reason,
+              previousStatus: situation,
+              resultingStatus: 'lixeira',
+            },
+          });
+        }
+        updated.push(id);
+      }
+      return { updated };
+    });
+  }
+
+  async listRecycleBin(actor: { userId: string; role: string }, allowedTenantIds: string[] | null) {
+    this.assertSuperAdmin(actor.role);
+    const where: Prisma.PlayerWhereInput = { deletedAt: { not: null } };
+    this.applyAllowedTenantsToWhere(where, allowedTenantIds);
+    const players = await this.prisma.player.findMany({
+      where,
+      orderBy: { deletedAt: 'desc' },
+      select: {
+        id: true,
+        name: true,
+        category: true,
+        tenantId: true,
+        deletedAt: true,
+        deletionReason: true,
+        deletedByUserId: true,
+        statusBeforeDelete: true,
+        situationBeforeDelete: true,
+        tenant: { select: { id: true, name: true } },
+      },
+    });
+    const userIds = [...new Set(players.map((player) => player.deletedByUserId).filter((id): id is string => !!id))];
+    const users = userIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return players.map((player) => ({
+      id: player.id,
+      name: player.name,
+      category: player.category,
+      tenantId: player.tenantId,
+      tenantName: player.tenant.name,
+      deletedAt: player.deletedAt,
+      deletionReason: player.deletionReason,
+      deletedByUserId: player.deletedByUserId,
+      deletedByName: player.deletedByUserId ? names.get(player.deletedByUserId) ?? 'Usuário removido' : 'Usuário removido',
+      statusBeforeDelete: player.statusBeforeDelete,
+      situationBeforeDelete: player.situationBeforeDelete,
+    }));
+  }
+
+  async restorePlayer(
+    id: string,
+    reason: string | undefined,
+    actor: { userId: string; role: string },
+    allowedTenantIds: string[] | null,
+  ) {
+    this.assertSuperAdmin(actor.role);
+    if (!actor.userId?.trim()) throw new BadRequestException('Usuário autenticado obrigatório.');
+    const cleanReason = requireLifecycleReason(reason);
+    const player = await this.prisma.player.findUnique({ where: { id } });
+    if (!player || !player.deletedAt) throw new NotFoundException('Atleta não está na lixeira.');
+    this.assertTenantAccess(allowedTenantIds, player.tenantId);
+    const resulting = player.situationBeforeDelete
+      ? normalizeSportsSituation(player.situationBeforeDelete)
+      : readSportsSituation(player.registrationProfile);
+    await this.prisma.$transaction([
+      this.prisma.player.update({
+        where: { id },
+        data: {
+          deletedAt: null,
+          deletedByUserId: null,
+          deletionReason: null,
+          status: player.statusBeforeDelete,
+          registrationProfile: profileWithSituation(player.registrationProfile, resulting),
+          situationBeforeDelete: null,
+          statusBeforeDelete: null,
+        },
+      }),
+      this.prisma.playerLifecycleAudit.create({
+        data: {
+          playerId: id,
+          tenantId: player.tenantId,
+          action: 'restoration',
+          userId: actor.userId,
+          reason: cleanReason,
+          previousStatus: 'lixeira',
+          resultingStatus: resulting,
+        },
+      }),
+    ]);
+    return { id, status: player.statusBeforeDelete, situation: resulting };
+  }
+
+  private assertSuperAdmin(role: string) {
+    if (role !== 'super_admin') {
+      throw new ForbiddenException('Acesso restrito a super admin.');
+    }
   }
 
   /** Sincroniza jogadores a partir dos dados da planilha Times por Categorias. */
