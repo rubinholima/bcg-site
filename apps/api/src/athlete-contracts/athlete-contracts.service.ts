@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { assertTermsMutable, isInstrumentKind } from './contract-workflow.util';
 import type { CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { ModulesService } from '../modules/modules.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
@@ -69,6 +70,14 @@ export class AthleteContractsService {
     'salary_reference',
     'allowance',
     'contractual_payment',
+    'image_rights',
+    'signing_bonus_installment',
+    'formation_scholarship',
+    'performance_bonus',
+    'formation_cost_estimate',
+    'formation_cost_actual',
+    'economic_rights_obligation',
+    'intermediation_commission',
     'other',
   ]);
 
@@ -271,6 +280,7 @@ export class AthleteContractsService {
     const sanitizedContracts = contracts.map((c) => ({
       ...c,
       financialTerms: access.canViewFinancial ? c.financialTerms : null,
+      termsSnapshot: access.canViewFinancial ? c.termsSnapshot : null,
       financeLinks: access.canViewFinancial ? c.financeLinks : [],
       parties: access.canViewFinancial ? c.parties : c.parties.map((p) => ({ ...p, amount: null })),
       participations: access.canViewFinancial
@@ -313,6 +323,10 @@ export class AthleteContractsService {
         canViewFinancial: access.canViewFinancial,
         canViewRhSalary: access.canViewRhSalary,
         canReport: access.canReport,
+        canSubmitPerformance: access.canSubmitPerformance,
+        canEditBonusRates: access.canEditBonusRates,
+        canValidateEvidence: access.canValidateEvidence,
+        canApproveTemplate: access.canApproveTemplate,
       },
     };
   }
@@ -371,6 +385,11 @@ export class AthleteContractsService {
         employmentContractId: typeof body.employmentContractId === 'string' ? body.employmentContractId : null,
         federativeProcessId: typeof body.federativeProcessId === 'string' ? body.federativeProcessId : null,
         createdByUserId: actorSub(user),
+        negotiationGroupId: typeof body.negotiationGroupId === 'string' ? body.negotiationGroupId : null,
+        instrumentKind: isInstrumentKind(String(body.instrumentKind ?? '')) ? String(body.instrumentKind) : null,
+        workflowStage: 'draft',
+        validityStatus: 'pending',
+        federalRegistrationStatus: body.federalRegistrationRequired === true ? 'pending' : 'not_required',
         parties: {
           create: parties
             .filter((p) => p && typeof p === 'object')
@@ -438,6 +457,15 @@ export class AthleteContractsService {
       where: { id: contractId, playerId },
     });
     if (!existing) throw new NotFoundException('Contrato não encontrado.');
+    const changesTerms =
+      body.financialTerms !== undefined ||
+      body.startDate !== undefined ||
+      body.endDate !== undefined ||
+      body.parties !== undefined ||
+      body.participations !== undefined;
+    if (changesTerms) {
+      assertTermsMutable(existing);
+    }
 
     const participations = Array.isArray(body.participations) ? body.participations : [];
     if (participations.length) {

@@ -37,6 +37,7 @@ export type AthleteContractHubDto = {
     canViewFinancial?: boolean;
     canManage?: boolean;
     canManageTypes?: boolean;
+    canSubmitPerformance?: boolean;
   };
 };
 

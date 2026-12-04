@@ -45,6 +45,8 @@ export type AthleteContractDto = {
   destinationClubName?: string | null;
   notes?: string | null;
   contractType?: { id: string; name: string } | null;
+  workflowStage?: string | null;
+  instrumentKind?: string | null;
   parties?: Array<{
     partyType: string;
     partyName: string;
@@ -58,6 +60,44 @@ export type AthleteContractDto = {
   }>;
 };
 
+const NEXT_STAGE: Record<string, string> = {
+  draft: "negotiation_review",
+  negotiation_review: "internal_approval",
+  internal_approval: "legal_review",
+  legal_review: "ready_for_signature",
+  ready_for_signature: "sent_for_signature",
+  sent_for_signature: "fully_signed",
+  partially_signed: "fully_signed",
+  fully_signed: "active",
+  pending_federal_registration: "active",
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  draft: "Rascunho",
+  negotiation_review: "Revisão da negociação",
+  internal_approval: "Aprovação interna",
+  legal_review: "Revisão jurídica",
+  ready_for_signature: "Pronto para assinatura",
+  sent_for_signature: "Enviado para assinatura",
+  partially_signed: "Parcialmente assinado",
+  fully_signed: "Totalmente assinado",
+  pending_federal_registration: "Registro federal pendente",
+  active: "Vigente",
+  expired: "Encerrado por prazo",
+  terminated: "Rescindido",
+};
+
+const INSTRUMENTS = [
+  { value: "professional_employment", label: "Contrato de trabalho desportivo" },
+  { value: "sports_formation", label: "Contrato de formação" },
+  { value: "image_rights", label: "Direito de imagem" },
+  { value: "signing_bonus", label: "Luvas" },
+  { value: "performance_bonus", label: "Bônus de desempenho" },
+  { value: "economic_rights_assignment", label: "Direitos econômicos futuros" },
+  { value: "intermediation_exclusivity", label: "Intermediação e exclusividade" },
+  { value: "amendment_or_termination", label: "Aditivo ou rescisão" },
+];
+
 const STATUS_OPTS = [
   { value: "DRAFT", label: "Rascunho" },
   { value: "ACTIVE", label: "Ativo" },
@@ -70,7 +110,9 @@ const STATUS_OPTS = [
 const PARTY_TYPES = [
   { value: "club", label: "Clube" },
   { value: "athlete", label: "Atleta" },
+  { value: "guardian", label: "Responsável legal" },
   { value: "agent", label: "Agente" },
+  { value: "witness", label: "Testemunha" },
   { value: "partner", label: "Parceiro" },
   { value: "other", label: "Outro" },
 ];
@@ -190,6 +232,7 @@ type Props = {
   types: ContractTypeRow[];
   canManage: boolean;
   canManageTypes: boolean;
+  canSubmitPerformance?: boolean;
   loading: boolean;
   onReload: () => void;
   onTypesChange: (rows: ContractTypeRow[]) => void;
@@ -205,6 +248,7 @@ export function PlayerAthleteContractsPanel({
   types,
   canManage,
   canManageTypes,
+  canSubmitPerformance = false,
   loading,
   onReload,
   onTypesChange,
@@ -219,6 +263,13 @@ export function PlayerAthleteContractsPanel({
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
   const [contractTypeId, setContractTypeId] = useState("");
+  const [instrumentKind, setInstrumentKind] = useState("");
+  const [evidenceContractId, setEvidenceContractId] = useState("");
+  const [evidenceRules, setEvidenceRules] = useState<Array<{ id: string; metric: string }>>([]);
+  const [evidenceRuleId, setEvidenceRuleId] = useState("");
+  const [evidenceRef, setEvidenceRef] = useState("");
+  const [evidenceKind, setEvidenceKind] = useState("official_stat");
+  const [evidenceDate, setEvidenceDate] = useState("");
   const [status, setStatus] = useState("DRAFT");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -310,6 +361,53 @@ export function PlayerAthleteContractsPanel({
     }
   }
 
+  async function loadEvidenceRules(contractId: string) {
+    setEvidenceContractId(contractId);
+    setEvidenceRuleId("");
+    if (!contractId) {
+      setEvidenceRules([]);
+      return;
+    }
+    try {
+      const res = await api.get<Array<{ id: string; metric: string }>>(
+        `/players/${playerId}/athlete-contracts/${contractId}/bonus-rules`,
+      );
+      setEvidenceRules(res.data ?? []);
+    } catch (e) {
+      setEvidenceRules([]);
+      setFeedback({ title: "Desempenho", message: e instanceof Error ? e.message : "Não foi possível carregar as regras." });
+    }
+  }
+
+  async function advance(contractId: string, stage: string) {
+    try {
+      await api.post(`/players/${playerId}/athlete-contracts/${contractId}/workflow`, { stage });
+      setFeedback({ title: "Contrato", message: "Etapa atualizada." });
+      onReload();
+    } catch (e) {
+      setFeedback({ title: "Contrato", message: e instanceof Error ? e.message : "Não foi possível avançar a etapa." });
+    }
+  }
+
+  async function submitEvidence() {
+    if (!evidenceContractId || !evidenceRuleId || !evidenceRef.trim()) {
+      setFeedback({ title: "Desempenho", message: "Informe o contrato, a regra e a referência do evento." });
+      return;
+    }
+    try {
+      await api.post(`/players/${playerId}/athlete-contracts/${evidenceContractId}/bonus-evidence`, {
+        ruleId: evidenceRuleId,
+        eventRef: evidenceRef.trim(),
+        evidenceKind,
+        triggerOn: evidenceDate || undefined,
+      });
+      setEvidenceRef("");
+      setFeedback({ title: "Desempenho", message: "Evidência registrada para validação." });
+    } catch (e) {
+      setFeedback({ title: "Desempenho", message: e instanceof Error ? e.message : "Não foi possível registrar a evidência." });
+    }
+  }
+
   async function submitContract() {
     if (saving) return;
     if (!contractTypeId || !startDate || !endDate) {
@@ -323,6 +421,7 @@ export function PlayerAthleteContractsPanel({
     try {
       const payload = {
         contractTypeId: contractTypeId || undefined,
+        instrumentKind: instrumentKind || undefined,
         status,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
@@ -444,6 +543,9 @@ export function PlayerAthleteContractsPanel({
                   <TableRow key={c.id} id={`athlete-contract-${c.id}`} className="h-11">
                     <TableCell className="text-sm font-medium">
                       {c.contractType?.name ?? (c.isLegacyImport ? "Histórico" : "—")}
+                      {c.workflowStage ? (
+                        <div className="text-xs text-muted-foreground">{STAGE_LABEL[c.workflowStage] ?? c.workflowStage}</div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <span
@@ -464,6 +566,17 @@ export function PlayerAthleteContractsPanel({
                           <Pencil className="h-4 w-4" />
                         </Button>
                       ) : null}
+                      {canManage && c.workflowStage && NEXT_STAGE[c.workflowStage] ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="ml-1 min-h-11"
+                          onClick={() => void advance(c.id, NEXT_STAGE[c.workflowStage!]!)}
+                        >
+                          Avançar
+                        </Button>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))
@@ -472,6 +585,35 @@ export function PlayerAthleteContractsPanel({
           </Table>
         </CardContent>
       </Card>
+
+      {canSubmitPerformance ? (
+        <Card>
+          <CardHeader className="py-3">
+            <CardTitle className="text-base">Desempenho contratual</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
+            <NativeSelect value={evidenceContractId} onChange={(e) => void loadEvidenceRules(e.target.value)} className={FIELD_SELECT}>
+              <option value="">Contrato</option>
+              {contracts.map((c) => (
+                <option key={c.id} value={c.id}>{c.contractType?.name ?? c.id}</option>
+              ))}
+            </NativeSelect>
+            <NativeSelect value={evidenceRuleId} onChange={(e) => setEvidenceRuleId(e.target.value)} className={FIELD_SELECT}>
+              <option value="">Regra</option>
+              {evidenceRules.map((rule) => (
+                <option key={rule.id} value={rule.id}>{rule.metric}</option>
+              ))}
+            </NativeSelect>
+            <Input className={FIELD_INPUT} value={evidenceRef} onChange={(e) => setEvidenceRef(e.target.value)} placeholder="Referência do evento" />
+            <Input type="date" className={FIELD_DATE} value={evidenceDate} onChange={(e) => setEvidenceDate(e.target.value)} />
+            <NativeSelect value={evidenceKind} onChange={(e) => setEvidenceKind(e.target.value)} className={FIELD_SELECT}>
+              <option value="official_stat">Estatística oficial</option>
+              <option value="manual">Evidência manual</option>
+            </NativeSelect>
+            <Button type="button" className="min-h-11" onClick={() => void submitEvidence()}>Registrar</Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
         <DialogContent
@@ -551,6 +693,14 @@ export function PlayerAthleteContractsPanel({
                   </div>
                 </DialogField>
                 <div className="grid grid-cols-1 gap-3 min-[520px]:grid-cols-3 min-[520px]:items-end">
+                  <DialogField label="Instrumento">
+                    <NativeSelect value={instrumentKind} onChange={(e) => setInstrumentKind(e.target.value)} className={FIELD_SELECT}>
+                      <option value="">Selecione…</option>
+                      {INSTRUMENTS.map((item) => (
+                        <option key={item.value} value={item.value}>{item.label}</option>
+                      ))}
+                    </NativeSelect>
+                  </DialogField>
                   <DialogField label="Status">
                     <NativeSelect
                       value={status}

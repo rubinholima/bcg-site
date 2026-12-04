@@ -211,6 +211,7 @@ model Tenant {
   rhPayslipAcknowledgements RhPayslipAcknowledgement[]
   rhPayrollDocuments      RhPayrollDocument[]
   athleteContractTypes    AthleteContractType[]
+  athleteLegalTemplates   AthleteLegalTemplate[]
   athleteContracts        AthleteContract[]
   athleteEvaluations      AthleteEvaluation[]
   athleteFederativeProcesses AthleteFederativeProcess[]
@@ -4894,6 +4895,22 @@ model AthleteContract {
   federativeProcessId    String?
   federativeProcess      AthleteFederativeProcess? @relation(fields: [federativeProcessId], references: [id], onDelete: SetNull)
   alertConfig            Json?
+  negotiationGroupId     String?
+  instrumentKind         String?
+  workflowStage          String?
+  validityStatus         String?
+  federalRegistrationStatus String?
+  documentHash           String?
+  termsFrozenAt          DateTime?
+  termsSnapshot          Json?
+  templateVersionId      String?
+  templateVersion        AthleteLegalTemplateVersion? @relation(fields: [templateVersionId], references: [id], onDelete: SetNull)
+  parentContractId       String?
+  parentContract         AthleteContract? @relation("AthleteContractAmendment", fields: [parentContractId], references: [id], onDelete: SetNull)
+  amendments             AthleteContract[] @relation("AthleteContractAmendment")
+  signedDocumentKey      String?
+  legalObligationApprovedAt DateTime?
+  financeObligationApprovedAt DateTime?
   createdByUserId        String?
   updatedByUserId        String?
   createdAt              DateTime @default(now())
@@ -4904,7 +4921,11 @@ model AthleteContract {
   attachments            AthleteContractAttachment[]
   financeLinks           AthleteContractFinanceLink[]
   auditLogs              AthleteContractAuditLog[]
+  bonusRules             AthleteContractBonusRule[]
+  bonusAccruals          AthleteContractBonusAccrual[]
   @@index([tenantId, playerId])
+  @@index([negotiationGroupId])
+  @@index([parentContractId])
   @@index([tenantId, status])
   @@index([playerId, status])
   @@index([contractTypeId])
@@ -5086,6 +5107,89 @@ model AthleteProfessionalizationCase {
   attachments          AthleteContractAttachment[]
   @@index([tenantId, playerId])
   @@index([playerId, status])
+}
+
+/// Modelo jurídico versionado. O arquivo só entra por upload do Jurídico e só vale depois de aprovado.
+model AthleteLegalTemplate {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  instrumentKind String
+  name           String
+  approvalStatus String   @default("draft")
+  createdByUserId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  versions       AthleteLegalTemplateVersion[]
+  @@index([tenantId, instrumentKind])
+  @@index([tenantId, approvalStatus])
+}
+
+model AthleteLegalTemplateVersion {
+  id               String   @id @default(cuid())
+  templateId       String
+  template         AthleteLegalTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  version          Int
+  fileKey          String?
+  variableFields   Json?
+  signatureRoles   Json?
+  approvedAt       DateTime?
+  approvedByUserId String?
+  createdAt        DateTime @default(now())
+  contracts        AthleteContract[]
+  @@unique([templateId, version])
+}
+
+model AthleteContractBonusRule {
+  id                    String   @id @default(cuid())
+  contractId            String
+  contract              AthleteContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  metric                String
+  amount                Decimal  @db.Decimal(14, 2)
+  currency              String   @default("BRL")
+  competitionLabel      String?
+  periodStart           DateTime? @db.Date
+  periodEnd             DateTime? @db.Date
+  triggerCondition      String?  @db.Text
+  evidenceRequirement   String?  @db.Text
+  paymentDeadlineDays   Int      @default(30)
+  capAmount             Decimal? @db.Decimal(14, 2)
+  exclusions            Json?
+  createdAt             DateTime @default(now())
+  accruals              AthleteContractBonusAccrual[]
+  @@index([contractId, metric])
+}
+
+model AthleteContractBonusAccrual {
+  id              String   @id @default(cuid())
+  contractId      String
+  contract        AthleteContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  ruleId          String
+  rule            AthleteContractBonusRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  playerId        String
+  eventKey        String
+  amount          Decimal  @db.Decimal(14, 2)
+  currency        String   @default("BRL")
+  dueDate         DateTime @db.Date
+  status          String   @default("pending_validation")
+  evidenceKind    String
+  evidenceRef     String?
+  financeLinkId   String?
+  createdAt       DateTime @default(now())
+  @@unique([ruleId, eventKey])
+  @@index([contractId, playerId])
+}
+
+model ContractSignatureEvent {
+  id          String   @id @default(cuid())
+  provider    String
+  envelopeId  String
+  eventId     String
+  status      String?
+  payloadHash String
+  processedAt DateTime @default(now())
+  @@unique([provider, eventId])
+  @@index([envelopeId])
 }
 
 /// Idempotência de avisos contratuais (integração PlatformAnnouncement).

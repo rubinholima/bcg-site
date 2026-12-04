@@ -11,6 +11,11 @@ export type AthleteContractAccess = {
   canViewRhSalary: boolean;
   canManageLegacy: boolean;
   canReport: boolean;
+  canSubmitPerformance: boolean;
+  canEditBonusRates: boolean;
+  canValidateEvidence: boolean;
+  canApproveTemplate: boolean;
+  canApproveLegalObligation: boolean;
 };
 
 export function resolveAthleteContractAccess(
@@ -47,6 +52,11 @@ export function resolveAthleteContractAccess(
     canViewRhSalary,
     canManageLegacy,
     canReport,
+    canSubmitPerformance: isSuper || futebol,
+    canEditBonusRates: isSuper || financeiro,
+    canValidateEvidence: isSuper || financeiro,
+    canApproveTemplate: isSuper || juridico,
+    canApproveLegalObligation: isSuper || juridico,
   };
 }
 

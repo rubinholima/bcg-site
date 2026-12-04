@@ -34,7 +34,14 @@ async function bootstrap() {
     logger: ['error', 'warn'], // sem banner/log de startup no console
     bodyParser: false,
   });
-  app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
+  app.useBodyParser('json', {
+    limit: JSON_BODY_LIMIT,
+    verify: (req, _res, buf) => {
+      if (req.url?.includes('athlete-contracts/docusign/webhook')) {
+        (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      }
+    },
+  });
   app.useBodyParser('urlencoded', { limit: JSON_BODY_LIMIT, extended: true });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.useGlobalFilters(new AllExceptionsFilter());

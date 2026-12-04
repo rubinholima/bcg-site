@@ -404,7 +404,7 @@ export default function ManualPage() {
                 (contratos do atleta) e, quando há vínculo CLT, em <strong>ADM → RH</strong> (vínculo
                 empregatício e salário). O cadastro do atleta guarda PIX e dados bancários para
                 pagamentos operacionais; alterações salariais seguem o fluxo jurídico/RH, não a ficha
-                esportiva.
+                esportiva. Contrato pronto para assinatura fica congelado; mudança posterior entra como aditivo. Bônus só vira obrigação depois da evidência validada pelo Financeiro.
               </p>
               <p>
                 <strong>Foto / avatar:</strong> PNG, JPG, WebP ou SVG — até 10 MB. Recomendado 800×600 px. O sistema
