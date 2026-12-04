@@ -24,6 +24,11 @@ import {
   type HallSyncItem,
 } from './boston-tv-hall-sync.util';
 import { normalizePlaybackSettings } from './boston-tv-playback.util';
+import {
+  adaptPlaylistForInstalledApk,
+  mp4DurationSecondsFromHeader,
+  type InstalledApkItem,
+} from './boston-tv-apk-playback.util';
 import { normalizeBostonTvDisplayOrientation } from './boston-tv-orientation.constants';
 
 const ITEM_TYPES = ['image_url', 'video_url', 'youtube_video', 'iptv_stream', 'vmix_stream', 'ndi_stream'] as const;
@@ -46,6 +51,43 @@ function toHallSyncItem(it: {
 
 const LIVE_STREAM_TYPES = new Set<string>(['iptv_stream', 'vmix_stream']);
 const NDI_ITEM_TYPES = new Set<string>(['ndi_stream']);
+const NATIVE_MP4_HIT_TTL_MS = 6 * 60 * 60 * 1000;
+const NATIVE_MP4_MISS_TTL_MS = 10 * 60 * 1000;
+const nativeMp4DurationCache = new Map<string, { seconds: number | null; expiresAt: number }>();
+const nativeMp4DurationPending = new Map<string, Promise<number | null>>();
+
+async function cachedMp4DurationSeconds(url: string): Promise<number | null> {
+  const now = Date.now();
+  const cached = nativeMp4DurationCache.get(url);
+  if (cached && cached.expiresAt > now) return cached.seconds;
+  const pending = nativeMp4DurationPending.get(url);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(url, {
+        headers: { Range: 'bytes=0-262143' },
+        signal: AbortSignal.timeout(2500),
+      });
+      if (!res.ok && res.status !== 206) return null;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return mp4DurationSecondsFromHeader(bytes);
+    } catch {
+      return null;
+    }
+  })();
+  nativeMp4DurationPending.set(url, task);
+  try {
+    const seconds = await task;
+    nativeMp4DurationCache.set(url, {
+      seconds,
+      expiresAt: Date.now() + (seconds != null && seconds > 0 ? NATIVE_MP4_HIT_TTL_MS : NATIVE_MP4_MISS_TTL_MS),
+    });
+    return seconds;
+  } finally {
+    nativeMp4DurationPending.delete(url);
+  }
+}
 
 /** Ordena telas "1 - USA", "2 - …", "10 - …" numericamente. */
 function bostonTvScreenSortNum(name: string): number {
@@ -172,6 +214,29 @@ export class BostonTvService {
       ...it,
       url: this.resolvePlayerItemUrl(it, playerToken, index),
     }));
+    if (options?.preferNativeNdi && items.some((it) => it.contentType === 'video_url')) {
+      const repeatContinuously =
+        'repeatContinuously' in ctx.meta ? ctx.meta.repeatContinuously !== false : true;
+      const syncWithHall = 'syncWithHall' in ctx && ctx.syncWithHall === true;
+      const [probed, clock] = await Promise.all([
+        this.probeNativeVideoDurations(items),
+        this.installedApkClock(ctx.tenantId, ctx.meta.playlistId ?? null, syncWithHall),
+      ]);
+      const adapted = adaptPlaylistForInstalledApk({
+        items,
+        repeatContinuously,
+        nowMs: Date.now(),
+        elapsedMs: clock.elapsedMs,
+        paused: clock.paused,
+        playlistVersion: clock.playlistVersion,
+        probedSecondsByItemId: probed,
+      });
+      return {
+        ...ctx.meta,
+        items: adapted.items,
+        ...(adapted.hallSync ? { hallSync: adapted.hallSync } : {}),
+      };
+    }
     const hallSync =
       ctx.syncWithHall && ctx.meta.playlistId && ctx.tenantId
         ? await this.buildHallSyncPayload(ctx.tenantId, ctx.meta.playlistId, ctx.items)
@@ -181,6 +246,46 @@ export class BostonTvService {
       items,
       ...(hallSync ? { hallSync } : {}),
     };
+  }
+
+  /** Duração real do MP4, em cache, para o APK não cortar nem segurar o vídeo por 120s. */
+  private async probeNativeVideoDurations(
+    items: InstalledApkItem[],
+  ): Promise<Map<string, number>> {
+    const found = new Map<string, number>();
+    await Promise.all(
+      items.map(async (item) => {
+        if (item.contentType !== 'video_url') return;
+        if (item.durationSeconds != null && item.durationSeconds > 0) return;
+        if (!/^https?:\/\//i.test(item.url)) return;
+        const seconds = await cachedMp4DurationSeconds(item.url);
+        if (seconds != null && seconds > 0) found.set(item.id, seconds);
+      }),
+    );
+    return found;
+  }
+
+  private async installedApkClock(
+    tenantId: string,
+    playlistId: string | null,
+    syncWithHall: boolean,
+  ): Promise<{ elapsedMs: number; paused: boolean; playlistVersion: number }> {
+    const now = Date.now();
+    if (syncWithHall && playlistId && tenantId) {
+      const channel = await this.prisma.bostonTvHallChannel.findFirst({
+        where: { tenantId, playlistId },
+      });
+      if (channel) {
+        return {
+          elapsedMs: channel.isPaused
+            ? channel.pausedElapsedMs
+            : Math.max(0, now - channel.epochAt.getTime()),
+          paused: channel.isPaused,
+          playlistVersion: channel.playlistVersion,
+        };
+      }
+    }
+    return { elapsedMs: now, paused: false, playlistVersion: 1 };
   }
 
   private normalizeHallSyncMode(mode: string | undefined | null): string {
