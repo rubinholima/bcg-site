@@ -36,15 +36,15 @@ describe('payload do APK instalado', () => {
       items: [video()],
       repeatContinuously: true,
       nowMs: 1_700_000_000_000,
-      elapsedMs: 38_000,
+      elapsedMs: 37_000,
       paused: false,
       playlistVersion: 4,
       probedSecondsByItemId: new Map([['vid', 36.2]]),
     });
 
     expect(adapted.items.map((item) => [item.id, item.durationSeconds])).toEqual([
-      ['vid~0', 38],
-      ['vid~1', 38],
+      ['vid~0', 37],
+      ['vid~1', 37],
     ]);
     expect(adapted.hallSync).toMatchObject({
       playlistVersion: 4,

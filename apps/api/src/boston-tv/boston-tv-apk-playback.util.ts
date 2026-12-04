@@ -65,7 +65,10 @@ export function nativeVideoLoopSlotSeconds(
     return Math.max(30, item.durationSeconds);
   }
   if (probedSeconds != null && probedSeconds > 0) {
-    return Math.max(30, Math.ceil(probedSeconds) + 1);
+    // O APK instalado guarda durationSeconds como inteiro e trunca.
+    // O menor inteiro que cobre a duração do mvhd evita cortar o vídeo
+    // e não acrescenta o segundo extra que transformava 36,2s em 38s.
+    return Math.max(30, Math.ceil(probedSeconds - 1e-9));
   }
   return 120;
 }
