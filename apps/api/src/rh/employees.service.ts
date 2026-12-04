@@ -15,6 +15,7 @@ import {
 import { employeeDocumentationCreate, employeeDocumentationPatch } from './employee-documentation.util';
 import { employeeVisibleInRhListFilter } from './rh-employee-visibility.util';
 import { applyRhTenantFilter, assertRhTenantAccess } from './rh-scope.util';
+import { deriveTimeBankBalanceHours } from './time-bank.util';
 
 const employeeInclude = {
   tenant: { select: { id: true, name: true, slug: true, logoUrl: true } },
@@ -179,7 +180,6 @@ export class EmployeesService {
         where: { employmentId: activeEmployment.id },
         orderBy: { movementDate: 'asc' },
       });
-      const { deriveTimeBankBalanceHours } = await import('./time-bank.util');
       timeBankBalance = deriveTimeBankBalanceHours(allMovements);
     }
     return {
