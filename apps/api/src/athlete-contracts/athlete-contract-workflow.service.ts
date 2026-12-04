@@ -24,6 +24,7 @@ import {
   type WorkflowStage,
 } from './contract-workflow.util';
 import { docusignConfigStatus, refuseLiveEnvelope, signatureEventId, verifyDocuSignSignature } from './docusign-signature.util';
+import { convertDocxToPdf } from './contract-pdf-convert.util';
 
 @Injectable()
 export class AthleteContractWorkflowService {
@@ -152,9 +153,13 @@ export class AthleteContractWorkflowService {
       data.termsFrozenAt = new Date();
       if (contract.templateVersionId) {
         const rendered = await this.templates.renderApproved(playerId, contractId, allowed, access.canViewFinancial);
-        const stored = await this.s3.uploadAthleteContractDocx(rendered.buffer, contract.id, rendered.filename);
+        const pdf = await convertDocxToPdf(rendered.buffer).catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : 'Conversão DOCX para PDF indisponível.';
+          throw new BadRequestException(message);
+        });
+        const stored = await this.s3.uploadAthleteContractPdf(pdf.pdf, contract.id);
         data.signedDocumentKey = stored.key;
-        data.documentHash = rendered.hash;
+        data.documentHash = pdf.hash;
       }
     }
     if (stage === 'fully_signed') data.signatureStatus = 'SIGNED';

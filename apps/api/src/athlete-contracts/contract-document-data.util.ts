@@ -1,3 +1,5 @@
+import { moneyDigitsPtBr, moneyWordsPtBr } from './contract-money.util';
+
 export type ContractDocumentInput = {
   club?: { legalName?: string | null; taxId?: string | null; address?: string | null; representative?: string | null; qualification?: string | null };
   athlete?: {
@@ -24,6 +26,10 @@ export type ContractDocumentInput = {
     imageRightsMonthly?: number | null;
     scholarshipMonthly?: number | null;
     totalAmount?: number | null;
+    signingBonusTotal?: number | null;
+    installmentAmount?: number | null;
+    performanceBonus?: number | null;
+    indemnificationAmount?: number | null;
     counterpartyName?: string | null;
     commissionPercentage?: number | null;
     economicPercentage?: number | null;
@@ -35,8 +41,21 @@ export type ContractDocumentInput = {
 const FINANCIAL_KEYS = new Set([
   'contract.amount',
   'contract.monthlyAmount',
+  'contract.monthlySalary',
+  'contract.monthlySalaryWords',
+  'contract.imageRights',
+  'contract.imageRightsWords',
   'contract.imageRightsMonthly',
   'contract.scholarshipMonthly',
+  'contract.scholarshipMonthlyWords',
+  'contract.signingBonusTotal',
+  'contract.signingBonusTotalWords',
+  'contract.installmentAmount',
+  'contract.installmentAmountWords',
+  'contract.performanceBonus',
+  'contract.performanceBonusWords',
+  'contract.indemnificationAmount',
+  'contract.indemnificationAmountWords',
   'contract.totalAmount',
   'contract.commissionPercentage',
   'contract.economicPercentage',
@@ -46,11 +65,46 @@ export function formationScholarship(amount: number | null | undefined): number 
   return amount == null || Number.isNaN(Number(amount)) ? null : Number(amount);
 }
 
+function moneyPair(value: number | null | undefined): { digits: string; words: string } {
+  if (value == null || Number.isNaN(Number(value))) return { digits: '', words: '' };
+  return { digits: moneyDigitsPtBr(Number(value)), words: moneyWordsPtBr(Number(value)) };
+}
+
+function sameInstallment(input: ContractDocumentInput): number | null {
+  if (input.contract?.installmentAmount != null) return input.contract.installmentAmount;
+  const amounts = (input.contract?.installments ?? []).map((item) => item.amount).filter((item): item is number => item != null);
+  if (!amounts.length) return null;
+  return amounts.every((item) => item === amounts[0]) ? amounts[0] : null;
+}
+
+function primaryAmount(input: ContractDocumentInput): number | null {
+  const kind = input.contract?.instrumentKind;
+  const monthly = input.contract?.monthlyAmount ?? null;
+  const scholarship = formationScholarship(input.contract?.scholarshipMonthly);
+  const image = input.contract?.imageRightsMonthly ?? null;
+  const signing = input.contract?.signingBonusTotal ?? (kind === 'signing_bonus' ? input.contract?.totalAmount ?? null : null);
+  const performance = input.contract?.performanceBonus ?? null;
+  if (kind === 'professional_employment') return monthly;
+  if (kind === 'sports_formation') return scholarship;
+  if (kind === 'image_rights') return image;
+  if (kind === 'signing_bonus') return signing;
+  if (kind === 'performance_bonus') return performance;
+  const present = [monthly, scholarship, image, signing, performance, input.contract?.indemnificationAmount ?? null].filter(
+    (item): item is number => item != null,
+  );
+  return present.length === 1 ? present[0] : null;
+}
+
 export function buildDocumentValues(input: ContractDocumentInput): Record<string, string> {
   const guardian = input.guardians?.[0];
-  const monthly = input.contract?.monthlyAmount;
-  const scholarship = formationScholarship(input.contract?.scholarshipMonthly);
-  const amount = monthly ?? input.contract?.imageRightsMonthly ?? scholarship ?? input.contract?.totalAmount;
+  const monthly = moneyPair(input.contract?.monthlyAmount);
+  const image = moneyPair(input.contract?.imageRightsMonthly);
+  const scholarship = moneyPair(formationScholarship(input.contract?.scholarshipMonthly));
+  const signing = moneyPair(input.contract?.signingBonusTotal ?? (input.contract?.instrumentKind === 'signing_bonus' ? input.contract?.totalAmount : null));
+  const installment = moneyPair(sameInstallment(input));
+  const performance = moneyPair(input.contract?.performanceBonus);
+  const indemnification = moneyPair(input.contract?.indemnificationAmount);
+  const amount = moneyPair(primaryAmount(input));
   const values: Record<string, string> = {
     'club.legalName': input.club?.legalName ?? '',
     'club.taxId': input.club?.taxId ?? '',
@@ -76,8 +130,23 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
     'contract.signatureDate': input.contract?.signatureDate ?? '',
     'contract.signatureLocation': input.contract?.signatureLocation ?? '',
     'contract.currency': input.contract?.currency ?? '',
-    'contract.amount': amount == null ? '' : String(amount),
-    'contract.monthlyAmount': monthly == null ? '' : String(monthly),
+    'contract.amount': amount.digits,
+    'contract.monthlyAmount': monthly.digits,
+    'contract.monthlySalary': monthly.digits,
+    'contract.monthlySalaryWords': monthly.words,
+    'contract.imageRights': image.digits,
+    'contract.imageRightsWords': image.words,
+    'contract.imageRightsMonthly': image.digits,
+    'contract.scholarshipMonthly': scholarship.digits,
+    'contract.scholarshipMonthlyWords': scholarship.words,
+    'contract.signingBonusTotal': signing.digits,
+    'contract.signingBonusTotalWords': signing.words,
+    'contract.installmentAmount': installment.digits,
+    'contract.installmentAmountWords': installment.words,
+    'contract.performanceBonus': performance.digits,
+    'contract.performanceBonusWords': performance.words,
+    'contract.indemnificationAmount': indemnification.digits,
+    'contract.indemnificationAmountWords': indemnification.words,
     'contract.conditions': input.contract?.conditions ?? '',
   };
   return values;
@@ -96,7 +165,8 @@ export function installmentRepeats(input: ContractDocumentInput): Record<string,
   return {
     installments: (input.contract?.installments ?? []).map((item) => ({
       dueDate: item.dueDate ?? '',
-      amount: item.amount == null ? '' : String(item.amount),
+      amount: item.amount == null ? '' : moneyDigitsPtBr(item.amount),
+      amountWords: item.amount == null ? '' : moneyWordsPtBr(item.amount),
     })),
   };
 }

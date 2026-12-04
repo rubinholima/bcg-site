@@ -172,7 +172,7 @@ export class AthleteLegalTemplateService {
     }
     const buffer = await this.readTemplateFile(version.fileKey);
     if (ambiguousAmountPlaceholders(listPlaceholders(buffer))) {
-      throw new BadRequestException('Separe os marcadores de valor antes de aprovar. Um único marcador não pode repetir valores diferentes.');
+      throw new BadRequestException('Há valor sem campo canônico. O Jurídico precisa indicar salário, imagem, luvas, parcela, bonificação ou indenização.');
     }
     const now = new Date();
     await this.prisma.athleteLegalTemplateVersion.update({
@@ -254,7 +254,7 @@ export class AthleteLegalTemplateService {
   async renderApproved(playerId: string, contractId: string, allowed: string[] | null, canViewFinancial: boolean) {
     const rendered = await this.render(playerId, contractId, allowed, canViewFinancial);
     if (!rendered.approved) throw new BadRequestException('O modelo ainda não foi aprovado pelo Jurídico.');
-    if (rendered.ambiguousAmounts) throw new BadRequestException('O modelo ainda repete um marcador de valor.');
+    if (rendered.ambiguousAmounts) throw new BadRequestException('Há valor sem campo canônico.');
     if (rendered.missing.length) throw new BadRequestException(`Faltam dados: ${rendered.missing.join(', ')}`);
     return rendered;
   }
@@ -377,6 +377,10 @@ function documentInput(contract: {
       imageRightsMonthly: numberValue(terms.imageRightsMonthly),
       scholarshipMonthly: numberValue(terms.scholarshipMonthly),
       totalAmount: numberValue(terms.totalAmount),
+      signingBonusTotal: numberValue(terms.signingBonusTotal),
+      installmentAmount: numberValue(terms.installmentAmount),
+      performanceBonus: numberValue(terms.performanceBonus),
+      indemnificationAmount: numberValue(terms.indemnificationAmount),
       counterpartyName: stringValue(extra.counterpartyName),
       conditions: stringValue(extra.conditions),
       installments: Array.isArray(terms.signingBonusInstallments)

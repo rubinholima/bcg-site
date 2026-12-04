@@ -51,13 +51,38 @@ export const DRAFT_TEMPLATE_CATALOG: DraftTemplateCatalogItem[] = [
     name: 'Boston City — intermediação e exclusividade',
     approvalStatus: 'draft',
   },
+  {
+    code: 'villa-professional-employment',
+    file: 'villa-professional-employment.docx',
+    instrumentKind: 'professional_employment',
+    clubModel: 'villa_nova',
+    name: 'Villa Nova — trabalho desportivo (rascunho)',
+    approvalStatus: 'draft',
+  },
+  {
+    code: 'villa-signing-bonus',
+    file: 'villa-signing-bonus.docx',
+    instrumentKind: 'signing_bonus',
+    clubModel: 'villa_nova',
+    name: 'Villa Nova — luvas (rascunho)',
+    approvalStatus: 'draft',
+  },
+  {
+    code: 'villa-image-rights',
+    file: 'villa-image-rights.docx',
+    instrumentKind: 'image_rights',
+    clubModel: 'villa_nova',
+    name: 'Villa Nova — direito de imagem (rascunho)',
+    approvalStatus: 'draft',
+  },
 ];
 
 export const PENDING_TEMPLATE_CATALOG = [
-  { instrumentKind: 'professional_employment', clubModel: 'villa_nova', reason: 'A fonte é PDF e não vira DOCX sem perder timbre, logo e rodapé.' },
-  { instrumentKind: 'signing_bonus', clubModel: 'villa_nova', reason: 'A fonte de luvas é PDF.' },
-  { instrumentKind: 'image_rights', clubModel: 'villa_nova', reason: 'A fonte de imagem é PDF.' },
-  { instrumentKind: 'performance_bonus', clubModel: 'villa_nova', reason: 'Não há modelo próprio de bônus de desempenho.' },
+  {
+    instrumentKind: 'performance_bonus',
+    clubModel: 'villa_nova',
+    reason: 'Arquivo ausente: TERMO DE COMPROMISSO DE PAGAMENTO DE BONIFICAÇÃO.',
+  },
 ];
 
 export function readDraftTemplate(file: string): Buffer {

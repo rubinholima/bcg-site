@@ -88,7 +88,7 @@ export function listPlaceholders(buffer: Buffer): string[] {
 }
 
 export function ambiguousAmountPlaceholders(placeholders: string[]): boolean {
-  return placeholders.filter((item) => item === 'contract.amount').length > 1;
+  return placeholders.includes('contract.unclassifiedAmount');
 }
 
 export function fillDocxTemplate(
