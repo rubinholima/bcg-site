@@ -6,6 +6,7 @@ import { FinanceiroLancamentosService } from '../financeiro/financeiro-lancament
 import { ModulesService } from '../modules/modules.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { S3Service } from '../s3/s3.service';
+import { AthleteLegalTemplateService } from './athlete-legal-template.service';
 import { actorSub, assertAthleteContractAccess, resolveAthleteContractAccess } from './athlete-contract-access.util';
 import {
   accrualEventKey,
@@ -17,6 +18,7 @@ import {
   assertTermsMutable,
   assertWorkflowTransition,
   freezeSnapshot,
+  signedTermsLocked,
   isInstrumentKind,
   signedContractCanCreateObligation,
   type WorkflowStage,
@@ -31,6 +33,7 @@ export class AthleteContractWorkflowService {
     private readonly tenantAccess: TenantAccessService,
     private readonly financeiro: FinanceiroLancamentosService,
     private readonly s3: S3Service,
+    private readonly templates: AthleteLegalTemplateService,
   ) {}
 
   docusignStatus() {
@@ -74,9 +77,8 @@ export class AthleteContractWorkflowService {
     const access = await this.access(user);
     assertAthleteContractAccess(access, 'canApproveTemplate');
     this.tenantAccess.assertCanAccessTenant(allowed, tenantId);
-    if (!file?.buffer?.length) throw new BadRequestException('Envie o PDF do modelo.');
-    if (file.mimetype && file.mimetype !== 'application/pdf') {
-      throw new BadRequestException('Envie o modelo em PDF.');
+    if (!file?.buffer?.length || !file.originalname?.toLowerCase().endsWith('.docx')) {
+      throw new BadRequestException('Envie um modelo DOCX. PDF estático não gera o contrato.');
     }
     const template = await this.prisma.athleteLegalTemplate.findFirst({
       where: { id: templateId, tenantId },
@@ -85,7 +87,7 @@ export class AthleteContractWorkflowService {
     const version = template?.versions[0];
     if (!version) throw new NotFoundException('Modelo não encontrado.');
     if (version.approvedAt) throw new BadRequestException('Modelo aprovado não recebe arquivo novo. Crie outra versão.');
-    const stored = await this.s3.uploadContractTemplate(file.buffer, tenantId, file.originalname ?? 'modelo.pdf');
+    const stored = await this.s3.uploadAthleteContractDocx(file.buffer, template.id, file.originalname ?? 'modelo.docx');
     return this.prisma.athleteLegalTemplateVersion.update({
       where: { id: version.id },
       data: { fileKey: stored.key },
@@ -102,8 +104,8 @@ export class AthleteContractWorkflowService {
       include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
     });
     if (!template?.versions[0]) throw new NotFoundException('Modelo não encontrado.');
-    if (!template.versions[0].fileKey) {
-      throw new BadRequestException('O modelo ainda não tem arquivo enviado pelo Jurídico.');
+    if (!template.versions[0].fileKey || template.versions[0].fileKey.toLowerCase().endsWith('.pdf')) {
+      throw new BadRequestException('O modelo precisa ser um DOCX aprovável. PDF estático não é publicado.');
     }
     const now = new Date();
     await this.prisma.athleteLegalTemplateVersion.update({
@@ -142,11 +144,18 @@ export class AthleteContractWorkflowService {
         startDate: contract.startDate?.toISOString().slice(0, 10) ?? null,
         endDate: contract.endDate?.toISOString().slice(0, 10) ?? null,
         financialTerms: contract.financialTerms,
+        documentData: contract.documentData,
         templateVersionId: contract.templateVersionId,
       });
       data.termsSnapshot = frozen.snapshot as Prisma.InputJsonValue;
       data.documentHash = frozen.hash;
       data.termsFrozenAt = new Date();
+      if (contract.templateVersionId) {
+        const rendered = await this.templates.renderApproved(playerId, contractId, allowed, access.canViewFinancial);
+        const stored = await this.s3.uploadAthleteContractDocx(rendered.buffer, contract.id, rendered.filename);
+        data.signedDocumentKey = stored.key;
+        data.documentHash = rendered.hash;
+      }
     }
     if (stage === 'fully_signed') data.signatureStatus = 'SIGNED';
     if (stage === 'active') data.validityStatus = 'active';
@@ -387,6 +396,36 @@ export class AthleteContractWorkflowService {
       currency: null,
       capAmount: null,
     }));
+  }
+
+  async verifyHistorical(playerId: string, contractId: string, user: CognitoJwtPayload, allowed: string[] | null, provenance: string) {
+    const access = await this.access(user);
+    assertAthleteContractAccess(access, 'canApproveTemplate');
+    const contract = await this.requireContract(playerId, contractId, allowed);
+    if (!contract.isLegacyImport) throw new BadRequestException('Somente registro histórico passa por esta confirmação.');
+    if (signedTermsLocked(contract)) throw new BadRequestException('Este contrato já está confirmado.');
+    const source = provenance.trim() || contract.provenance || '';
+    if (source.length < 3) throw new BadRequestException('Informe a origem do documento assinado.');
+    const frozen = freezeSnapshot({
+      instrumentKind: contract.instrumentKind,
+      startDate: contract.startDate?.toISOString().slice(0, 10) ?? null,
+      endDate: contract.endDate?.toISOString().slice(0, 10) ?? null,
+      financialTerms: contract.financialTerms,
+      documentData: contract.documentData,
+      templateVersionId: contract.templateVersionId,
+    });
+    return this.prisma.athleteContract.update({
+      where: { id: contract.id },
+      data: {
+        provenance: source,
+        signatureStatus: 'SIGNED',
+        historicalVerificationStatus: 'verified',
+        termsFrozenAt: new Date(),
+        termsSnapshot: frozen.snapshot as Prisma.InputJsonValue,
+        documentHash: frozen.hash,
+        updatedByUserId: actorSub(user),
+      },
+    });
   }
 
   prepareEnvelope() {

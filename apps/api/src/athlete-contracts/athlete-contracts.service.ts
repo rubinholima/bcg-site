@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { assertTermsMutable, isInstrumentKind } from './contract-workflow.util';
+import { assertTermsMutable, isInstrumentKind, signedTermsLocked } from './contract-workflow.util';
 import type { CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { ModulesService } from '../modules/modules.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
@@ -390,6 +390,8 @@ export class AthleteContractsService {
         workflowStage: 'draft',
         validityStatus: 'pending',
         federalRegistrationStatus: body.federalRegistrationRequired === true ? 'pending' : 'not_required',
+        templateVersionId: typeof body.templateVersionId === 'string' ? body.templateVersionId : null,
+        documentData: body.documentData && typeof body.documentData === 'object' ? (body.documentData as Prisma.InputJsonValue) : undefined,
         parties: {
           create: parties
             .filter((p) => p && typeof p === 'object')
@@ -457,14 +459,32 @@ export class AthleteContractsService {
       where: { id: contractId, playerId },
     });
     if (!existing) throw new NotFoundException('Contrato não encontrado.');
+    const metadataKeys = new Set(['responsibleUserId', 'responsibleDepartment', 'adminNote']);
+    if (signedTermsLocked(existing)) {
+      const touched = Object.keys(body).filter((key) => body[key] !== undefined);
+      if (touched.some((key) => !metadataKeys.has(key))) {
+        assertTermsMutable(existing);
+      }
+    }
     const changesTerms =
       body.financialTerms !== undefined ||
       body.startDate !== undefined ||
       body.endDate !== undefined ||
       body.parties !== undefined ||
-      body.participations !== undefined;
+      body.participations !== undefined ||
+      body.notes !== undefined ||
+      body.clubName !== undefined;
     if (changesTerms) {
       assertTermsMutable(existing);
+    }
+    if (existing.isLegacyImport && !signedTermsLocked(existing) && changesTerms) {
+      const provenance = typeof body.provenance === 'string' ? body.provenance.trim() : '';
+      if (provenance.length < 3) {
+        throw new BadRequestException('Transcrição de contrato histórico exige a origem do documento assinado.');
+      }
+    }
+    if (body.signatureStatus === 'SIGNED' || body.signatureStatus === 'COMPLETED') {
+      throw new BadRequestException('A confirmação de contrato histórico passa pela revisão jurídica.');
     }
 
     const participations = Array.isArray(body.participations) ? body.participations : [];
@@ -507,9 +527,16 @@ export class AthleteContractsService {
     if (body.notes !== undefined) {
       data.notes = typeof body.notes === 'string' ? body.notes : null;
     }
+    if (typeof body.adminNote === 'string') data.adminNote = body.adminNote;
+    if (typeof body.responsibleUserId === 'string') data.responsibleUserId = body.responsibleUserId;
+    if (typeof body.responsibleDepartment === 'string') data.responsibleDepartment = body.responsibleDepartment;
+    if (typeof body.provenance === 'string') data.provenance = body.provenance;
     if (typeof body.signatureStatus === 'string') data.signatureStatus = body.signatureStatus;
     if (access.canViewFinancial && body.financialTerms !== undefined) {
       data.financialTerms = body.financialTerms as Prisma.InputJsonValue;
+    }
+    if (body.documentData !== undefined) {
+      data.documentData = body.documentData as Prisma.InputJsonValue;
     }
     if (participations.length || body.participations !== undefined) {
       data.participations = {
@@ -559,7 +586,7 @@ export class AthleteContractsService {
         contractId: contract.id,
         actorUserId: actorSub(user),
         actorEmail: actorEmail(user),
-        changeType: 'update',
+        changeType: existing.isLegacyImport ? 'transcription' : 'update',
         after: { status: contract.status },
       },
     });
@@ -618,7 +645,9 @@ export class AthleteContractsService {
         legacySourceLabel: typeof body.legacySourceLabel === 'string' ? body.legacySourceLabel : 'historical',
         legalDocumentId: typeof body.legalDocumentId === 'string' ? body.legalDocumentId : null,
         createdByUserId: actorSub(user),
-        signatureStatus: 'SIGNED',
+        signatureStatus: 'PENDING',
+        historicalVerificationStatus: 'unverified',
+        provenance: typeof body.provenance === 'string' ? body.provenance : null,
         parties: {
           create: parties
             .filter((p) => p && typeof p === 'object')
@@ -678,6 +707,14 @@ export class AthleteContractsService {
     }
     if (category === 'FINANCIAL' && !access.canViewFinancial) {
       throw new ForbiddenException('Documento financeiro restrito ao perfil financeiro.');
+    }
+    if (fields.contractId) {
+      const linked = await this.prisma.athleteContract.findFirst({
+        where: { id: fields.contractId, playerId },
+      });
+      if (linked && signedTermsLocked(linked)) {
+        throw new BadRequestException('O documento de um contrato assinado não pode ser substituído.');
+      }
     }
 
     let fileKey = '';

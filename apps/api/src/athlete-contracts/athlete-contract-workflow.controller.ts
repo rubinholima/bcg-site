@@ -52,6 +52,16 @@ export class AthleteContractWorkflowController {
     return this.workflow.approveTemplate(tenantId, templateId, req.user, await this.allowed(req));
   }
 
+  @Post('players/:playerId/athlete-contracts/:contractId/verify-historical')
+  async verifyHistorical(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Param('playerId') playerId: string,
+    @Param('contractId') contractId: string,
+    @Body() body: { provenance?: string },
+  ) {
+    return this.workflow.verifyHistorical(playerId, contractId, req.user, await this.allowed(req), String(body.provenance ?? ''));
+  }
+
   @Post('players/:playerId/athlete-contracts/:contractId/workflow')
   async advance(
     @Req() req: Request & { user: CognitoJwtPayload },

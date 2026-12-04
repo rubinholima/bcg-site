@@ -11,11 +11,13 @@ import { AthleteContractPdfService } from './athlete-contract-pdf.service';
 import { AthleteContractWorkflowService } from './athlete-contract-workflow.service';
 import { AthleteContractWorkflowController } from './athlete-contract-workflow.controller';
 import { DocusignWebhookController } from './docusign-webhook.controller';
+import { AthleteLegalTemplateService } from './athlete-legal-template.service';
+import { AthleteLegalTemplateController } from './athlete-legal-template.controller';
 
 @Module({
   imports: [AuthModule, ModulesModule, PrismaModule, S3Module, FinanceiroModule],
-  controllers: [AthleteContractsController, AthleteContractWorkflowController, DocusignWebhookController],
-  providers: [AthleteContractsService, AthleteContractNotificationService, AthleteContractPdfService, AthleteContractWorkflowService],
+  controllers: [AthleteContractsController, AthleteContractWorkflowController, AthleteLegalTemplateController, DocusignWebhookController],
+  providers: [AthleteContractsService, AthleteContractNotificationService, AthleteContractPdfService, AthleteContractWorkflowService, AthleteLegalTemplateService],
   exports: [AthleteContractsService],
 })
 export class AthleteContractsModule {}

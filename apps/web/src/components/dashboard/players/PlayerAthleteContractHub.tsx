@@ -251,6 +251,7 @@ export function PlayerAthleteContractHub({
         canManage={canManage}
         canManageTypes={Boolean(hub?.access?.canManageTypes)}
         canSubmitPerformance={Boolean(hub?.access?.canSubmitPerformance)}
+        canViewFinancial={Boolean(hub?.access?.canViewFinancial)}
         loading={loading}
         onReload={load}
         onTypesChange={setTypes}

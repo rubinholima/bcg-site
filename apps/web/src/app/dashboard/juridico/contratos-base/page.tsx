@@ -42,6 +42,9 @@ import {
   type ContractTemplateRow,
 } from "@/lib/contract-templates";
 import { Tenant } from "@/types/tenant";
+import { FeedbackModal } from "@/components/ui/feedback-modal";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AthleteDocxTemplatesCard } from "./AthleteDocxTemplatesCard";
 
 const TEMPLATE_TYPES = CONTRACT_TEMPLATE_TYPES;
 
@@ -66,6 +69,8 @@ export default function ContratosBasePage() {
   const [uploadSignaturePage, setUploadSignaturePage] = useState("1");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const loadTenants = useCallback(async () => {
     try {
@@ -116,7 +121,7 @@ export default function ContratosBasePage() {
       setUploadFile(null);
       loadTemplates();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao enviar modelo");
+      setFeedback({ title: "Modelo", message: err instanceof Error ? err.message : "Erro ao enviar modelo" });
     } finally {
       setUploading(false);
     }
@@ -135,7 +140,7 @@ export default function ContratosBasePage() {
       setMappingEdit(null);
       loadTemplates();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao salvar mapeamento");
+      setFeedback({ title: "Modelo", message: err instanceof Error ? err.message : "Erro ao salvar mapeamento" });
     } finally {
       setSaving(false);
     }
@@ -146,7 +151,7 @@ export default function ContratosBasePage() {
       await api.post(`/contract-templates/${id}/rescan-fields`);
       loadTemplates();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao reler campos");
+      setFeedback({ title: "Modelo", message: err instanceof Error ? err.message : "Erro ao reler campos" });
     }
   };
 
@@ -155,17 +160,22 @@ export default function ContratosBasePage() {
       await api.patch(`/contract-templates/${row.id}`, { active: !row.active });
       loadTemplates();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao atualizar");
+      setFeedback({ title: "Modelo", message: err instanceof Error ? err.message : "Erro ao atualizar" });
     }
   };
 
   const removeTemplate = async (id: string) => {
-    if (!confirm("Excluir este modelo? Só é possível se não houver contratos gerados.")) return;
+    setPendingDelete(id);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
     try {
-      await api.delete(`/contract-templates/${id}`);
+      await api.delete(`/contract-templates/${pendingDelete}`);
+      setPendingDelete(null);
       loadTemplates();
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Erro ao excluir");
+      setFeedback({ title: "Modelo", message: err instanceof Error ? err.message : "Erro ao excluir" });
     }
   };
 
@@ -284,6 +294,8 @@ export default function ContratosBasePage() {
         </CardContent>
       </Card>
 
+      <AthleteDocxTemplatesCard tenantId={tenantId} />
+
       <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
         <DialogContent className="max-w-lg">
           <form onSubmit={handleUpload}>
@@ -387,6 +399,19 @@ export default function ContratosBasePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AlertDialog open={!!pendingDelete} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir modelo</AlertDialogTitle>
+            <AlertDialogDescription>A exclusão só ocorre se não houver contrato gerado com este modelo.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmDelete()}>Excluir</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <FeedbackModal open={!!feedback} title={feedback?.title ?? ""} message={feedback?.message ?? ""} onOpenChange={() => setFeedback(null)} />
     </div>
   );
 }

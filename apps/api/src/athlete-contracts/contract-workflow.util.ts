@@ -76,12 +76,24 @@ export function termsAreFrozen(input: {
   return !!input.workflowStage && LOCKED_TERM_STAGES.has(input.workflowStage as WorkflowStage);
 }
 
+const SIGNED_STATUSES = new Set(['SIGNED', 'COMPLETED', 'FULLY_SIGNED']);
+
+export function signedTermsLocked(input: {
+  termsFrozenAt?: Date | null;
+  workflowStage?: string | null;
+  signatureStatus?: string | null;
+}): boolean {
+  if (termsAreFrozen(input)) return true;
+  return SIGNED_STATUSES.has((input.signatureStatus ?? '').toUpperCase());
+}
+
 export function assertTermsMutable(input: {
   termsFrozenAt?: Date | null;
   workflowStage?: string | null;
+  signatureStatus?: string | null;
 }): void {
-  if (termsAreFrozen(input)) {
-    throw new BadRequestException('Termos contratuais congelados. A alteração exige um aditivo.');
+  if (signedTermsLocked(input)) {
+    throw new BadRequestException('Contrato assinado não pode ser alterado. Use um aditivo.');
   }
 }
 
@@ -94,6 +106,7 @@ export function freezeSnapshot(input: {
   startDate: string | null;
   endDate: string | null;
   financialTerms: unknown;
+  documentData?: unknown;
   templateVersionId: string | null;
 }): { snapshot: Record<string, unknown>; hash: string } {
   const snapshot = {
@@ -101,6 +114,7 @@ export function freezeSnapshot(input: {
     startDate: input.startDate,
     endDate: input.endDate,
     financialTerms: input.financialTerms ?? null,
+    documentData: input.documentData ?? null,
     templateVersionId: input.templateVersionId,
   };
   return { snapshot, hash: documentHash(snapshot) };

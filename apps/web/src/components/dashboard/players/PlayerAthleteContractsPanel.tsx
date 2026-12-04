@@ -29,6 +29,7 @@ import {
 import { api } from "@/lib/api";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { uploadAthleteContractDocument } from "@/lib/athlete-contract-hub";
+import { ContractCreationWizard } from "./ContractCreationWizard";
 
 export type ContractTypeRow = { id: string; name: string; code: string; active: boolean };
 
@@ -233,6 +234,7 @@ type Props = {
   canManage: boolean;
   canManageTypes: boolean;
   canSubmitPerformance?: boolean;
+  canViewFinancial?: boolean;
   loading: boolean;
   onReload: () => void;
   onTypesChange: (rows: ContractTypeRow[]) => void;
@@ -249,6 +251,7 @@ export function PlayerAthleteContractsPanel({
   canManage,
   canManageTypes,
   canSubmitPerformance = false,
+  canViewFinancial = false,
   loading,
   onReload,
   onTypesChange,
@@ -493,6 +496,13 @@ export function PlayerAthleteContractsPanel({
           <CardTitle className={cup360.type.sectionTitle}>Contratos do atleta</CardTitle>
           {canManage ? (
             <div className="flex flex-wrap gap-2">
+              <ContractCreationWizard
+                playerId={playerId}
+                tenantId={tenantId}
+                playerName={playerName}
+                tenantName={tenantName}
+                canViewFinancial={canViewFinancial}
+              />
               <Button type="button" size="sm" onClick={() => openCreate(false)}>
                 <Plus className="mr-1 h-4 w-4" />
                 Novo contrato

@@ -870,6 +870,25 @@ export class S3Service {
     return { key, url: this.getPublicUrl(key) };
   }
 
+  async uploadAthleteContractDocx(buffer: Buffer, contractId: string, filename: string): Promise<{ key: string }> {
+    const key = `${LEGAL_PREFIX}athlete-contracts/${contractId.replace(/[^a-zA-Z0-9_-]/g, '_')}/${randomUUID()}.docx`;
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: buffer,
+          ContentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          ContentDisposition: `attachment; filename="${filename.replace(/"/g, '')}"`,
+        }),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new InternalServerErrorException(`Falha ao guardar o contrato gerado: ${message}`);
+    }
+    return { key };
+  }
+
   /**
    * Upload de contrato gerado no vínculo RH.
    * Salva em legal/rh/{employmentId}/{uuid}.pdf

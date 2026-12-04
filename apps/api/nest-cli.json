@@ -15,6 +15,11 @@
         "include": "public-domain/cloudfront-viewer-request.template.js",
         "outDir": "dist",
         "watchAssets": true
+      },
+      {
+        "include": "athlete-contracts/draft-templates/**/*.docx",
+        "outDir": "dist",
+        "watchAssets": true
       }
     ]
   }
