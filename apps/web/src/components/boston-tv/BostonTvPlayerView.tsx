@@ -12,6 +12,12 @@ import {
   type HallSyncSnapshot,
 } from "@/lib/boston-tv-hall-sync";
 import {
+  advancePlaylistIndex,
+  itemPlaybackSlotMs,
+  playbackAdvancesOnMediaEnd,
+  playbackLoopsMedia,
+} from "@/lib/boston-tv-playback";
+import {
   bostonTvMediaObjectClass,
   normalizeBostonTvDisplayOrientation,
 } from "@/lib/boston-tv-display-orientation";
@@ -22,6 +28,9 @@ export type BostonTvPlayerItem = {
   contentType: string;
   url: string;
   durationSeconds: number | null;
+  playbackMode?: string | null;
+  repeatCount?: number | null;
+  repeatDurationSeconds?: number | null;
   sortOrder: number;
   channelName?: string;
 };
@@ -45,6 +54,7 @@ export type BostonTvPlayerPayload = {
   displayMode?: string;
   /** landscape = horizontal | portrait = vertical (TV em pé) */
   displayOrientation?: string;
+  repeatContinuously?: boolean;
   items: BostonTvPlayerItem[];
   hallSync?: BostonTvHallSync;
 };
@@ -69,6 +79,7 @@ function SyncedVideo({
   paused,
   onEndedLocal,
   synced,
+  loop = false,
   mediaClassName = "h-full w-full object-contain",
 }: {
   src: string;
@@ -77,6 +88,7 @@ function SyncedVideo({
   paused: boolean;
   onEndedLocal: () => void;
   synced: boolean;
+  loop?: boolean;
   mediaClassName?: string;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -131,7 +143,8 @@ function SyncedVideo({
       autoPlay
       muted
       playsInline
-      onEnded={synced ? undefined : onEndedLocal}
+      loop={loop}
+      onEnded={synced || loop ? undefined : onEndedLocal}
     />
   );
 }
@@ -140,6 +153,10 @@ export function BostonTvPlayerView({ token }: { token: string }) {
   const [payload, setPayload] = useState<BostonTvPlayerPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
+  const [cycle, setCycle] = useState(0);
+  const [stopped, setStopped] = useState(false);
+  const [videoPlays, setVideoPlays] = useState(0);
+  const advancing = useRef(false);
   const [tick, setTick] = useState(0);
   const [hallNowMs, setHallNowMs] = useState(() => Date.now());
 
@@ -210,6 +227,7 @@ export function BostonTvPlayerView({ token }: { token: string }) {
       hallSync as HallSyncSnapshot,
       items,
       hallNowMs,
+      payload?.repeatContinuously !== false,
     );
   }, [synced, hallSync, items, hallNowMs]);
 
@@ -222,38 +240,77 @@ export function BostonTvPlayerView({ token }: { token: string }) {
   const syncOffsetMs = hallPosition?.offsetMs ?? (synced && hallSync ? hallSync.offsetMs : 0);
   const hallPaused = synced && hallSync ? hallSync.paused : false;
 
+  const repeatPlaylist = payload?.repeatContinuously !== false;
+  const itemSignature = items
+    .map(
+      (item) =>
+        `${item.id}:${item.playbackMode ?? "once"}:${item.repeatCount ?? ""}:${item.repeatDurationSeconds ?? ""}:${item.durationSeconds ?? ""}`,
+    )
+    .join("|");
+
   useEffect(() => {
-    if (synced) return;
-    if (!current || items.length === 0) return;
-    if (current.contentType === "image_url") {
-      const sec = Math.max(5, current.durationSeconds ?? 10);
-      const t = window.setTimeout(() => {
-        setIdx((i) => (i + 1) % items.length);
-      }, sec * 1000);
-      return () => window.clearTimeout(t);
-    }
-    if (current.contentType === "youtube_video") {
-      const sec =
-        current.durationSeconds !== null && current.durationSeconds !== undefined
-          ? Math.max(30, current.durationSeconds)
-          : 480;
-      const t = window.setTimeout(() => {
-        setIdx((i) => (i + 1) % items.length);
-      }, sec * 1000);
-      return () => window.clearTimeout(t);
-    }
-    if (current.contentType === "iptv_stream" || current.contentType === "vmix_stream") {
-      if (items.length > 1 && current.durationSeconds) {
-        const sec = Math.max(60, current.durationSeconds);
-        const t = window.setTimeout(() => {
-          setIdx((i) => (i + 1) % items.length);
-        }, sec * 1000);
-        return () => window.clearTimeout(t);
+    setStopped(false);
+    setIdx(0);
+    setCycle(0);
+    setVideoPlays(0);
+    advancing.current = false;
+  }, [itemSignature, repeatPlaylist, payload?.hallSync?.playlistVersion]);
+
+  const advanceOnce = useCallback(() => {
+    if (advancing.current || synced) return;
+    advancing.current = true;
+    setIdx((currentIndex) => {
+      const step = advancePlaylistIndex(currentIndex, items.length, repeatPlaylist);
+      if (step.stopped) {
+        setStopped(true);
+        advancing.current = false;
+        return step.index;
       }
-      return undefined;
+      if (step.wrapped) setCycle((value) => value + 1);
+      return step.index;
+    });
+  }, [items.length, repeatPlaylist, synced]);
+
+  useEffect(() => {
+    advancing.current = false;
+  }, [idx, cycle]);
+
+  useEffect(() => {
+    if (synced || stopped || !current || items.length === 0) return;
+    if (playbackAdvancesOnMediaEnd(current)) return;
+    const slot = itemPlaybackSlotMs(current);
+    if (slot == null) return;
+    const timer = window.setTimeout(() => advanceOnce(), slot);
+    return () => window.clearTimeout(timer);
+  }, [
+    advanceOnce,
+    current?.id,
+    current?.playbackMode,
+    current?.durationSeconds,
+    current?.repeatCount,
+    current?.repeatDurationSeconds,
+    current?.contentType,
+    cycle,
+    idx,
+    items.length,
+    stopped,
+    synced,
+  ]);
+
+  const onVideoEnded = useCallback(() => {
+    if (!current || playbackLoopsMedia(current)) return;
+    const mode = current.playbackMode ?? "once";
+    if (mode === "count") {
+      const target = Math.max(1, current.repeatCount ?? 1);
+      if (videoPlays + 1 < target) {
+        setVideoPlays((value) => value + 1);
+        setCycle((value) => value + 1);
+        return;
+      }
     }
-    return undefined;
-  }, [current, items.length, idx, synced]);
+    setVideoPlays(0);
+    advanceOnce();
+  }, [advanceOnce, current, videoPlays]);
 
   const pauseOverlay = hallPaused ? (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-end justify-center pb-8">
@@ -301,7 +358,7 @@ export function BostonTvPlayerView({ token }: { token: string }) {
 
   const mediaKey = synced && hallSync
     ? `${current.id}-v${hallSync.playlistVersion}-i${displayIdx}`
-    : current.id;
+    : `${current.id}-c${cycle}-p${videoPlays}`;
 
   const displayOrientation = normalizeBostonTvDisplayOrientation(payload.displayOrientation);
   const mediaClass = bostonTvMediaObjectClass(displayOrientation);
@@ -331,8 +388,9 @@ export function BostonTvPlayerView({ token }: { token: string }) {
           startSeconds={syncOffsetMs / 1000}
           paused={hallPaused}
           synced={synced}
+          loop={playbackLoopsMedia(current)}
           mediaClassName={mediaClass}
-          onEndedLocal={() => setIdx((i) => (i + 1) % items.length)}
+          onEndedLocal={onVideoEnded}
         />
       </BostonTvPlayerShell>
     );

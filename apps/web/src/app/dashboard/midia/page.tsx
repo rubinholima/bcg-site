@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Upload, Copy, Check, ImageOff, Pencil, Loader2, Trash2, Sparkles } from "lucide-react";
+import { Upload, Copy, Check, ImageOff, Pencil, Loader2, Trash2, Sparkles, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -290,6 +290,9 @@ export default function MidiaPage() {
       return parts.slice(1, -1).join(" / ") || "Logo";
     }
     const last = item.key.split("/").pop() ?? "";
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(\.[a-z0-9]+)?$/i.test(last)) {
+      return "Sem nome";
+    }
     return last.length > 24 ? `${last.slice(0, 20)}…` : last;
   };
 
@@ -306,7 +309,8 @@ export default function MidiaPage() {
     formData.append("file", uploadFile);
     formData.append("sizeKey", uploadSizeKey);
     if (uploadSizeKey === "galeria_clubes" && galeriaSlug.trim()) formData.append("slug", galeriaSlug.trim());
-    if (uploadDisplayName.trim()) formData.append("displayName", uploadDisplayName.trim());
+    const chosenName = uploadDisplayName.trim() || uploadFile.name.trim();
+    if (chosenName) formData.append("displayName", chosenName);
     fetch("/api/media", {
       method: "POST",
       credentials: "include",
@@ -333,9 +337,8 @@ export default function MidiaPage() {
     const formData = new FormData();
     formData.append("file", logoFile);
     formData.append("scope", logoScope.trim());
-    if (logoDisplayName.trim()) {
-      formData.append("displayName", logoDisplayName.trim());
-    }
+    const logoName = logoDisplayName.trim() || logoFile.name.trim();
+    if (logoName) formData.append("displayName", logoName);
     fetch("/api/upload/logo", {
       method: "POST",
       credentials: "include",
@@ -989,6 +992,18 @@ export default function MidiaPage() {
                             ) : (
                               <Copy className="h-4 w-4" />
                             )}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 shrink-0"
+                            title="Baixar"
+                            asChild
+                          >
+                            <a href={`/api/media/download?key=${encodeURIComponent(item.key)}`}>
+                              <Download className="h-4 w-4" />
+                            </a>
                           </Button>
                           <Button
                             type="button"

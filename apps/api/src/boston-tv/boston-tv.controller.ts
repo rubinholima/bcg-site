@@ -110,6 +110,9 @@ export class BostonTvController {
         url: dto.url,
         durationSeconds: dto.durationSeconds,
         sortOrder: dto.sortOrder,
+        playbackMode: dto.playbackMode,
+        repeatCount: dto.repeatCount,
+        repeatDurationSeconds: dto.repeatDurationSeconds,
       },
       allowed,
     );
@@ -123,7 +126,20 @@ export class BostonTvController {
     @Body() dto: PatchBostonTvPlaylistItemDto,
   ) {
     const allowed = await this.allowedIds(req);
-    return this.bostonTv.updatePlaylistItem(playlistId, itemId, dto, allowed);
+    return this.bostonTv.updatePlaylistItem(
+      playlistId,
+      itemId,
+      {
+        contentType: dto.contentType,
+        url: dto.url,
+        durationSeconds: dto.durationSeconds,
+        sortOrder: dto.sortOrder,
+        playbackMode: dto.playbackMode,
+        repeatCount: dto.repeatCount,
+        repeatDurationSeconds: dto.repeatDurationSeconds,
+      },
+      allowed,
+    );
   }
 
   @Delete('playlists/:playlistId/items/:itemId')

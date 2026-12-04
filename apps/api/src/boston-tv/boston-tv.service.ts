@@ -23,9 +23,26 @@ import {
   hallPositionInLoop,
   type HallSyncItem,
 } from './boston-tv-hall-sync.util';
+import { normalizePlaybackSettings } from './boston-tv-playback.util';
 import { normalizeBostonTvDisplayOrientation } from './boston-tv-orientation.constants';
 
 const ITEM_TYPES = ['image_url', 'video_url', 'youtube_video', 'iptv_stream', 'vmix_stream', 'ndi_stream'] as const;
+
+function toHallSyncItem(it: {
+  contentType: string;
+  durationSeconds: number | null;
+  playbackMode?: string | null;
+  repeatCount?: number | null;
+  repeatDurationSeconds?: number | null;
+}): HallSyncItem {
+  return {
+    contentType: it.contentType,
+    durationSeconds: it.durationSeconds,
+    playbackMode: it.playbackMode ?? 'once',
+    repeatCount: it.repeatCount ?? null,
+    repeatDurationSeconds: it.repeatDurationSeconds ?? null,
+  };
+}
 
 const LIVE_STREAM_TYPES = new Set<string>(['iptv_stream', 'vmix_stream']);
 const NDI_ITEM_TYPES = new Set<string>(['ndi_stream']);
@@ -103,6 +120,9 @@ export class BostonTvService {
       contentType: string;
       url: string;
       durationSeconds: number | null;
+      playbackMode?: string | null;
+      repeatCount?: number | null;
+      repeatDurationSeconds?: number | null;
       sortOrder: number;
       channelName?: string;
     }>,
@@ -280,6 +300,7 @@ export class BostonTvService {
     let activeDisplayOrientation = normalizeBostonTvDisplayOrientation(
       screen.playlist?.displayOrientation,
     );
+    let activeRepeat = screen.playlist?.repeatContinuously ?? true;
     let activeItems = playlistItems;
 
     let hallChannel: Awaited<ReturnType<typeof this.hallChannelPlaylist>> | null =
@@ -293,6 +314,7 @@ export class BostonTvService {
           hallChannel.playlist.displayOrientation,
         );
         activeItems = hallChannel.playlist.items;
+        activeRepeat = hallChannel.playlist.repeatContinuously;
       }
     }
 
@@ -351,6 +373,7 @@ export class BostonTvService {
         playlistName: activePlaylistName,
         displayMode: 'playlist',
         displayOrientation: activeDisplayOrientation,
+        repeatContinuously: activeRepeat,
         hallSyncMode,
       },
       tenantId: screen.tenant.id,
@@ -363,6 +386,9 @@ export class BostonTvService {
         contentType: it.contentType,
         url: it.url,
         durationSeconds: it.durationSeconds,
+        playbackMode: it.playbackMode,
+        repeatCount: it.repeatCount,
+        repeatDurationSeconds: it.repeatDurationSeconds,
         sortOrder: it.sortOrder,
         channelName:
           LIVE_STREAM_TYPES.has(it.contentType) || NDI_ITEM_TYPES.has(it.contentType)
@@ -617,13 +643,14 @@ export class BostonTvService {
       data: {
         tenantId: input.tenantId,
         name: input.name.trim(),
+        repeatContinuously: true,
       },
     });
   }
 
   async updatePlaylist(
     id: string,
-    data: { name?: string; displayOrientation?: string },
+    data: { name?: string; displayOrientation?: string; repeatContinuously?: boolean },
     allowedTenantIds: string[] | null,
   ) {
     await this.ensurePlaylistScope(id, allowedTenantIds);
@@ -634,10 +661,17 @@ export class BostonTvService {
         data.displayOrientation,
       );
     }
-    return this.prisma.bostonTvPlaylist.update({
+    if (data.repeatContinuously != null) {
+      update.repeatContinuously = data.repeatContinuously;
+    }
+    const row = await this.prisma.bostonTvPlaylist.update({
       where: { id },
       data: update,
     });
+    if (data.repeatContinuously != null) {
+      await this.bumpHallPlaylistChange(id);
+    }
+    return row;
   }
 
   async deletePlaylist(id: string, allowedTenantIds: string[] | null) {
@@ -663,6 +697,9 @@ export class BostonTvService {
       url: string;
       durationSeconds?: number;
       sortOrder?: number;
+      playbackMode?: string;
+      repeatCount?: number | null;
+      repeatDurationSeconds?: number | null;
     },
     allowedTenantIds: string[] | null,
   ) {
@@ -693,6 +730,7 @@ export class BostonTvService {
       sortOrder = (agg._max.sortOrder ?? -1) + 1;
     }
 
+    const playback = normalizePlaybackSettings(dto);
     return this.prisma.bostonTvPlaylistItem.create({
       data: {
         playlistId,
@@ -701,6 +739,9 @@ export class BostonTvService {
         durationSeconds:
           dto.durationSeconds !== undefined ? dto.durationSeconds : null,
         sortOrder,
+        playbackMode: playback.playbackMode,
+        repeatCount: playback.repeatCount,
+        repeatDurationSeconds: playback.repeatDurationSeconds,
       },
     }).then(async (row) => {
       await this.bumpHallPlaylistChange(playlistId);
@@ -716,6 +757,9 @@ export class BostonTvService {
       url?: string;
       durationSeconds?: number | null;
       sortOrder?: number;
+      playbackMode?: string;
+      repeatCount?: number | null;
+      repeatDurationSeconds?: number | null;
     },
     allowedTenantIds: string[] | null,
   ) {
@@ -742,6 +786,17 @@ export class BostonTvService {
       );
     }
 
+    const playback =
+      dto.playbackMode != null || dto.repeatCount !== undefined || dto.repeatDurationSeconds !== undefined
+        ? normalizePlaybackSettings({
+            playbackMode: dto.playbackMode ?? item.playbackMode,
+            repeatCount: dto.repeatCount !== undefined ? dto.repeatCount : item.repeatCount,
+            repeatDurationSeconds:
+              dto.repeatDurationSeconds !== undefined
+                ? dto.repeatDurationSeconds
+                : item.repeatDurationSeconds,
+          })
+        : null;
     return this.prisma.bostonTvPlaylistItem.update({
       where: { id: itemId },
       data: {
@@ -749,6 +804,13 @@ export class BostonTvService {
         ...(dto.url != null ? { url: dto.url.trim() } : {}),
         ...(dto.durationSeconds !== undefined ? { durationSeconds: dto.durationSeconds } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        ...(playback
+          ? {
+              playbackMode: playback.playbackMode,
+              repeatCount: playback.repeatCount,
+              repeatDurationSeconds: playback.repeatDurationSeconds,
+            }
+          : {}),
       },
     }).then(async (row) => {
       await this.bumpHallPlaylistChange(playlistId);
@@ -1102,7 +1164,12 @@ export class BostonTvService {
       where: { tenantId },
       include: {
         playlist: {
-          select: { id: true, name: true, items: { orderBy: { sortOrder: 'asc' } } },
+          select: {
+            id: true,
+            name: true,
+            repeatContinuously: true,
+            items: { orderBy: { sortOrder: 'asc' } },
+          },
         },
       },
     });
@@ -1116,10 +1183,7 @@ export class BostonTvService {
       };
     }
 
-    const syncItems = channel.playlist.items.map((it) => ({
-      contentType: it.contentType,
-      durationSeconds: it.durationSeconds,
-    }));
+    const syncItems = channel.playlist.items.map((it) => toHallSyncItem(it));
 
     return {
       configured: true as const,
@@ -1127,7 +1191,7 @@ export class BostonTvService {
       playlistId: channel.playlistId,
       playlistName: channel.playlist.name,
       itemCount: channel.playlist.items.length,
-      hallSync: this.computeHallSync(channel, syncItems),
+      hallSync: this.computeHallSync(channel, syncItems, channel.playlist.repeatContinuously),
     };
   }
 
@@ -1153,10 +1217,7 @@ export class BostonTvService {
     const channel = await this.requireHallChannelWithItems(tenantId);
     if (channel.isPaused) return this.getHallChannelState(tenantId, allowedTenantIds);
 
-    const syncItems = channel.playlist.items.map((it) => ({
-      contentType: it.contentType,
-      durationSeconds: it.durationSeconds,
-    }));
+    const syncItems = channel.playlist.items.map((it) => toHallSyncItem(it));
     const elapsed = hallElapsedMs(
       channel.epochAt,
       false,
@@ -1176,10 +1237,7 @@ export class BostonTvService {
   async hallChannelNext(tenantId: string, allowedTenantIds: string[] | null) {
     this.assertTenant(allowedTenantIds, tenantId);
     const channel = await this.requireHallChannelWithItems(tenantId);
-    const syncItems = channel.playlist.items.map((it) => ({
-      contentType: it.contentType,
-      durationSeconds: it.durationSeconds,
-    }));
+    const syncItems = channel.playlist.items.map((it) => toHallSyncItem(it));
     if (syncItems.length === 0) {
       throw new BadRequestException('Playlist do BC HALL está vazia.');
     }
@@ -1189,7 +1247,11 @@ export class BostonTvService {
       channel.isPaused,
       channel.pausedElapsedMs,
     );
-    const nextElapsed = hallNextItemElapsedMs(syncItems, currentElapsed);
+    const nextElapsed = hallNextItemElapsedMs(
+      syncItems,
+      currentElapsed,
+      channel.playlist.repeatContinuously,
+    );
     const now = Date.now();
 
     if (channel.isPaused) {
@@ -1235,7 +1297,11 @@ export class BostonTvService {
     });
     if (!channel) return null;
 
-    return this.computeHallSync(channel, items);
+    const playlist = await this.prisma.bostonTvPlaylist.findUnique({
+      where: { id: playlistId },
+      select: { repeatContinuously: true },
+    });
+    return this.computeHallSync(channel, items, playlist?.repeatContinuously ?? true);
   }
 
   private computeHallSync(
@@ -1246,6 +1312,7 @@ export class BostonTvService {
       playlistVersion: number;
     },
     items: HallSyncItem[],
+    repeatPlaylist = true,
   ) {
     const now = Date.now();
     const elapsed = hallElapsedMs(
@@ -1254,18 +1321,18 @@ export class BostonTvService {
       channel.pausedElapsedMs,
       now,
     );
-    const { itemIndex, offsetMs } = hallPositionInLoop(items, elapsed);
+    const { itemIndex, offsetMs } = hallPositionInLoop(items, elapsed, repeatPlaylist);
     const current = items[itemIndex] ?? items[0];
+    const itemDuration = current ? effectiveItemDurationMs(current) : 0;
+    const loopDuration = hallLoopDurationMs(items);
     return {
       serverNow: new Date(now).toISOString(),
       paused: channel.isPaused,
       playlistVersion: channel.playlistVersion,
       itemIndex,
-      offsetMs,
-      itemDurationMs: current
-        ? effectiveItemDurationMs(current)
-        : 0,
-      loopDurationMs: hallLoopDurationMs(items),
+      offsetMs: Number.isFinite(offsetMs) ? offsetMs : 0,
+      itemDurationMs: Number.isFinite(itemDuration) ? itemDuration : 0,
+      loopDurationMs: Number.isFinite(loopDuration) ? loopDuration : 0,
     };
   }
 

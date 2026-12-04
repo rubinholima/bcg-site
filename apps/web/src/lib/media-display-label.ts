@@ -1,6 +1,6 @@
 import type { MediaItem } from "@/lib/media-placeholders";
 import { mediaKeyFromStoredUrl } from "@/lib/media-url";
-import { displayNameFromUploadFilename } from "@/lib/upload-display-name";
+import { displayNameFromUploadFilename, isOpaqueStorageFilename } from "@/lib/upload-display-name";
 
 /** Mapa url/key S3 → nome amigável (como em Mídia / pickers). */
 export function buildMediaDisplayNameLookup(items: MediaItem[]): Map<string, string> {
@@ -38,6 +38,7 @@ export function mediaFilenameFallback(url: string): string {
     if (!base) return "";
     const derived = displayNameFromUploadFilename(base);
     if (derived) return derived;
+    if (isOpaqueStorageFilename(base)) return "";
     const stripped = base.replace(/\.[^.]+$/, "").trim();
     return stripped || base;
   };

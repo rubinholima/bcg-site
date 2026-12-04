@@ -11,7 +11,7 @@ import {
 } from "@/lib/media-placeholders";
 import { mediaKeyFromStoredUrl } from "@/lib/media-url";
 import { api } from "@/lib/api";
-import { displayNameFromUploadFilename } from "@/lib/upload-display-name";
+import { displayNameFromUploadFilename, isOpaqueStorageFilename } from "@/lib/upload-display-name";
 import { NativeSelect } from "@/components/ui/native-select";
 
 const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/svg+xml"];
@@ -80,6 +80,7 @@ function itemOptionLabel(item: MediaItem, showFolder: boolean): string {
   if (item.displayName?.trim()) return item.displayName.trim();
   const parts = item.key.split("/");
   const file = parts.pop() ?? item.key;
+  if (isOpaqueStorageFilename(file)) return "Sem nome";
   const folder = parts.slice(1).join("/") || parts[0] || "";
   const shortFile = file.length > 28 ? `${file.slice(0, 24)}…` : file;
   if (showFolder && folder) return `${folder} / ${shortFile}`;

@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import {
   BOSTON_TV_ORIENTATION_LANDSCAPE,
   BOSTON_TV_ORIENTATION_PORTRAIT,
@@ -14,4 +14,8 @@ export class PatchBostonTvPlaylistDto {
   @IsString()
   @IsIn([BOSTON_TV_ORIENTATION_LANDSCAPE, BOSTON_TV_ORIENTATION_PORTRAIT])
   displayOrientation?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  repeatContinuously?: boolean;
 }

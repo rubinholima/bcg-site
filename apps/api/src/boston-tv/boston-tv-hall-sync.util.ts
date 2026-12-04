@@ -1,28 +1,15 @@
+import { itemPlaybackSlotMs, type PlaybackItem } from './boston-tv-playback.util';
+
 /** Item mínimo para cálculo de timeline sincronizada do Canal Hall. */
-export interface HallSyncItem {
+export interface HallSyncItem extends PlaybackItem {
   contentType: string;
   durationSeconds: number | null;
 }
 
+/** Duração na timeline. Infinito não avança sozinho. */
 export function effectiveItemDurationMs(item: HallSyncItem): number {
-  switch (item.contentType) {
-    case 'image_url':
-      return Math.max(5, item.durationSeconds ?? 10) * 1000;
-    case 'youtube_video':
-      return Math.max(30, item.durationSeconds ?? 480) * 1000;
-    case 'video_url':
-      return Math.max(30, item.durationSeconds ?? 120) * 1000;
-    case 'iptv_stream':
-    case 'vmix_stream':
-    case 'ndi_stream':
-      // Canal ao vivo: duração curta no item (ex. 60s) não deve girar o Hall a cada minuto
-      if (item.durationSeconds != null && item.durationSeconds < 3600) {
-        return 3600 * 1000;
-      }
-      return (item.durationSeconds ?? 86400) * 1000;
-    default:
-      return 10_000;
-  }
+  const slot = itemPlaybackSlotMs(item);
+  return slot == null ? Number.POSITIVE_INFINITY : slot;
 }
 
 export function hallLoopDurationMs(items: HallSyncItem[]): number {
@@ -33,12 +20,30 @@ export function hallLoopDurationMs(items: HallSyncItem[]): number {
 export function hallPositionInLoop(
   items: HallSyncItem[],
   elapsedMs: number,
+  repeatPlaylist = true,
 ): { itemIndex: number; offsetMs: number } {
-  const total = hallLoopDurationMs(items);
-  if (items.length === 0 || total <= 0) {
+  if (items.length === 0) {
     return { itemIndex: 0, offsetMs: 0 };
   }
-  let pos = ((elapsedMs % total) + total) % total;
+  const total = hallLoopDurationMs(items);
+  if (!Number.isFinite(total) || total <= 0) {
+    let pos = Math.max(0, elapsedMs);
+    for (let i = 0; i < items.length; i++) {
+      const d = effectiveItemDurationMs(items[i]);
+      if (!Number.isFinite(d)) return { itemIndex: i, offsetMs: pos };
+      if (pos < d || i === items.length - 1) {
+        return { itemIndex: i, offsetMs: Math.max(0, Math.min(pos, d - 1)) };
+      }
+      pos -= d;
+    }
+    return { itemIndex: 0, offsetMs: 0 };
+  }
+  let pos = Math.max(0, elapsedMs);
+  if (!repeatPlaylist && pos >= total) {
+    const last = items.length - 1;
+    return { itemIndex: last, offsetMs: Math.max(0, effectiveItemDurationMs(items[last]) - 1) };
+  }
+  pos = ((pos % total) + total) % total;
   for (let i = 0; i < items.length; i++) {
     const d = effectiveItemDurationMs(items[i]);
     if (pos < d) return { itemIndex: i, offsetMs: pos };
@@ -51,15 +56,23 @@ export function hallPositionInLoop(
 export function hallNextItemElapsedMs(
   items: HallSyncItem[],
   currentElapsedMs: number,
+  repeatPlaylist = true,
 ): number {
   const total = hallLoopDurationMs(items);
-  if (total <= 0) return 0;
-  const { itemIndex } = hallPositionInLoop(items, currentElapsedMs);
+  if (items.length === 0 || total <= 0) return 0;
+  const { itemIndex } = hallPositionInLoop(items, currentElapsedMs, repeatPlaylist);
+  if (!Number.isFinite(effectiveItemDurationMs(items[itemIndex]))) {
+    return currentElapsedMs;
+  }
   let sum = 0;
   for (let i = 0; i <= itemIndex; i++) {
-    sum += effectiveItemDurationMs(items[i]);
+    const d = effectiveItemDurationMs(items[i]);
+    if (!Number.isFinite(d)) return currentElapsedMs;
+    sum += d;
   }
-  return sum >= total ? 0 : sum;
+  if (!Number.isFinite(total)) return sum;
+  if (sum >= total) return repeatPlaylist ? 0 : currentElapsedMs;
+  return sum;
 }
 
 export function hallElapsedMs(

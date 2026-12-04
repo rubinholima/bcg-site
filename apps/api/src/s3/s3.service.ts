@@ -4,6 +4,7 @@ import {
   S3Client,
   ListObjectsV2Command,
   GetObjectCommand,
+  HeadObjectCommand,
   DeleteObjectCommand,
   CopyObjectCommand,
 } from '@aws-sdk/client-s3';
@@ -326,6 +327,7 @@ export class S3Service {
     contentType: string,
     sizeKey: string = 'custom',
     subfolder?: string,
+    originalFilename?: string,
   ): Promise<{ key: string; url: string }> {
     if (!ALLOWED_TYPES.includes(contentType as (typeof ALLOWED_TYPES)[number])) {
       throw new InternalServerErrorException(
@@ -355,6 +357,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(originalFilename),
         }),
       );
     } catch (err) {
@@ -372,6 +375,7 @@ export class S3Service {
     buffer: Buffer,
     contentType: string,
     sizeKey: string = 'hino',
+    originalFilename?: string,
   ): Promise<{ key: string; url: string }> {
     const mime = contentType === 'audio/mp3' ? 'audio/mpeg' : contentType;
     if (!ALLOWED_AUDIO_TYPES.includes(mime as (typeof ALLOWED_AUDIO_TYPES)[number])) {
@@ -390,6 +394,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: mime,
+          ...this.originalFilenameMetadata(originalFilename),
         }),
       );
     } catch (err) {
@@ -407,6 +412,7 @@ export class S3Service {
     buffer: Buffer,
     contentType: string,
     sizeKey: string = 'bcg_tv',
+    originalFilename?: string,
   ): Promise<{ key: string; url: string }> {
     const mime = contentType.toLowerCase();
     if (!ALLOWED_VIDEO_TYPES.includes(mime as (typeof ALLOWED_VIDEO_TYPES)[number])) {
@@ -425,6 +431,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: mime,
+          ...this.originalFilenameMetadata(originalFilename),
         }),
       );
     } catch (err) {
@@ -939,6 +946,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(filename),
         }),
       );
     } catch (err) {
@@ -1054,6 +1062,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(filename),
         }),
       );
     } catch (err) {
@@ -1111,6 +1120,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(filename),
         }),
       );
     } catch (err) {
@@ -1177,6 +1187,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(filename),
         }),
       );
     } catch (err) {
@@ -1259,6 +1270,7 @@ export class S3Service {
           Key: key,
           Body: buffer,
           ContentType: contentType,
+          ...this.originalFilenameMetadata(filename),
         }),
       );
     } catch (err) {
@@ -1310,6 +1322,34 @@ export class S3Service {
       throw new InternalServerErrorException(
         `Falha ao obter objeto do S3: ${message}`,
       );
+    }
+  }
+
+  /** Metadado do nome original. Não altera a chave UUID do objeto. */
+  private originalFilenameMetadata(filename?: string): { Metadata?: Record<string, string> } {
+    const name = filename?.trim();
+    if (!name || /^(comprovante|anexo|documento)\.pdf$/i.test(name)) return {};
+    return { Metadata: { originalfilename: encodeURIComponent(name).slice(0, 1024) } };
+  }
+
+  /** Lê o nome original gravado no objeto, se existir. Não inventa nome. */
+  async readOriginalFilename(key: string): Promise<string | null> {
+    const safeKey = key.replace(/^\/+/, '').replace(/\.\./g, '');
+    if (!this.isAllowedObjectKey(safeKey)) return null;
+    try {
+      const response = await this.client.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: safeKey }),
+      );
+      const raw = response.Metadata?.originalfilename?.trim();
+      if (!raw) return null;
+      try {
+        const decoded = decodeURIComponent(raw);
+        return decoded.trim() || null;
+      } catch {
+        return raw;
+      }
+    } catch {
+      return null;
     }
   }
 }

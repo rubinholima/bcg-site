@@ -12,7 +12,7 @@ import {
   type MediaPlaceholderSizeKey,
 } from "@/lib/media-placeholders";
 import { mediaKeyFromStoredUrl } from "@/lib/media-url";
-import { displayNameFromUploadFilename } from "@/lib/upload-display-name";
+import { displayNameFromUploadFilename, isOpaqueStorageFilename } from "@/lib/upload-display-name";
 import {
   filterMediaByKind,
   mediaFolderFromKey,
@@ -50,7 +50,9 @@ function itemMatchesValue(item: MediaItem, value: string): boolean {
 
 function fileLabel(item: MediaItem): string {
   if (item.displayName?.trim()) return item.displayName.trim();
-  return item.key.split("/").pop() ?? item.url;
+  const base = item.key.split("/").pop() ?? "";
+  if (!base || isOpaqueStorageFilename(base)) return "Sem nome";
+  return base;
 }
 
 function folderOptions(): Array<{ value: string; label: string }> {

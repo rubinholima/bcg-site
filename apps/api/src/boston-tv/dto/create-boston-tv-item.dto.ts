@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 
 export class CreateBostonTvPlaylistItemDto {
   @IsString()
@@ -16,4 +16,21 @@ export class CreateBostonTvPlaylistItemDto {
   @IsOptional()
   @IsInt()
   sortOrder?: number;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['once', 'count', 'duration', 'infinite'])
+  playbackMode?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(999)
+  repeatCount?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(86400)
+  repeatDurationSeconds?: number;
 }

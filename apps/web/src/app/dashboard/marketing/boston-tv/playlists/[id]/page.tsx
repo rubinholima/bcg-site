@@ -23,6 +23,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ModalNativeSelect } from "@/components/ui/modal-native-select";
@@ -55,12 +56,16 @@ import {
   buildMediaDisplayNameLookup,
   mediaFileContentLabel,
 } from "@/lib/media-display-label";
+import { playbackModeLabel } from "@/lib/boston-tv-playback";
 
 type Item = {
   id: string;
   contentType: string;
   url: string;
   durationSeconds: number | null;
+  playbackMode?: string | null;
+  repeatCount?: number | null;
+  repeatDurationSeconds?: number | null;
   sortOrder: number;
 };
 
@@ -69,8 +74,30 @@ type Playlist = {
   name: string;
   tenantId: string;
   displayOrientation?: string;
+  repeatContinuously?: boolean;
   items: Item[];
 };
+
+const PLAYBACK_OPTIONS = [
+  { value: "once", label: "Reproduzir uma vez" },
+  { value: "count", label: "Repetir quantidade de vezes" },
+  { value: "duration", label: "Repetir durante determinado tempo" },
+  { value: "infinite", label: "Loop infinito" },
+];
+
+function playbackPayload(mode: string, count: string, duration: string) {
+  if (mode === "count") {
+    return { playbackMode: "count", repeatCount: Math.min(999, Math.max(1, parseInt(count, 10) || 2)) };
+  }
+  if (mode === "duration") {
+    return {
+      playbackMode: "duration",
+      repeatDurationSeconds: Math.min(86400, Math.max(1, parseInt(duration, 10) || 60)),
+    };
+  }
+  if (mode === "infinite") return { playbackMode: "infinite" };
+  return { playbackMode: "once" };
+}
 
 const TYPE_LABEL: Record<string, string> = {
   image_url: "Imagem",
@@ -139,6 +166,9 @@ export default function EditBostonTvPlaylistPage() {
   const [ty, setTy] = useState<string>("image_url");
   const [urlIn, setUrlIn] = useState("");
   const [durIn, setDurIn] = useState("15");
+  const [playMode, setPlayMode] = useState("once");
+  const [playCount, setPlayCount] = useState("2");
+  const [playFor, setPlayFor] = useState("60");
   const [iptvChannelId, setIptvChannelId] = useState("");
   const [vmixChannelId, setVmixChannelId] = useState("");
   const [liveByStream, setLiveByStream] = useState<Map<string, string>>(new Map());
@@ -152,6 +182,10 @@ export default function EditBostonTvPlaylistPage() {
   const [editTy, setEditTy] = useState("image_url");
   const [editUrlIn, setEditUrlIn] = useState("");
   const [editDurIn, setEditDurIn] = useState("15");
+  const [editPlayMode, setEditPlayMode] = useState("once");
+  const [editPlayCount, setEditPlayCount] = useState("2");
+  const [editPlayFor, setEditPlayFor] = useState("60");
+  const [savingRepeat, setSavingRepeat] = useState(false);
   const [editIptvChannelId, setEditIptvChannelId] = useState("");
   const [editVmixChannelId, setEditVmixChannelId] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -246,6 +280,22 @@ export default function EditBostonTvPlaylistPage() {
     }
   };
 
+  const saveRepeat = async (checked: boolean) => {
+    if (!playlist || savingRepeat) return;
+    setSavingRepeat(true);
+    try {
+      await api.patch(`/boston-tv/playlists/${id}`, { repeatContinuously: checked });
+      setPlaylist((prev) => (prev ? { ...prev, repeatContinuously: checked } : prev));
+    } catch (e) {
+      showFeedback(
+        e instanceof Error ? e.message : "Não foi possível salvar a repetição da playlist.",
+        "Erro",
+      );
+    } finally {
+      setSavingRepeat(false);
+    }
+  };
+
   const addItem = async () => {
     if (!playlist) return;
     let url = urlIn.trim();
@@ -280,6 +330,7 @@ export default function EditBostonTvPlaylistPage() {
           contentType: "ndi_stream",
           url: found.ndiSourceName,
           durationSeconds: Math.max(60, parseInt(durIn, 10) || 3600),
+          ...playbackPayload(playMode, playCount, playFor),
         });
         setVmixChannelId("");
         await load();
@@ -300,6 +351,7 @@ export default function EditBostonTvPlaylistPage() {
       contentType: ty,
       url,
       durationSeconds,
+      ...playbackPayload(playMode, playCount, playFor),
     });
     setUrlIn("");
     setIptvChannelId("");
@@ -322,6 +374,9 @@ export default function EditBostonTvPlaylistPage() {
     setEditItem(item);
     setEditTy(item.contentType);
     setEditDurIn(String(item.durationSeconds ?? (item.contentType === "image_url" ? 15 : 3600)));
+    setEditPlayMode(item.playbackMode || "once");
+    setEditPlayCount(String(item.repeatCount ?? 2));
+    setEditPlayFor(String(item.repeatDurationSeconds ?? 60));
     setEditUrlIn(
       item.contentType === "iptv_stream" || isVmixPlaylistType(item.contentType) ? "" : item.url,
     );
@@ -395,6 +450,7 @@ export default function EditBostonTvPlaylistPage() {
             contentType: "ndi_stream",
             url: found.ndiSourceName,
             durationSeconds: Math.max(60, parseInt(editDurIn, 10) || 3600),
+            ...playbackPayload(editPlayMode, editPlayCount, editPlayFor),
           });
           setEditItem(null);
           await load();
@@ -419,6 +475,7 @@ export default function EditBostonTvPlaylistPage() {
         contentType: editTy,
         url,
         durationSeconds,
+        ...playbackPayload(editPlayMode, editPlayCount, editPlayFor),
       });
       setEditItem(null);
       await load();
@@ -517,6 +574,14 @@ export default function EditBostonTvPlaylistPage() {
               disabled={savingOrientation}
             />
           </div>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <Checkbox
+              checked={playlist.repeatContinuously !== false}
+              disabled={savingRepeat}
+              onCheckedChange={(value) => void saveRepeat(value === true)}
+            />
+            Repetir playlist continuamente
+          </label>
         </div>
       </div>
 
@@ -541,6 +606,41 @@ export default function EditBostonTvPlaylistPage() {
               options={TYPE_OPTIONS}
             />
           </div>
+          <div className="space-y-2 min-w-[220px]">
+            <Label>Reprodução</Label>
+            <ModalNativeSelect
+              value={playMode}
+              onChange={setPlayMode}
+              placeholder="Reprodução"
+              options={PLAYBACK_OPTIONS}
+            />
+          </div>
+          {playMode === "count" ? (
+            <div className="space-y-2 w-32">
+              <Label>Quantidade</Label>
+              <Input
+                type="number"
+                min={1}
+                max={999}
+                value={playCount}
+                onChange={(e) => setPlayCount(e.target.value)}
+                className="text-foreground"
+              />
+            </div>
+          ) : null}
+          {playMode === "duration" ? (
+            <div className="space-y-2 w-40">
+              <Label>Tempo (segundos)</Label>
+              <Input
+                type="number"
+                min={1}
+                max={86400}
+                value={playFor}
+                onChange={(e) => setPlayFor(e.target.value)}
+                className="text-foreground"
+              />
+            </div>
+          ) : null}
           {ty === "image_url" || ty === "youtube_video" || ty === "iptv_stream" || isVmixPlaylistType(ty) ? (
             <div className="space-y-2 w-40">
               <Label>
@@ -617,6 +717,7 @@ export default function EditBostonTvPlaylistPage() {
                   <TableHead>Tipo</TableHead>
                   <TableHead>Conteúdo</TableHead>
                   <TableHead>Duração</TableHead>
+                  <TableHead>Reprodução</TableHead>
                   <TableHead className="w-36" />
                 </TableRow>
               </TableHeader>
@@ -656,6 +757,7 @@ export default function EditBostonTvPlaylistPage() {
                     <TableCell className="text-sm">
                       {it.durationSeconds != null ? `${it.durationSeconds}s` : "—"}
                     </TableCell>
+                    <TableCell className="text-sm">{playbackModeLabel(it)}</TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button
@@ -725,6 +827,41 @@ export default function EditBostonTvPlaylistPage() {
                 options={TYPE_OPTIONS}
               />
             </div>
+            <div className="space-y-2">
+              <Label>Reprodução</Label>
+              <ModalNativeSelect
+                value={editPlayMode}
+                onChange={setEditPlayMode}
+                placeholder="Reprodução"
+                options={PLAYBACK_OPTIONS}
+              />
+            </div>
+            {editPlayMode === "count" ? (
+              <div className="space-y-2">
+                <Label>Quantidade</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={editPlayCount}
+                  onChange={(e) => setEditPlayCount(e.target.value)}
+                  className="text-foreground"
+                />
+              </div>
+            ) : null}
+            {editPlayMode === "duration" ? (
+              <div className="space-y-2">
+                <Label>Tempo (segundos)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={86400}
+                  value={editPlayFor}
+                  onChange={(e) => setEditPlayFor(e.target.value)}
+                  className="text-foreground"
+                />
+              </div>
+            ) : null}
             {editTy === "image_url" || editTy === "youtube_video" || editTy === "iptv_stream" || isVmixPlaylistType(editTy) ? (
               <div className="space-y-2">
                 <Label>

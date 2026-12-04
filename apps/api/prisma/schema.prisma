@@ -5615,6 +5615,8 @@ model BostonTvPlaylist {
   name        String
   /** landscape = horizontal (padrão) | portrait = vertical (TV em pé) */
   displayOrientation String @default("landscape")
+  /** true = ao terminar o último item, volta ao primeiro. false = toca a sequência uma vez. */
+  repeatContinuously Boolean @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   items       BostonTvPlaylistItem[]
@@ -5652,6 +5654,10 @@ model BostonTvPlaylistItem {
   url             String   @db.Text
   /** Imagem/slide: obrigatório (segundos na tela). Vídeo: opcional. */
   durationSeconds Int?
+  /** once | count | duration | infinite */
+  playbackMode    String   @default("once")
+  repeatCount     Int?
+  repeatDurationSeconds Int?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

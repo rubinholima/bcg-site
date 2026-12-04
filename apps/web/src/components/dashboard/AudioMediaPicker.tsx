@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select";
 import type { MediaItem } from "@/lib/media-placeholders";
 import { mediaKeyFromStoredUrl } from "@/lib/media-url";
-import { displayNameFromUploadFilename } from "@/lib/upload-display-name";
+import { displayNameFromUploadFilename, isOpaqueStorageFilename } from "@/lib/upload-display-name";
 
 interface AudioMediaPickerProps {
   value: string;
@@ -38,7 +38,9 @@ function itemMatchesValue(item: MediaItem, value: string): boolean {
 
 function labelForItem(item: MediaItem): string {
   if (item.displayName?.trim()) return item.displayName.trim();
-  return item.key.split("/").pop() ?? item.url;
+  const base = item.key.split("/").pop() ?? "";
+  if (!base || isOpaqueStorageFilename(base)) return "Sem nome";
+  return base;
 }
 
 export function AudioMediaPicker({

@@ -22,7 +22,11 @@ import { ExternalLogosMigrationService } from './external-logos-migration.servic
 import { MediaMetaService } from './media-meta.service';
 import { MediaStorageAuditService } from './media-storage-audit.service';
 import { S3Service } from '../s3/s3.service';
-import { displayNameFromUploadFilename } from '../common/upload-display-name';
+import {
+  contentDispositionAttachment,
+  displayNameFromUploadFilename,
+  isOpaqueStorageFilename,
+} from '../common/upload-display-name';
 
 function assertSuperAdmin(req: Request): void {
   const user = (req as Request & { user?: CognitoJwtPayload }).user;
@@ -87,6 +91,34 @@ export class MediaController {
     });
   }
 
+  /** GET /media/download?key= — baixa com o nome original, sem renomear o objeto. */
+  @Get('download')
+  async download(@Query('key') key: string) {
+    const k = typeof key === 'string' ? key.trim() : '';
+    if (!k) throw new BadRequestException('Query "key" é obrigatória.');
+    const { body, contentType } = await this.s3.getObject(k);
+    const names = await this.mediaMeta.getDisplayNames([k]);
+    let filename = names[k]?.trim() || '';
+    if (!filename) {
+      const recovered = await this.s3.readOriginalFilename(k);
+      if (recovered && !isOpaqueStorageFilename(recovered)) {
+        filename = recovered;
+        await this.mediaMeta.setDisplayName(k, recovered);
+      }
+    }
+    if (!filename || isOpaqueStorageFilename(filename)) {
+      filename = k.split('/').pop() || 'arquivo';
+    }
+    const ext = k.split('/').pop()?.match(/(\.[a-z0-9]+)$/i)?.[1];
+    if (ext && !filename.toLowerCase().endsWith(ext.toLowerCase())) {
+      filename = `${filename}${ext}`;
+    }
+    return new StreamableFile(body, {
+      type: contentType,
+      disposition: contentDispositionAttachment(filename),
+    });
+  }
+
   /**
    * POST /media
    * Body (multipart): file (imagem), sizeKey (opcional, ex: hero, card, section_bg). Default: custom.
@@ -133,17 +165,18 @@ export class MediaController {
       videoMime === 'video/quicktime' ||
       /\.(mp4|webm|mov)$/i.test(file.originalname || '');
     const subfolder = typeof slug === 'string' && slug.trim() ? slug.trim() : undefined;
+    const originalFilename = displayNameFromUploadFilename(file.originalname) ?? undefined;
     let key: string;
     let url: string;
     if (isHinoAudio || (isAudioFile && sizeLower === 'hino')) {
       if (!isAudioFile) {
         throw new BadRequestException('Para pasta hino, envie MP3, WAV ou M4A.');
       }
-      const result = await this.s3.uploadAudio(file.buffer, file.mimetype, 'hino');
+      const result = await this.s3.uploadAudio(file.buffer, file.mimetype, 'hino', originalFilename);
       key = result.key;
       url = result.url;
     } else if (isBcgTv && isVideoFile) {
-      const result = await this.s3.uploadVideo(file.buffer, videoMime, 'bcg_tv');
+      const result = await this.s3.uploadVideo(file.buffer, videoMime, 'bcg_tv', originalFilename);
       key = result.key;
       url = result.url;
     } else if (isExternalLogos) {
@@ -179,14 +212,20 @@ export class MediaController {
       key = result.key;
       url = result.url;
     } else {
-      const result = await this.s3.uploadMedia(file.buffer, file.mimetype, size, subfolder);
+      const result = await this.s3.uploadMedia(
+        file.buffer,
+        file.mimetype,
+        size,
+        subfolder,
+        originalFilename,
+      );
       key = result.key;
       url = result.url;
     }
     const name =
       typeof displayName === 'string' && displayName.trim()
         ? displayName.trim()
-        : displayNameFromUploadFilename(file.originalname);
+        : originalFilename ?? null;
     if (name) await this.mediaMeta.setDisplayName(key, name);
     return { url, key };
   }
