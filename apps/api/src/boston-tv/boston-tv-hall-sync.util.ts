@@ -1,4 +1,7 @@
-import { itemPlaybackSlotMs, type PlaybackItem } from './boston-tv-playback.util';
+import {
+  itemPlaybackSlotMs,
+  type PlaybackItem,
+} from './boston-tv-playback.util';
 
 /** Item mínimo para cálculo de timeline sincronizada do Canal Hall. */
 export interface HallSyncItem extends PlaybackItem {
@@ -41,7 +44,10 @@ export function hallPositionInLoop(
   let pos = Math.max(0, elapsedMs);
   if (!repeatPlaylist && pos >= total) {
     const last = items.length - 1;
-    return { itemIndex: last, offsetMs: Math.max(0, effectiveItemDurationMs(items[last]) - 1) };
+    return {
+      itemIndex: last,
+      offsetMs: Math.max(0, effectiveItemDurationMs(items[last]) - 1),
+    };
   }
   pos = ((pos % total) + total) % total;
   for (let i = 0; i < items.length; i++) {
@@ -60,7 +66,11 @@ export function hallNextItemElapsedMs(
 ): number {
   const total = hallLoopDurationMs(items);
   if (items.length === 0 || total <= 0) return 0;
-  const { itemIndex } = hallPositionInLoop(items, currentElapsedMs, repeatPlaylist);
+  const { itemIndex } = hallPositionInLoop(
+    items,
+    currentElapsedMs,
+    repeatPlaylist,
+  );
   if (!Number.isFinite(effectiveItemDurationMs(items[itemIndex]))) {
     return currentElapsedMs;
   }
