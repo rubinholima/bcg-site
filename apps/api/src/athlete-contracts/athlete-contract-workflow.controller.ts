@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { JwtAuthGuard, CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { AthleteContractWorkflowService } from './athlete-contract-workflow.service';
+import { DocusignAuthService } from './docusign-auth.service';
 
 @Controller()
 @UseGuards(JwtAuthGuard, DashboardRolesGuard)
@@ -12,6 +13,7 @@ export class AthleteContractWorkflowController {
   constructor(
     private readonly workflow: AthleteContractWorkflowService,
     private readonly tenantAccess: TenantAccessService,
+    private readonly docusignAuth: DocusignAuthService,
   ) {}
 
   private async allowed(req: Request & { user: CognitoJwtPayload }) {
@@ -21,6 +23,24 @@ export class AthleteContractWorkflowController {
   @Get('athlete-contracts/docusign/status')
   docusignStatus() {
     return this.workflow.docusignStatus();
+  }
+
+  @Get('athlete-contracts/docusign/admin-status')
+  docusignAdminStatus(@Req() req: Request & { user: CognitoJwtPayload }) {
+    this.assertDocusignAdmin(req.user.role);
+    return this.docusignAuth.adminStatus();
+  }
+
+  @Post('athlete-contracts/docusign/test')
+  docusignTest(@Req() req: Request & { user: CognitoJwtPayload }) {
+    this.assertDocusignAdmin(req.user.role);
+    return this.docusignAuth.testConnection();
+  }
+
+  private assertDocusignAdmin(role: string | undefined) {
+    if (role !== 'super_admin') {
+      throw new ForbiddenException('A conta DocuSign do grupo não é compartilhada.');
+    }
   }
 
   @Post('tenants/:tenantId/athlete-legal-templates')

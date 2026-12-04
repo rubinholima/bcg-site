@@ -124,6 +124,117 @@ function OmieIntegrationCard() {
   );
 }
 
+interface DocuSignAdminStatus {
+  enabled: boolean;
+  environment: "development" | "production";
+  sendEnabled: boolean;
+  credentialsPresent: boolean;
+  connectConfigured: boolean;
+  privateKeyConfigured: boolean;
+  accountConfigured: boolean;
+  accountIdSuffix: string | null;
+  accountName: string | null;
+  consentUrl: string | null;
+  consentGranted: boolean | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+}
+
+function DocuSignIntegrationCard() {
+  const [status, setStatus] = useState<DocuSignAdminStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [testing, setTesting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function apply(data: DocuSignAdminStatus | null) {
+    setStatus(data);
+    setError(data?.lastError ?? null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    authFetch("/api/athlete-contracts/docusign/admin-status")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: DocuSignAdminStatus | null) => {
+        if (!cancelled) apply(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Não foi possível consultar a DocuSign.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function testConnection() {
+    setTesting(true);
+    try {
+      const response = await authFetch("/api/athlete-contracts/docusign/test", { method: "POST" });
+      const data = (await response.json().catch(() => null)) as DocuSignAdminStatus | null;
+      if (!response.ok || !data) {
+        setError("Não foi possível testar a conexão.");
+        return;
+      }
+      apply(data);
+    } catch {
+      setError("Não foi possível testar a conexão.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const environment = status?.environment === "production" ? "Produção" : "Desenvolvimento";
+  const consent =
+    status?.consentGranted == null ? "Não verificado" : status.consentGranted ? "Concedido" : "Pendente";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>DocuSign</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {loading ? (
+          <p className="flex items-center gap-2 text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Consultando
+          </p>
+        ) : (
+          <>
+            <p>Integração: {status?.enabled ? "ligada" : "desligada"}</p>
+            <p>Ambiente: {environment}</p>
+            <p>Conta: {status?.accountName || (status?.accountConfigured ? `final ${status.accountIdSuffix ?? ""}` : "não configurada")}</p>
+            <p>Consentimento: {consent}</p>
+            <p>Chave privada: {status?.privateKeyConfigured ? "configurada" : "ausente"}</p>
+            <p>Connect: {status?.connectConfigured ? "configurado" : "ausente"}</p>
+            <p>Última conexão: {status?.lastSuccessAt ? new Date(status.lastSuccessAt).toLocaleString("pt-BR") : "nenhuma"}</p>
+            <p>Envio de envelope: desligado</p>
+            {error ? <p className="text-amber-600 dark:text-amber-400">{error}</p> : null}
+            <div className="flex flex-wrap gap-2">
+              {status?.consentUrl ? (
+                <a href={status.consentUrl} target="_blank" rel="noopener noreferrer">
+                  <Button type="button" variant="outline" size="sm">
+                    Conceder consentimento
+                  </Button>
+                </a>
+              ) : (
+                <Button type="button" variant="outline" size="sm" disabled>
+                  Conceder consentimento
+                </Button>
+              )}
+              <Button type="button" size="sm" onClick={testConnection} disabled={testing}>
+                {testing ? "Testando..." : "Testar conexão"}
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function IntegracoesPage() {
   const router = useRouter();
   const { isSuperAdmin, loading: authLoading } = useAuth();
@@ -264,6 +375,7 @@ export default function IntegracoesPage() {
 
       {/* Base integração: Omie (Financeiro) */}
       <OmieIntegrationCard />
+      <DocuSignIntegrationCard />
 
       {/* Planilhas únicas */}
       <Card>
