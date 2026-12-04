@@ -13,6 +13,8 @@ export type ContractDocumentInput = {
     category?: string | null;
     email?: string | null;
     phone?: string | null;
+    maritalStatus?: string | null;
+    profession?: string | null;
   };
   guardians?: Array<{ name?: string | null; relationship?: string | null; cpf?: string | null }>;
   contract?: {
@@ -30,6 +32,15 @@ export type ContractDocumentInput = {
     installmentAmount?: number | null;
     performanceBonus?: number | null;
     indemnificationAmount?: number | null;
+    compensatoryAmount?: number | null;
+    formationCostMonthly?: number | null;
+    scholarshipSub13Year1?: number | null;
+    scholarshipSub13Year2?: number | null;
+    scholarshipSub15Year1?: number | null;
+    scholarshipSub15Year2?: number | null;
+    scholarshipSub17Year1?: number | null;
+    scholarshipSub17Year2?: number | null;
+    scholarshipSub20?: number | null;
     counterpartyName?: string | null;
     commissionPercentage?: number | null;
     economicPercentage?: number | null;
@@ -56,6 +67,24 @@ const FINANCIAL_KEYS = new Set([
   'contract.performanceBonusWords',
   'contract.indemnificationAmount',
   'contract.indemnificationAmountWords',
+  'contract.compensatoryAmount',
+  'contract.compensatoryAmountWords',
+  'contract.formationCostMonthly',
+  'contract.formationCostMonthlyWords',
+  'contract.scholarshipSub13Year1',
+  'contract.scholarshipSub13Year1Words',
+  'contract.scholarshipSub13Year2',
+  'contract.scholarshipSub13Year2Words',
+  'contract.scholarshipSub15Year1',
+  'contract.scholarshipSub15Year1Words',
+  'contract.scholarshipSub15Year2',
+  'contract.scholarshipSub15Year2Words',
+  'contract.scholarshipSub17Year1',
+  'contract.scholarshipSub17Year1Words',
+  'contract.scholarshipSub17Year2',
+  'contract.scholarshipSub17Year2Words',
+  'contract.scholarshipSub20',
+  'contract.scholarshipSub20Words',
   'contract.totalAmount',
   'contract.commissionPercentage',
   'contract.economicPercentage',
@@ -104,6 +133,15 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
   const installment = moneyPair(sameInstallment(input));
   const performance = moneyPair(input.contract?.performanceBonus);
   const indemnification = moneyPair(input.contract?.indemnificationAmount);
+  const compensatory = moneyPair(input.contract?.compensatoryAmount);
+  const formationCost = moneyPair(input.contract?.formationCostMonthly);
+  const scholarshipSub13Year1 = moneyPair(input.contract?.scholarshipSub13Year1);
+  const scholarshipSub13Year2 = moneyPair(input.contract?.scholarshipSub13Year2);
+  const scholarshipSub15Year1 = moneyPair(input.contract?.scholarshipSub15Year1);
+  const scholarshipSub15Year2 = moneyPair(input.contract?.scholarshipSub15Year2);
+  const scholarshipSub17Year1 = moneyPair(input.contract?.scholarshipSub17Year1);
+  const scholarshipSub17Year2 = moneyPair(input.contract?.scholarshipSub17Year2);
+  const scholarshipSub20 = moneyPair(input.contract?.scholarshipSub20);
   const amount = moneyPair(primaryAmount(input));
   const values: Record<string, string> = {
     'club.legalName': input.club?.legalName ?? '',
@@ -121,6 +159,8 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
     'athlete.category': input.athlete?.category ?? '',
     'athlete.email': input.athlete?.email ?? '',
     'athlete.phone': input.athlete?.phone ?? '',
+    'athlete.maritalStatus': input.athlete?.maritalStatus ?? '',
+    'athlete.profession': input.athlete?.profession ?? '',
     'guardian.name': guardian?.name ?? '',
     'guardian.relationship': guardian?.relationship ?? '',
     'guardian.cpf': guardian?.cpf ?? '',
@@ -147,6 +187,24 @@ export function buildDocumentValues(input: ContractDocumentInput): Record<string
     'contract.performanceBonusWords': performance.words,
     'contract.indemnificationAmount': indemnification.digits,
     'contract.indemnificationAmountWords': indemnification.words,
+    'contract.compensatoryAmount': compensatory.digits,
+    'contract.compensatoryAmountWords': compensatory.words,
+    'contract.formationCostMonthly': formationCost.digits,
+    'contract.formationCostMonthlyWords': formationCost.words,
+    'contract.scholarshipSub13Year1': scholarshipSub13Year1.digits,
+    'contract.scholarshipSub13Year1Words': scholarshipSub13Year1.words,
+    'contract.scholarshipSub13Year2': scholarshipSub13Year2.digits,
+    'contract.scholarshipSub13Year2Words': scholarshipSub13Year2.words,
+    'contract.scholarshipSub15Year1': scholarshipSub15Year1.digits,
+    'contract.scholarshipSub15Year1Words': scholarshipSub15Year1.words,
+    'contract.scholarshipSub15Year2': scholarshipSub15Year2.digits,
+    'contract.scholarshipSub15Year2Words': scholarshipSub15Year2.words,
+    'contract.scholarshipSub17Year1': scholarshipSub17Year1.digits,
+    'contract.scholarshipSub17Year1Words': scholarshipSub17Year1.words,
+    'contract.scholarshipSub17Year2': scholarshipSub17Year2.digits,
+    'contract.scholarshipSub17Year2Words': scholarshipSub17Year2.words,
+    'contract.scholarshipSub20': scholarshipSub20.digits,
+    'contract.scholarshipSub20Words': scholarshipSub20.words,
     'contract.conditions': input.contract?.conditions ?? '',
   };
   return values;

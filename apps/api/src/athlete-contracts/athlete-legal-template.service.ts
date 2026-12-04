@@ -338,7 +338,7 @@ function documentInput(contract: {
   };
 }): ContractDocumentInput {
   const profile = (contract.player.registrationProfile ?? {}) as {
-    personal?: { cpf?: string; rg?: string };
+    personal?: { cpf?: string; rg?: string; maritalStatus?: string };
     address?: { main?: { street?: string; city?: string } };
     sports?: { cbf?: string };
   };
@@ -364,6 +364,8 @@ function documentInput(contract: {
       category: contract.player.category,
       email: contract.player.contactEmail,
       phone: contract.player.contactPhone,
+      maritalStatus: stringValue(profile.personal?.maritalStatus),
+      profession: stringValue(extra.profession),
     },
     guardians: contract.player.guardians,
     contract: {
@@ -381,6 +383,15 @@ function documentInput(contract: {
       installmentAmount: numberValue(terms.installmentAmount),
       performanceBonus: numberValue(terms.performanceBonus),
       indemnificationAmount: numberValue(terms.indemnificationAmount),
+      compensatoryAmount: numberValue(terms.compensatoryAmount),
+      formationCostMonthly: numberValue(terms.formationCostMonthly),
+      scholarshipSub13Year1: numberValue(terms.scholarshipSub13Year1),
+      scholarshipSub13Year2: numberValue(terms.scholarshipSub13Year2),
+      scholarshipSub15Year1: numberValue(terms.scholarshipSub15Year1),
+      scholarshipSub15Year2: numberValue(terms.scholarshipSub15Year2),
+      scholarshipSub17Year1: numberValue(terms.scholarshipSub17Year1),
+      scholarshipSub17Year2: numberValue(terms.scholarshipSub17Year2),
+      scholarshipSub20: numberValue(terms.scholarshipSub20),
       counterpartyName: stringValue(extra.counterpartyName),
       conditions: stringValue(extra.conditions),
       installments: Array.isArray(terms.signingBonusInstallments)

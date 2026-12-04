@@ -50,14 +50,50 @@ describe('geração do contrato', () => {
     expect(text).not.toContain('{{contract.monthlySalary}}');
   });
 
-  it('mantém os rascunhos sem CPF', () => {
+  it('mantém os rascunhos sem CPF e com os campos canônicos', () => {
     const dir = join(__dirname, 'draft-templates');
     const files = readdirSync(dir).filter((name) => name.endsWith('.docx'));
     expect(files.sort()).toEqual(DRAFT_TEMPLATE_CATALOG.map((item) => item.file).sort());
+    expect(DRAFT_TEMPLATE_CATALOG.every((item) => item.approvalStatus === 'draft')).toBe(true);
+    const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     for (const file of files) {
-      const text = readZip(readFileSync(join(dir, file))).map((entry) => entry.data.toString('utf8')).join('\n');
+      const entries = readZip(readFileSync(join(dir, file)));
+      const text = entries.map((entry) => entry.data.toString('utf8')).join('\n');
       expect(text).not.toMatch(/\d{3}\.\d{3}\.\d{3}-\d{2}/);
+      expect(text).not.toContain('contract.unclassifiedAmount');
     }
+    const villa = readZip(readFileSync(join(dir, 'villa-professional-employment.docx')));
+    const villaNames = villa.map((entry) => entry.name);
+    const villaText = villa.map((entry) => entry.data.toString('utf8')).join('\n');
+    expect(villaNames).toEqual(expect.arrayContaining(['word/header1.xml', 'word/media/image1.png']));
+    expect((fold(villaText).match(/clausula/g) ?? []).length).toBe(20);
+    expect(villaText).toContain('contract.monthlySalary');
+    expect(villaText).toContain('contract.imageRights');
+    expect(villaText).toContain('contract.signingBonusTotal');
+    expect(villaText).toContain('contract.installmentAmount');
+    expect(villaText).toContain('contract.indemnificationAmount');
+    for (const file of ['villa-image-rights.docx', 'villa-signing-bonus.docx']) {
+      const names = readZip(readFileSync(join(dir, file))).map((entry) => entry.name);
+      expect(names).toEqual(expect.arrayContaining(['word/header1.xml', 'word/media/image1.png']));
+    }
+    const formation = readZip(readFileSync(join(dir, 'boston-sports-formation.docx')));
+    const formationText = formation.map((entry) => entry.data.toString('utf8')).join('\n');
+    expect(formation.map((entry) => entry.name)).toEqual(expect.arrayContaining(['word/header1.xml', 'word/media/image1.png']));
+    for (const field of [
+      'contract.scholarshipSub13Year1',
+      'contract.scholarshipSub13Year2',
+      'contract.scholarshipSub15Year1',
+      'contract.scholarshipSub15Year2',
+      'contract.scholarshipSub17Year1',
+      'contract.scholarshipSub17Year2',
+      'contract.scholarshipSub20',
+      'contract.formationCostMonthly',
+      'contract.indemnificationAmount',
+    ]) {
+      expect(formationText).toContain(field);
+    }
+    expect(formationText).not.toContain('{{contract.amount}}');
+    expect(formationText).not.toContain('{{contract.scholarshipMonthly}}');
   });
 });
 

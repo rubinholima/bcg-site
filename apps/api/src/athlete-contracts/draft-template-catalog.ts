@@ -81,7 +81,7 @@ export const PENDING_TEMPLATE_CATALOG = [
   {
     instrumentKind: 'performance_bonus',
     clubModel: 'villa_nova',
-    reason: 'Arquivo ausente: TERMO DE COMPROMISSO DE PAGAMENTO DE BONIFICAÇÃO.',
+    reason: 'Arquivo ausente: TERMO DE COMPROMISSO DE PAGAMENTO DE BONIFICAÇÃO. O pré-contrato citado permanece pendente de revisão jurídica.',
   },
 ];
 
