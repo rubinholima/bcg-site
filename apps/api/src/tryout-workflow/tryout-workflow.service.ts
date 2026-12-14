@@ -1482,6 +1482,7 @@ export class TryoutWorkflowService {
     const rows = await this.prisma.scoutingProspect.findMany({
       where: {
         responsibleCoachStaffId: { in: staffIds },
+        tryoutWorkflowStage: { not: null },
         ...(tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {}),
       },
       select: {
@@ -1496,7 +1497,6 @@ export class TryoutWorkflowService {
         player: { select: { photoUrl: true } },
       },
       orderBy: { updatedAt: 'desc' },
-      take: 100,
     });
     const evaluations = rows.length
       ? await this.prisma.tryoutCoachEvaluation.findMany({
@@ -1510,14 +1510,13 @@ export class TryoutWorkflowService {
       list.push(evaluation);
       byProspect.set(evaluation.prospectId, list);
     }
-    const items = rows.flatMap((row) => {
+    const eligible = rows.flatMap((row) => {
       const taskStatus = classifyCoachTryoutTask({
         stage: row.tryoutWorkflowStage,
         cycleNumber: row.tryoutCycleNumber,
         evaluations: byProspect.get(row.id) ?? [],
       });
       if (!taskStatus) return [];
-      if (status && status !== 'all' && taskStatus !== status) return [];
       return [
         {
           prospectId: row.id,
@@ -1534,8 +1533,10 @@ export class TryoutWorkflowService {
         },
       ];
     });
-    const openItems = items.filter((item) => isOpenCoachTryoutTask(item.status));
-    const athletes = pendingAthleteCount(items);
+    const openItems = eligible.filter((item) => isOpenCoachTryoutTask(item.status));
+    const athletes = pendingAthleteCount(eligible);
+    const items =
+      status && status !== 'all' ? eligible.filter((item) => item.status === status) : eligible;
     return {
       eligible: true,
       unresolved: null,
