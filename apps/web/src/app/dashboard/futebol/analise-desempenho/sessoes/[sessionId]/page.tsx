@@ -45,6 +45,7 @@ export default function AnaliseDesempenhoSessionPage() {
   const [clipTitle, setClipTitle] = useState("");
   const [clipStart, setClipStart] = useState("0");
   const [clipEnd, setClipEnd] = useState("5000");
+  const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
   const reload = useCallback(async () => {
@@ -94,19 +95,41 @@ export default function AnaliseDesempenhoSessionPage() {
     }
   }
 
+  function openSavedClip(clip: AnalysisClipRow) {
+    setEditingClipId(clip.id);
+    setClipTitle(clip.title);
+    setClipStart(String(clip.startMs));
+    setClipEnd(String(clip.endMs));
+  }
+
+  function startNewClip() {
+    setEditingClipId(null);
+    setClipTitle("");
+    setClipStart("0");
+    setClipEnd("5000");
+  }
+
   async function handleCreateClip() {
-    const vs = detail?.videoSources[0]?.id;
-    if (!vs) return;
     const startMs = Number(clipStart);
     const endMs = Number(clipEnd);
     try {
-      await api.post(`/performance-analysis/sessions/${sessionId}/clips`, {
-        videoSourceId: vs,
-        title: clipTitle.trim() || "Clip",
-        startMs,
-        endMs,
-      });
-      setClipTitle("");
+      if (editingClipId) {
+        await api.patch(`/performance-analysis/clips/${editingClipId}`, {
+          title: clipTitle.trim() || "Clip",
+          startMs,
+          endMs,
+        });
+      } else {
+        const vs = detail?.videoSources[0]?.id;
+        if (!vs) return;
+        await api.post(`/performance-analysis/sessions/${sessionId}/clips`, {
+          videoSourceId: vs,
+          title: clipTitle.trim() || "Clip",
+          startMs,
+          endMs,
+        });
+        setClipTitle("");
+      }
       const { data } = await api.get<AnalysisClipRow[]>(
         `/performance-analysis/sessions/${sessionId}/clips`,
       );
@@ -114,7 +137,7 @@ export default function AnaliseDesempenhoSessionPage() {
     } catch (err) {
       setFeedback({
         title: "Clip",
-        message: err instanceof Error ? err.message : "Não foi possível criar o clip.",
+        message: err instanceof Error ? err.message : "Não foi possível salvar o clip.",
       });
     }
   }
@@ -317,9 +340,16 @@ export default function AnaliseDesempenhoSessionPage() {
               className="text-foreground"
             />
           </div>
-          <Button type="button" onClick={() => void handleCreateClip()}>
-            Criar clip virtual
-          </Button>
+          <div className="flex gap-2">
+            <Button type="button" onClick={() => void handleCreateClip()}>
+              {editingClipId ? "Salvar clip" : "Criar clip virtual"}
+            </Button>
+            {editingClipId ? (
+              <Button type="button" variant="outline" onClick={startNewClip}>
+                Novo clip
+              </Button>
+            ) : null}
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -330,7 +360,7 @@ export default function AnaliseDesempenhoSessionPage() {
             </TableHeader>
             <TableBody>
               {clips.map((c) => (
-                <TableRow key={c.id}>
+                <TableRow key={c.id} className="cursor-pointer" onClick={() => openSavedClip(c)}>
                   <TableCell>{c.title}</TableCell>
                   <TableCell>
                     {formatMs(c.startMs)} – {formatMs(c.endMs)}

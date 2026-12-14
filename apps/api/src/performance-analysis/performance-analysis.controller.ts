@@ -380,6 +380,7 @@ export class PerformanceAnalysisController {
     @Query('tenantId') tenantId: string,
     @Query('sessionId') sessionId?: string,
     @Query('playerId') playerId?: string,
+    @Query('category') category?: string,
     @Query('limit') limitRaw?: string,
   ) {
     if (!tenantId?.trim()) throw new BadRequestException('tenantId é obrigatório.');
@@ -387,7 +388,7 @@ export class PerformanceAnalysisController {
     return this.service.listClipsForTenant(
       tenantId.trim(),
       await this.allowed(req),
-      { sessionId, playerId },
+      { sessionId, playerId, category },
       Number.isFinite(limit) ? limit : 80,
     );
   }
@@ -452,6 +453,26 @@ export class PerformanceAnalysisController {
       body as Parameters<PerformanceAnalysisService['updateClip']>[1],
       await this.allowed(req),
     );
+  }
+
+  @Get('match-reports')
+  async listMatchReports(
+    @Req() req: AuthedRequest,
+    @Query('tenantId') tenantId: string,
+    @Query('category') category?: string,
+  ) {
+    if (!tenantId?.trim()) throw new BadRequestException('tenantId é obrigatório.');
+    return this.workflows.listMatchReportsForAnalysis(tenantId.trim(), await this.allowed(req), { category });
+  }
+
+  @Get('staff')
+  async listAnalysisStaff(
+    @Req() req: AuthedRequest,
+    @Query('tenantId') tenantId: string,
+    @Query('category') category?: string,
+  ) {
+    if (!tenantId?.trim()) throw new BadRequestException('tenantId é obrigatório.');
+    return this.workflows.listAuthorizedStaffForAnalysis(tenantId.trim(), await this.allowed(req), { category });
   }
 
   @Get('training-sessions')

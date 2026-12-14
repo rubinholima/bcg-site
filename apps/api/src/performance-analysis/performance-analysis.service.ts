@@ -1235,13 +1235,17 @@ export class PerformanceAnalysisService {
   async listClipsForTenant(
     tenantId: string,
     allowedTenantIds: string[] | null,
-    filters?: { playerId?: string; sessionId?: string; period?: string },
+    filters?: { playerId?: string; sessionId?: string; period?: string; category?: string },
     limit = 80,
   ) {
     this.access.assertTenant(allowedTenantIds, tenantId);
     const where: Record<string, unknown> = { tenantId };
     if (filters?.sessionId) where.analysisSessionId = filters.sessionId;
-    const clips = await this.prisma.analysisClip.findMany({
+    if (filters?.playerId) where.players = { some: { playerId: filters.playerId } };
+    if (filters?.category?.trim()) {
+      where.analysisSession = { category: filters.category.trim() };
+    }
+    return this.prisma.analysisClip.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       take: limit,
@@ -1250,11 +1254,6 @@ export class PerformanceAnalysisService {
         players: { include: { player: { select: { id: true, name: true } } } },
       },
     });
-    let list = clips;
-    if (filters?.playerId) {
-      list = list.filter((c) => c.players.some((p) => p.playerId === filters.playerId));
-    }
-    return list;
   }
 
   async getSessionOpponentRoster(sessionId: string, allowedTenantIds: string[] | null) {
@@ -1758,7 +1757,6 @@ export class PerformanceAnalysisService {
       where: { analysisSessionId: session.id, tenantId: session.tenantId },
       include: { tagDefinition: true, player: { select: { name: true } } },
       orderBy: { startMs: 'asc' },
-      take: 2000,
     });
     const clips = await this.prisma.analysisClip.findMany({
       where: { analysisSessionId: session.id },
@@ -1789,76 +1787,104 @@ export class PerformanceAnalysisService {
 
   async exportSessionPdf(sessionId: string, allowedTenantIds: string[] | null) {
     const session = await this.access.loadSession(sessionId, allowedTenantIds);
-    const events = await this.prisma.analysisEvent.findMany({
-      where: { analysisSessionId: session.id, tenantId: session.tenantId },
-      include: { tagDefinition: true, player: { select: { name: true } } },
-      orderBy: { startMs: 'asc' },
-      take: 80,
-    });
+    const where = { analysisSessionId: session.id, tenantId: session.tenantId };
+    const [events, totalEvents, tenant, stored] = await Promise.all([
+      this.prisma.analysisEvent.findMany({
+        where,
+        include: { tagDefinition: true, player: { select: { name: true } } },
+        orderBy: { startMs: 'asc' },
+      }),
+      this.prisma.analysisEvent.count({ where }),
+      this.prisma.tenant.findUnique({
+        where: { id: session.tenantId },
+        select: { name: true },
+      }),
+      this.prisma.analysisSession.findUnique({
+        where: { id: session.id },
+        select: { studioReport: true },
+      }),
+    ]);
+    const report = stored?.studioReport as {
+      title?: string;
+      charts?: Array<{ title?: string; type?: string; tagId?: string; playerId?: string; period?: string; outcome?: string; label?: string }>;
+      spatial?: { shotTag?: string; crossTag?: string; passTag?: string };
+    } | null;
     const { PDFDocument, StandardFonts } = await import('pdf-lib');
     const pdf = await PDFDocument.create();
-    const page = pdf.addPage([595, 842]);
     const font = await pdf.embedFont(StandardFonts.Helvetica);
     const plain = (value: string) =>
       value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '').slice(0, 90);
-    page.drawText(plain(`Analise ${session.title}`), { x: 40, y: 800, size: 16, font });
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: session.tenantId },
-      select: { name: true },
+    let page = pdf.addPage([595, 842]);
+    let y = 800;
+    const nextLine = (text: string, size = 10, gap = 14) => {
+      if (y < 48) {
+        page = pdf.addPage([595, 842]);
+        y = 800;
+      }
+      page.drawText(plain(text), { x: 40, y, size, font });
+      y -= gap;
+    };
+    const drawBar = (label: string, total: number, max: number) => {
+      if (y < 48) {
+        page = pdf.addPage([595, 842]);
+        y = 800;
+      }
+      page.drawText(plain(label), { x: 40, y, size: 8, font });
+      const width = Math.max(4, Math.round((total / Math.max(max, 1)) * 220));
+      page.drawRectangle({ x: 200, y: y - 2, width, height: 8 });
+      page.drawText(String(total), { x: 430, y, size: 8, font });
+      y -= 16;
+    };
+    nextLine(report?.title?.trim() || `Analise ${session.title}`, 16, 18);
+    nextLine(tenant?.name ?? 'CUP360', 11, 14);
+    nextLine(`Total de eventos: ${totalEvents}`, 11, 14);
+    const filterBits = [
+      report?.spatial?.shotTag ? `finalizacao ${report.spatial.shotTag}` : '',
+      report?.spatial?.crossTag ? `cruzamento ${report.spatial.crossTag}` : '',
+      report?.spatial?.passTag ? `passe ${report.spatial.passTag}` : '',
+    ].filter(Boolean);
+    if (filterBits.length) nextLine(`Filtros salvos: ${filterBits.join(' | ')}`, 9, 14);
+    const listed = Math.min(events.length, 16);
+    if (listed < totalEvents) {
+      nextLine(`Lista resumida: ${listed} de ${totalEvents} eventos.`, 9, 14);
+    }
+    events.slice(0, listed).forEach((event) => {
+      nextLine(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''} ${event.eventQualifier ?? ''}`, 9, 12);
     });
-    const stored = await this.prisma.analysisSession.findUnique({
-      where: { id: session.id },
-      select: { studioReport: true },
-    });
-    const report = stored?.studioReport as { title?: string; charts?: Array<{ title?: string; type?: string }> } | null;
-    page.drawText(plain(tenant?.name ?? 'CUP360'), { x: 40, y: 784, size: 11, font });
-    page.drawText(`Eventos: ${events.length}`, { x: 220, y: 784, size: 11, font });
-    events.slice(0, 16).forEach((event, index) => {
-      const line = plain(`${event.tagDefinition?.label ?? 'tag'} ${event.player?.name ?? ''} ${event.outcome ?? ''} ${event.eventQualifier ?? ''}`);
-      page.drawText(line, { x: 40, y: 760 - index * 14, size: 9, font });
-    });
+    y -= 8;
     const configured = report?.charts ?? [];
-    if (configured.length) {
-      configured.slice(0, 6).forEach((chart, index) => {
-        page.drawText(plain(`${chart.type ?? 'bar'}: ${chart.title ?? 'Grafico'}`), {
-          x: 40,
-          y: 480 - index * 16,
-          size: 10,
-          font,
-        });
-      });
-    } else {
-      const counts = new Map<string, number>();
+    const charts = configured.length
+      ? configured
+      : [{ title: 'Acoes', type: 'bar' }];
+    for (const chart of charts.slice(0, 6)) {
+      nextLine(`${chart.type ?? 'bar'}: ${chart.title ?? 'Grafico'}`, 11, 16);
+      const rows = new Map<string, number>();
       for (const event of events) {
-        const label = event.tagDefinition?.label ?? 'tag';
-        counts.set(label, (counts.get(label) ?? 0) + 1);
+        if (chart.tagId && event.tagDefinitionId !== chart.tagId) continue;
+        if (chart.playerId && event.playerId !== chart.playerId) continue;
+        if (chart.period && event.matchPeriod !== chart.period) continue;
+        if (chart.outcome && event.outcome !== chart.outcome) continue;
+        if (chart.label && !(event.eventQualifier ?? '').includes(chart.label)) continue;
+        const name = chart.type === 'players'
+          ? event.player?.name || 'Coletivo'
+          : chart.type === 'time'
+            ? `${Math.floor(event.startMs / 60000)} min`
+            : event.tagDefinition?.label ?? 'tag';
+        rows.set(name, (rows.get(name) ?? 0) + 1);
       }
-      let barY = 480;
-      for (const [label, total] of [...counts.entries()].slice(0, 8)) {
-        page.drawText(plain(label), { x: 40, y: barY, size: 8, font });
-        page.drawRectangle({ x: 180, y: barY - 2, width: Math.min(300, total * 18), height: 8 });
-        barY -= 16;
-      }
+      const drawn = [...rows.entries()].slice(0, 8);
+      const max = Math.max(...drawn.map(([, total]) => total), 1);
+      if (!drawn.length) nextLine('Sem eventos neste grafico.', 8, 14);
+      for (const [label, total] of drawn) drawBar(label, total, max);
+      y -= 6;
     }
     const zones = new Map<string, number>();
     for (const event of events) {
       if (!event.fieldZoneKey) continue;
       zones.set(event.fieldZoneKey, (zones.get(event.fieldZoneKey) ?? 0) + 1);
     }
-    let zoneIndex = 0;
-    for (const [zone, total] of zones) {
-      const col = zoneIndex % 3;
-      const row = Math.floor(zoneIndex / 3);
-      page.drawRectangle({
-        x: 40 + col * 70,
-        y: 180 - row * 28,
-        width: 60,
-        height: 22,
-        opacity: Math.min(0.85, 0.15 + total * 0.1),
-      });
-      page.drawText(plain(`${zone} ${total}`), { x: 44 + col * 70, y: 186 - row * 28, size: 7, font });
-      zoneIndex += 1;
-    }
+    if (zones.size) nextLine('Mapa por zona', 11, 16);
+    for (const [zone, total] of zones) nextLine(`${zone}: ${total}`, 8, 12);
     return Buffer.from(await pdf.save());
   }
 

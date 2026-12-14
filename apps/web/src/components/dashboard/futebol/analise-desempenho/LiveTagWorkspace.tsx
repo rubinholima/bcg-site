@@ -215,6 +215,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     previous: () => undefined,
     next: () => undefined,
   });
+  const openedClipIdRef = useRef<string | null>(null);
   const lastPlayerRef = useRef("");
 
   const reloadEvents = useCallback(async () => {
@@ -584,6 +585,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         queueIndexRef.current = i;
         setClipMessage("");
         setSelectedEventId(eventId);
+        openedClipIdRef.current = clipId ?? null;
         setClipDraft({
           eventId,
           videoSourceId: source.id,
@@ -721,9 +723,10 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
       return;
     }
     try {
-      let clipId = clipDraft.clipId;
+      let clipId = clipDraft.clipId || openedClipIdRef.current || undefined;
       if (clipId) {
         await api.patch(`/performance-analysis/clips/${clipId}`, edited);
+        openedClipIdRef.current = clipId;
       } else {
         const created = await api.post<{ id: string }>(`/performance-analysis/sessions/${sessionId}/clips`, {
           videoSourceId: activeVideo.id,
@@ -734,6 +737,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           eventIds: clipDraft.eventId ? [clipDraft.eventId] : [],
         });
         clipId = created.data.id;
+        openedClipIdRef.current = clipId;
       }
       setClipDraft((current) => current === clipDraft ? { ...current, clipId } : current);
       await reloadEvents();
@@ -1384,7 +1388,10 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 </div>
                 <div className="flex gap-1">
                   <Button type="button" size="sm" onClick={() => void saveClipDraft()}>Salvar clipe</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => { setClipDraft(null); clearPlayback(); }}>Cancelar</Button>
+                  {clipDraft.clipId || openedClipIdRef.current ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => { openedClipIdRef.current = null; setClipDraft({ ...clipDraft, clipId: undefined }); }}>Novo clipe</Button>
+                  ) : null}
+                  <Button type="button" size="sm" variant="outline" onClick={() => { openedClipIdRef.current = null; setClipDraft(null); clearPlayback(); }}>Cancelar</Button>
                 </div>
               </div>
             ) : null}

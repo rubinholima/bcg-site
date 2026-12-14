@@ -23,7 +23,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export default function AnaliseDesempenhoOverviewPage() {
-  const { tenantId, qs } = useAnaliseDesempenhoQuery();
+  const { tenantId, category, qs } = useAnaliseDesempenhoQuery();
   const [sessions, setSessions] = useState<AnalysisSessionListItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -33,12 +33,14 @@ export default function AnaliseDesempenhoOverviewPage() {
       return;
     }
     setLoading(true);
+    const params = new URLSearchParams({ tenantId, limit: "20" });
+    if (category) params.set("category", category);
     api
-      .get<AnalysisSessionListItem[]>(`/performance-analysis/sessions?tenantId=${tenantId}&limit=20`)
+      .get<AnalysisSessionListItem[]>(`/performance-analysis/sessions?${params}`)
       .then(({ data }) => setSessions(Array.isArray(data) ? data : []))
       .catch(() => setSessions([]))
       .finally(() => setLoading(false));
-  }, [tenantId]);
+  }, [tenantId, category]);
 
   const totalEvents = sessions.reduce((acc, s) => acc + s.eventCount, 0);
   const suffix = qs ? `?${qs}` : "";

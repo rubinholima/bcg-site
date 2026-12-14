@@ -23,7 +23,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export default function AnaliseDesempenhoSessoesPage() {
-  const { tenantId, qs } = useAnaliseDesempenhoQuery();
+  const { tenantId, category, qs } = useAnaliseDesempenhoQuery();
   const searchParams = useSearchParams();
   const statusFilter = searchParams.get("status");
   const hub = searchParams.get("hub");
@@ -35,21 +35,20 @@ export default function AnaliseDesempenhoSessoesPage() {
     if (!tenantId) return;
     setLoading(true);
     const params = new URLSearchParams({ tenantId, limit: "80" });
-    if (statusFilter?.trim()) params.set("status", statusFilter.trim());
+    if (category) params.set("category", category);
+    if (statusFilter === "review") {
+      params.set("status", "review,completed");
+      params.set("kind", "MATCH");
+    } else if (statusFilter?.trim()) {
+      params.set("status", statusFilter.trim());
+    }
+    if (hub === "nossa") params.set("kind", "MATCH,TRAINING");
     api
       .get<AnalysisSessionListItem[]>(`/performance-analysis/sessions?${params}`)
-      .then(({ data }) => {
-        let list = Array.isArray(data) ? data : [];
-        if (statusFilter === "review") {
-          list = list.filter((s) => s.kind === "MATCH" && (s.status === "review" || s.status === "completed"));
-        } else if (hub === "nossa") {
-          list = list.filter((s) => s.kind === "MATCH" || s.kind === "TRAINING");
-        }
-        setSessions(list);
-      })
+      .then(({ data }) => setSessions(Array.isArray(data) ? data : []))
       .catch(() => setSessions([]))
       .finally(() => setLoading(false));
-  }, [tenantId, statusFilter, hub]);
+  }, [tenantId, category, statusFilter, hub]);
 
   return (
     <AnaliseDesempenhoShell title="Sessões de análise">

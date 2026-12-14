@@ -98,6 +98,9 @@ export function CollectiveAnalysisView({ sessionId }: Props) {
           { value: "destaque", label: "Destaque" },
         ]}
       />
+      {events.length > 80 ? (
+        <p className="text-xs text-muted-foreground">Lista resumida: 80 de {events.length} eventos. Os totais acima usam a sessão inteira.</p>
+      ) : null}
       <ul className="max-h-64 overflow-y-auto rounded border border-border divide-y divide-border text-sm">
         {events.slice(0, 80).map((ev) => (
           <li key={ev.id} className="flex flex-wrap items-center gap-2 px-3 py-2">

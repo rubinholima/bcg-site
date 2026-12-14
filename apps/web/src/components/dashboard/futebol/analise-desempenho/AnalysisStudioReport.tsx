@@ -52,6 +52,35 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
   const zones = heatmapCounts(events);
 
   useEffect(() => {
+    void api.get<{ session?: { studioReport?: { title?: string; charts?: ChartConfig[]; spatial?: { shotTag?: string; crossTag?: string; passTag?: string } } | null } }>(
+      `/performance-analysis/sessions/${sessionId}`,
+    ).then((res) => {
+      const saved = res.data?.session?.studioReport;
+      if (!saved || typeof saved !== "object") return;
+      if (typeof saved.title === "string") setTitle(saved.title);
+      if (Array.isArray(saved.charts)) {
+        setCharts(saved.charts.flatMap((chart, index) => {
+          if (!chart || typeof chart !== "object" || typeof chart.type !== "string") return [];
+          const type = chart.type as ChartConfig["type"];
+          if (!["bar", "pie", "donut", "table", "time", "players"].includes(type)) return [];
+          return [{
+            id: chart.id || `${type}-${index + 1}`,
+            title: chart.title || "Gráfico",
+            type,
+            tagId: chart.tagId,
+            playerId: chart.playerId,
+            period: chart.period,
+            outcome: chart.outcome,
+            label: chart.label,
+          }];
+        }));
+      }
+      if (saved.spatial) {
+        setShotTag(saved.spatial.shotTag ?? "");
+        setCrossTag(saved.spatial.crossTag ?? "");
+        setPassTag(saved.spatial.passTag ?? "");
+      }
+    }).catch(() => undefined);
     void api.get<TemplateRow[]>(`/performance-analysis/codeboard-templates?tenantId=${tenantId}`).then((res) => setTemplates(res.data ?? [])).catch(() => setTemplates([]));
     void api.get<CollectionRow[]>(`/performance-analysis/sessions/${sessionId}/collections`).then((res) => setCollections(res.data ?? [])).catch(() => setCollections([]));
     void api.get<{ name?: string; logoUrl?: string | null }>(`/tenants/${tenantId}`).then((res) => {
@@ -240,8 +269,14 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
             title,
             analyst: "Analista da sessão",
             date: new Date().toISOString().slice(0, 10),
-            filters: "Filtros ativos da estação",
+            filters: [
+              shotTag ? "Finalização selecionada" : "",
+              crossTag ? "Cruzamento selecionado" : "",
+              passTag ? "Passe selecionado" : "",
+              ...charts.filter((chart) => chart.tagId).map((chart) => chart.title),
+            ].filter(Boolean).join(" · ") || "Sem filtro adicional",
             observations: "",
+            eventNote: `Total de eventos: ${team.total}`,
             charts: charts.map((chart) => ({ title: chart.title, type: chart.type, rows: chartRows(events, chart) })),
             zones: Object.entries(zones).map(([zone, total]) => ({ zone, total })),
           }),

@@ -53,6 +53,63 @@ export class PerformanceAnalysisWorkflowsService {
     }
   }
 
+  async listMatchReportsForAnalysis(
+    tenantId: string,
+    allowedTenantIds: string[] | null,
+    filters: { category?: string; limit?: number },
+  ) {
+    this.access.assertTenant(allowedTenantIds, tenantId);
+    const limit = Math.min(filters.limit ?? 80, 100);
+    const rows = await this.prisma.fmfMatchReport.findMany({
+      where: {
+        tenantId,
+        ...(filters.category?.trim() ? { category: filters.category.trim() } : {}),
+      },
+      orderBy: { matchDate: 'desc' },
+      take: limit,
+      select: {
+        id: true,
+        category: true,
+        matchDate: true,
+        homeTeam: true,
+        awayTeam: true,
+        homeScore: true,
+        awayScore: true,
+      },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      category: row.category,
+      matchDate: row.matchDate.toISOString(),
+      homeTeam: row.homeTeam,
+      awayTeam: row.awayTeam,
+      label: `${row.homeTeam} x ${row.awayTeam}`,
+    }));
+  }
+
+  async listAuthorizedStaffForAnalysis(
+    tenantId: string,
+    allowedTenantIds: string[] | null,
+    filters: { category?: string },
+  ) {
+    this.access.assertTenant(allowedTenantIds, tenantId);
+    const roles = ['analista_desempenho', 'scout', 'tecnico', 'auxiliar_tecnico', 'treinador_goleiros', 'preparador_fisico', 'fisiologista'];
+    const rows = await this.prisma.technicalStaff.findMany({
+      where: { tenantId, role: { in: roles } },
+      orderBy: { name: 'asc' },
+      take: 200,
+      select: { id: true, name: true, role: true, categories: true },
+    });
+    const category = filters.category?.trim();
+    return rows
+      .filter((row) => {
+        if (!category) return true;
+        if (row.categories == null) return true;
+        return Array.isArray(row.categories) && row.categories.some((item) => String(item) === category);
+      })
+      .map((row) => ({ id: row.id, name: row.name, role: row.role }));
+  }
+
   async listTrainingForAnalysis(
     tenantId: string,
     allowedTenantIds: string[] | null,
@@ -1169,8 +1226,18 @@ export class PerformanceAnalysisWorkflowsService {
   ) {
     this.access.assertTenant(allowedTenantIds, tenantId);
     const where: Record<string, unknown> = { tenantId };
-    if (filters.kind?.trim()) where.kind = filters.kind.trim().toUpperCase();
-    if (filters.status?.trim()) where.status = filters.status.trim();
+    const kinds = (filters.kind ?? '')
+      .split(',')
+      .map((item) => item.trim().toUpperCase())
+      .filter(Boolean);
+    if (kinds.length > 1) where.kind = { in: kinds };
+    else if (kinds.length === 1) where.kind = kinds[0];
+    const statuses = (filters.status ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (statuses.length > 1) where.status = { in: statuses };
+    else if (statuses.length === 1) where.status = statuses[0];
     if (filters.category?.trim()) where.category = filters.category.trim();
     if (filters.season != null && Number.isFinite(filters.season)) where.season = filters.season;
     if (filters.opponentProfileId?.trim()) where.opponentProfileId = filters.opponentProfileId.trim();

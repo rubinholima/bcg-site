@@ -84,20 +84,25 @@ export function freezeReview(eventMs: number) {
   return { seekMs: Math.max(0, eventMs), paused: true, showDrawing: true };
 }
 
+function escapeReportText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export function chartMarkup(type: string, rows: Array<{ name: string; total: number }>): string {
-  if (type === "pie" || type === "donut") {
-    const total = rows.reduce((sum, row) => sum + row.total, 0) || 1;
-    let angle = 0;
-    const slices = rows.map((row) => {
-      const sweep = (row.total / total) * 360;
-      const start = angle;
-      angle += sweep;
-      return `${row.name} ${Math.round(sweep)}° desde ${Math.round(start)}°`;
-    });
-    return `<div data-chart="${type}">${slices.join("<br/>")}</div>`;
-  }
-  const bars = rows.map((row) => `<div data-chart="bar">${row.name}: ${row.total}</div>`);
-  return bars.join("");
+  const drawn = rows.slice(0, 8);
+  const max = Math.max(...drawn.map((row) => row.total), 1);
+  const bars = drawn.map((row, index) => {
+    const width = Math.max(4, Math.round((row.total / max) * 280));
+    const y = 8 + index * 28;
+    return `<rect x="150" y="${y}" width="${width}" height="16" fill="#5b21b6"></rect><text x="4" y="${y + 13}" font-size="11" fill="#111827">${escapeReportText(row.name)} (${row.total})</text>`;
+  });
+  const height = Math.max(36, 16 + drawn.length * 28);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 ${height}" role="img" aria-label="${escapeReportText(type)}" style="width:100%;height:auto">${bars.join("")}</svg>`;
+  return `<div data-chart="${escapeReportText(type)}">${svg}</div>`;
 }
 
 export function analysisReportHtml(input: {
@@ -109,8 +114,10 @@ export function analysisReportHtml(input: {
   observations: string;
   charts: Array<{ title: string; type: string; rows: Array<{ name: string; total: number }> }>;
   zones: Array<{ zone: string; total: number }>;
+  eventNote?: string;
 }): string {
-  const charts = input.charts.map((chart) => `<section><h3>${chart.title}</h3>${chartMarkup(chart.type, chart.rows)}</section>`).join("");
-  const zones = input.zones.map((zone) => `<td>${zone.zone}: ${zone.total}</td>`).join("");
-  return `<header>${input.clubName}</header><h1>${input.title}</h1><p>${input.analyst} · ${input.date}</p><p>${input.filters}</p><p>${input.observations}</p>${charts}<table><tr>${zones}</tr></table>`;
+  const charts = input.charts.map((chart) => `<section><h3>${escapeReportText(chart.title)}</h3>${chartMarkup(chart.type, chart.rows)}</section>`).join("");
+  const zones = input.zones.map((zone) => `<td>${escapeReportText(zone.zone)}: ${zone.total}</td>`).join("");
+  const note = input.eventNote ? `<p>${escapeReportText(input.eventNote)}</p>` : "";
+  return `<header>${escapeReportText(input.clubName)}</header><h1>${escapeReportText(input.title)}</h1><p>${escapeReportText(input.analyst)} · ${escapeReportText(input.date)}</p><p>${escapeReportText(input.filters)}</p><p>${escapeReportText(input.observations)}</p>${note}${charts}<table><tr>${zones}</tr></table>`;
 }

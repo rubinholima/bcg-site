@@ -11,6 +11,10 @@ const ITEMS = [
   { href: "/adversarios", label: "Adversário" },
   { href: "/sessoes?status=review", label: "Pós-jogo" },
   { href: "/materiais", label: "Clipes e materiais" },
+  { href: "/treinos", label: "Treinos" },
+  { href: "/pre-jogo", label: "Pré-jogo" },
+  { href: "/campeonato", label: "Campeonato" },
+  { href: "/tags", label: "Tags" },
 ] as const;
 
 export function AnaliseDesempenhoHubNav() {

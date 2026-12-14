@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { DashboardFilterBar, FilterBarField } from "@/components/dashboard/cup360/DashboardFilterBar";
 import { NativeSelectField } from "@/components/ui/native-select";
@@ -17,6 +17,7 @@ export const ANALISE_DESEMPENHO_BASE = "/dashboard/futebol/analise-desempenho";
 
 export function AnaliseDesempenhoFilters() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const [tenants, setTenants] = useState<Tenant[]>([]);
 
@@ -34,15 +35,20 @@ export function AnaliseDesempenhoFilters() {
 
   const push = useCallback(
     (updates: { tenantId?: string; category?: string }) => {
-      const t = updates.tenantId !== undefined ? updates.tenantId : tenantId;
-      const c = updates.category !== undefined ? updates.category : category;
-      const params = new URLSearchParams();
-      if (t) params.set("tenantId", t);
-      if (c) params.set("category", c);
+      const params = new URLSearchParams(searchParams.toString());
+      if (updates.tenantId !== undefined) {
+        if (updates.tenantId) params.set("tenantId", updates.tenantId);
+        else params.delete("tenantId");
+        params.delete("category");
+      }
+      if (updates.category !== undefined) {
+        if (updates.category) params.set("category", updates.category);
+        else params.delete("category");
+      }
       const qs = params.toString();
-      router.push(qs ? `${ANALISE_DESEMPENHO_BASE}?${qs}` : ANALISE_DESEMPENHO_BASE);
+      router.push(qs ? `${pathname}?${qs}` : pathname);
     },
-    [router, tenantId, category],
+    [pathname, router, searchParams],
   );
 
   return (

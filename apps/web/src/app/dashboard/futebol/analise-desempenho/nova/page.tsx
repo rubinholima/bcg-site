@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,14 @@ import {
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { api } from "@/lib/api";
 import type { AnalysisSessionKind } from "@/lib/performance-analysis-types";
-import type { FutebolGameListItem, FutebolGamesListResponse } from "@/lib/futebol-jogos.types";
-import type { CoachTrainingSession } from "@/lib/treinadores-types";
+
+type MatchOption = { id: string; label: string; matchDate: string };
+type TrainingOption = { trainingSessionId: string; sessionDate: string; objectives: string | null };
+
+function lookupDenied(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : "";
+  return /403|401|acesso negado|não autenticado|forbidden/i.test(message);
+}
 
 export default function NovaAnaliseDesempenhoPage() {
   const router = useRouter();
@@ -26,8 +32,11 @@ export default function NovaAnaliseDesempenhoPage() {
   const [sessionCategory, setSessionCategory] = useState(category);
   const [fmfMatchReportId, setFmfMatchReportId] = useState("");
   const [trainingSessionId, setTrainingSessionId] = useState("");
-  const [games, setGames] = useState<FutebolGameListItem[]>([]);
-  const [trainings, setTrainings] = useState<CoachTrainingSession[]>([]);
+  const [games, setGames] = useState<MatchOption[]>([]);
+  const [trainings, setTrainings] = useState<TrainingOption[]>([]);
+  const [lookupNotice, setLookupNotice] = useState("");
+  const createdSessionId = useRef<string | null>(null);
+  const creatingRef = useRef(false);
   const [videoTitle, setVideoTitle] = useState("Transmissão");
   const [videoType, setVideoType] = useState("YOUTUBE");
   const [externalUrl, setExternalUrl] = useState("");
@@ -45,18 +54,32 @@ export default function NovaAnaliseDesempenhoPage() {
     if (!tenantId) return;
     const params = new URLSearchParams({ tenantId });
     if (category) params.set("category", category);
-    api
-      .get<FutebolGamesListResponse>(`/futebol-jogos?${params}&status=completed`)
-      .then(({ data }) => setGames(data?.games ?? []))
-      .catch(() => setGames([]));
-    api
-      .get<CoachTrainingSession[]>(`/futebol-treinadores/training-sessions?${params}`)
-      .then(({ data }) => setTrainings(Array.isArray(data) ? data : []))
-      .catch(() => setTrainings([]));
-    api
-      .get<Array<{ id: string; opponentName: string }>>(`/performance-analysis/opponent-profiles?tenantId=${tenantId}`)
-      .then(({ data }) => setOpponentProfiles(Array.isArray(data) ? data : []))
-      .catch(() => setOpponentProfiles([]));
+    const denied: string[] = [];
+    const failed: string[] = [];
+    const mark = (label: string, err: unknown) => {
+      if (lookupDenied(err)) denied.push(label);
+      else failed.push(label);
+    };
+    void Promise.all([
+      api.get<MatchOption[]>(`/performance-analysis/match-reports?${params}`)
+        .then(({ data }) => setGames(Array.isArray(data) ? data : []))
+        .catch((err) => { setGames([]); mark("partidas", err); }),
+      api.get<TrainingOption[]>(`/performance-analysis/training-sessions?${params}`)
+        .then(({ data }) => setTrainings(Array.isArray(data) ? data : []))
+        .catch((err) => { setTrainings([]); mark("treinos", err); }),
+      api.get<Array<{ id: string; opponentName: string }>>(`/performance-analysis/opponent-profiles?${params}`)
+        .then(({ data }) => setOpponentProfiles(Array.isArray(data) ? data : []))
+        .catch((err) => { setOpponentProfiles([]); mark("adversários", err); }),
+      api.get<Array<{ id: string; name: string }>>(`/performance-analysis/staff?${params}`)
+        .then(() => undefined)
+        .catch((err) => { mark("comissão", err); }),
+    ]).then(() => {
+      const parts = [
+        denied.length ? `Sem permissão para carregar: ${denied.join(", ")}.` : "",
+        failed.length ? `Não foi possível carregar: ${failed.join(", ")}.` : "",
+      ].filter(Boolean);
+      setLookupNotice(parts.join(" "));
+    });
   }, [tenantId, category]);
 
   async function handleCreate() {
@@ -64,6 +87,8 @@ export default function NovaAnaliseDesempenhoPage() {
       setFeedback({ title: "Campos obrigatórios", message: "Informe o título da análise." });
       return;
     }
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setSaving(true);
     try {
       if (kind === "OPPONENT" && !opponentProfileId) {
@@ -74,18 +99,23 @@ export default function NovaAnaliseDesempenhoPage() {
         setSaving(false);
         return;
       }
-      const { data: session } = await api.post<{ id: string }>("/performance-analysis/sessions", {
-        tenantId,
-        kind: postMatch ? "MATCH" : kind,
-        status: postMatch ? "review" : undefined,
-        title: title.trim(),
-        category: sessionCategory || null,
-        fmfMatchReportId: kind === "MATCH" && fmfMatchReportId ? fmfMatchReportId : null,
-        trainingSessionId: kind === "TRAINING" && trainingSessionId ? trainingSessionId : null,
-        opponentProfileId: kind === "OPPONENT" ? opponentProfileId : null,
-      });
+      let sessionId = createdSessionId.current;
+      if (!sessionId) {
+        const { data: session } = await api.post<{ id: string }>("/performance-analysis/sessions", {
+          tenantId,
+          kind: postMatch ? "MATCH" : kind,
+          status: postMatch ? "review" : undefined,
+          title: title.trim(),
+          category: sessionCategory || null,
+          fmfMatchReportId: kind === "MATCH" && fmfMatchReportId ? fmfMatchReportId : null,
+          trainingSessionId: kind === "TRAINING" && trainingSessionId ? trainingSessionId : null,
+          opponentProfileId: kind === "OPPONENT" ? opponentProfileId : null,
+        });
+        sessionId = session.id;
+        createdSessionId.current = sessionId;
+      }
       if (videoTitle.trim()) {
-        await api.post(`/performance-analysis/sessions/${session.id}/video-sources`, {
+        await api.post(`/performance-analysis/sessions/${sessionId}/video-sources`, {
           sourceType: videoType,
           title: videoTitle.trim(),
           cameraLabel: "Principal",
@@ -97,14 +127,17 @@ export default function NovaAnaliseDesempenhoPage() {
       } else if (postMatch) {
         router.push(`${ANALISE_DESEMPENHO_BASE}/sessoes?status=review${qs ? `&${qs.replace(/^\?/, "")}` : ""}`);
       } else {
-        router.push(`${ANALISE_DESEMPENHO_BASE}/sessoes/${session.id}${qs ? `?${qs}` : ""}`);
+        router.push(`${ANALISE_DESEMPENHO_BASE}/sessoes/${sessionId}${qs ? `?${qs}` : ""}`);
       }
     } catch (err) {
       setFeedback({
-        title: "Erro",
-        message: err instanceof Error ? err.message : "Não foi possível criar a sessão.",
+        title: createdSessionId.current ? "Vídeo não registrado" : "Erro",
+        message: createdSessionId.current
+          ? "A sessão já foi criada. Tente de novo para registrar o vídeo nesta mesma sessão."
+          : err instanceof Error ? err.message : "Não foi possível criar a sessão.",
       });
     } finally {
+      creatingRef.current = false;
       setSaving(false);
     }
   }
@@ -127,20 +160,18 @@ export default function NovaAnaliseDesempenhoPage() {
             value={fmfMatchReportId}
             onChange={(e) => {
               setFmfMatchReportId(e.target.value);
-              const g = games.find((x) => x.fmfMatchReportId === e.target.value);
+              const g = games.find((x) => x.id === e.target.value);
               if (g && !title.trim()) {
-                setTitle(`${g.opponentName} · ${g.matchDate.slice(0, 10)}`);
+                setTitle(`${g.label} · ${g.matchDate.slice(0, 10)}`);
               }
             }}
             placeholder="Vincular partida (opcional)"
             options={[
               { value: "", label: "Sem vínculo" },
-              ...games
-                .filter((g) => g.fmfMatchReportId)
-                .map((g) => ({
-                  value: g.fmfMatchReportId!,
-                  label: `${g.opponentName} — ${g.matchDate.slice(0, 10)}`,
-                })),
+              ...games.map((g) => ({
+                value: g.id,
+                label: `${g.label} — ${g.matchDate.slice(0, 10)}`,
+              })),
             ]}
           />
         ) : null}
@@ -177,8 +208,8 @@ export default function NovaAnaliseDesempenhoPage() {
             options={[
               { value: "", label: "Sem vínculo" },
               ...trainings.map((t) => ({
-                value: t.id,
-                label: `${t.sessionDate?.slice(0, 10) ?? "Treino"} — ${t.objectives?.slice(0, 40) ?? t.id}`,
+                value: t.trainingSessionId,
+                label: `${t.sessionDate?.slice(0, 10) ?? "Treino"} — ${t.objectives?.slice(0, 40) ?? t.trainingSessionId}`,
               })),
             ]}
           />
@@ -225,6 +256,7 @@ export default function NovaAnaliseDesempenhoPage() {
           )}
         </div>
 
+        {lookupNotice ? <p className="text-sm text-amber-200">{lookupNotice}</p> : null}
         <Button type="button" disabled={saving || !tenantId} onClick={() => void handleCreate()}>
           {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           Criar sessão
