@@ -241,8 +241,13 @@ export function consolidatedFilterText(report: ConsolidatedPurchaseReport): stri
 }
 
 function consolidatedTables(report: ConsolidatedPurchaseReport): string {
+  const notices = report.reconciliationNotices?.length
+    ? `<section class="section"><h2>Conciliação pendente</h2><ul>${report.reconciliationNotices
+        .map((notice) => `<li>${esc(notice)}</li>`)
+        .join("")}</ul></section>`
+    : "";
   if (report.currencies.length === 0) {
-    return `<p class="muted">Nenhuma compra concluída no período.</p>`;
+    return `<p class="muted">Nenhuma compra concluída no período.</p>${notices}`;
   }
   return report.currencies
     .map((block) => {
@@ -279,7 +284,7 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
         <p class="grand"><strong>Total geral:</strong> ${esc(moneyLabel(block.grandTotal, block.currency))}</p>
       </section>`;
     })
-    .join("");
+    .join("") + notices;
 }
 
 export function buildConsolidatedPurchasePrintHtml(report: ConsolidatedPurchaseReport): string {

@@ -360,7 +360,8 @@ export function ComprasConsolidadasRelatorioPanel() {
       </DashboardFilterBox>
 
       {report ? (
-        report.currencies.length === 0 ? (
+        <>
+        {report.currencies.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nenhuma compra concluída no período.</p>
         ) : (
           report.currencies.map((block) => (
@@ -416,7 +417,15 @@ export function ComprasConsolidadasRelatorioPanel() {
               </p>
             </div>
           ))
-        )
+        )}
+        {report.reconciliationNotices.length > 0 ? (
+          <ul className="space-y-1 text-sm text-amber-200">
+            {report.reconciliationNotices.map((notice) => (
+              <li key={notice}>{notice}</li>
+            ))}
+          </ul>
+        ) : null}
+        </>
       ) : null}
 
       <PrintPreviewDialog

@@ -11,6 +11,7 @@ import {
   latestPurchaseExecution,
   linesFromPurchaseDocument,
   normalizeDepartmentName,
+  reconcileInventoryReceipts,
   orderIsCompletedPurchase,
   purchaseFullyReceived,
   requisitionPurchaseWasExecuted,
@@ -520,27 +521,50 @@ export class ComprasReportsService {
     const keptOrders = dedupePurchaseOrders(eligible);
 
     const lines: ConsolidatedSourceLine[] = [];
+    const reconciliationNotices: string[] = [];
     const fullyReceivedRefs = new Set<string>();
-    const documentedProducts = new Set<string>();
     const orderRequisitionId = new Map<string, string>();
+    const receiptByRequisition = new Map<
+      string,
+      {
+        requestItems: unknown;
+        coveredRequestIndexes: number[];
+        unresolvedDocument: boolean;
+        documentedProductIds: string[];
+      }
+    >();
     for (const order of eligible) {
       if (order.requisitionId) orderRequisitionId.set(order.id, order.requisitionId);
     }
-    const rememberReceipt = (
+    const rememberPurchase = (
       refs: { orderId?: string | null; requisitionId?: string | null },
       fullyReceived: boolean,
-      docLines: ConsolidatedSourceLine[],
+      requestItems: unknown,
+      coveredRequestIndexes: number[],
+      unresolvedDocument: boolean,
+      documentedProductIds: string[],
     ) => {
       if (!fullyReceived) return;
-      const keys = [
-        refs.orderId ? `order:${refs.orderId}` : null,
-        refs.requisitionId ? `requisition:${refs.requisitionId}` : null,
-      ].filter((key): key is string => !!key);
-      for (const key of keys) fullyReceivedRefs.add(key);
-      for (const line of docLines) {
-        if (!line.productId) continue;
-        for (const key of keys) documentedProducts.add(`${key}|${line.productId}`);
+      if (refs.orderId) fullyReceivedRefs.add(`order:${refs.orderId}`);
+      if (refs.requisitionId) fullyReceivedRefs.add(`requisition:${refs.requisitionId}`);
+      if (!refs.requisitionId) return;
+      const current = receiptByRequisition.get(refs.requisitionId);
+      if (!current) {
+        receiptByRequisition.set(refs.requisitionId, {
+          requestItems,
+          coveredRequestIndexes: [...coveredRequestIndexes],
+          unresolvedDocument,
+          documentedProductIds: [...documentedProductIds],
+        });
+        return;
       }
+      current.coveredRequestIndexes = [
+        ...new Set([...current.coveredRequestIndexes, ...coveredRequestIndexes]),
+      ];
+      current.unresolvedDocument = current.unresolvedDocument || unresolvedDocument;
+      current.documentedProductIds = [
+        ...new Set([...current.documentedProductIds, ...documentedProductIds]),
+      ];
     };
     for (const order of keptOrders) {
       const execution = latestPurchaseExecution(order.requisition?.approvals);
@@ -553,24 +577,31 @@ export class ComprasReportsService {
         requisitionStatus: order.requisition?.status,
       });
       const recordedAmount = execution?.actualAmount ?? order.totalAmount ?? null;
-      const docLines = linesFromPurchaseDocument({
+      const requestItems = order.requisition?.items ?? null;
+      const documentItems = order.items ?? quote?.items ?? requestItems;
+      const document = linesFromPurchaseDocument({
         sourceId: order.id,
         departmentName: order.requisition?.departmentName ?? null,
         currency: order.requisition?.currency ?? null,
-        items: order.items ?? quote?.items ?? order.requisition?.items,
+        items: documentItems,
         orderTotal: recordedAmount,
         pricingBreakdown: recordedAmount == null ? null : quote?.pricingBreakdown ?? null,
         receiptMetadata: order.requisition?.receipt?.metadata ?? null,
         purchasedAt,
         applyPartialReceipt: !fullyReceived,
         recordedTotalOnly: true,
+        requestItems,
+        documentIsRequest: documentItems != null && documentItems === requestItems,
       });
-      rememberReceipt(
+      rememberPurchase(
         { orderId: order.id, requisitionId: order.requisitionId },
         fullyReceived,
-        docLines,
+        requestItems,
+        document.coveredRequestIndexes,
+        document.unresolvedDocument,
+        document.lines.flatMap((line) => (line.productId ? [line.productId] : [])),
       );
-      lines.push(...docLines);
+      lines.push(...document.lines);
     }
 
     const looseRequisitions = await this.prisma.purchaseRequisition.findMany({
@@ -604,20 +635,30 @@ export class ComprasReportsService {
       const quote = requisition.selectedQuote;
       const fullyReceived = purchaseFullyReceived({ requisitionStatus: requisition.status });
       const recordedAmount = execution?.actualAmount ?? null;
-      const docLines = linesFromPurchaseDocument({
+      const documentItems = quote?.items ?? requisition.items;
+      const document = linesFromPurchaseDocument({
         sourceId: requisition.id,
         departmentName: requisition.departmentName,
         currency: requisition.currency,
-        items: quote?.items ?? requisition.items,
+        items: documentItems,
         orderTotal: recordedAmount,
         pricingBreakdown: null,
         receiptMetadata: requisition.receipt?.metadata ?? null,
         purchasedAt,
         applyPartialReceipt: !fullyReceived,
         recordedTotalOnly: true,
+        requestItems: requisition.items,
+        documentIsRequest: documentItems === requisition.items,
       });
-      rememberReceipt({ requisitionId: requisition.id }, fullyReceived, docLines);
-      lines.push(...docLines);
+      rememberPurchase(
+        { requisitionId: requisition.id },
+        fullyReceived,
+        requisition.items,
+        document.coveredRequestIndexes,
+        document.unresolvedDocument,
+        document.lines.flatMap((line) => (line.productId ? [line.productId] : [])),
+      );
+      lines.push(...document.lines);
     }
 
     const movements = await this.prisma.stockMovement.findMany({
@@ -635,35 +676,8 @@ export class ComprasReportsService {
       },
     });
 
-    for (const movement of movements) {
-      const covered =
-        (movement.referenceType === 'requisition' &&
-          !!movement.referenceId &&
-          coveredRequisitionIds.has(movement.referenceId)) ||
-        (movement.referenceType === 'order' &&
-          !!movement.referenceId &&
-          coveredOrderIds.has(movement.referenceId));
-      if (covered && movement.quantity > 0) {
-        const keys = [
-          movement.referenceType === 'requisition' && movement.referenceId
-            ? `requisition:${movement.referenceId}`
-            : null,
-          movement.referenceType === 'order' && movement.referenceId
-            ? `order:${movement.referenceId}`
-            : null,
-          movement.referenceType === 'order' && movement.referenceId
-            ? orderRequisitionId.get(movement.referenceId)
-            : null,
-        ]
-          .filter((key): key is string => !!key)
-          .map((key) => (key.startsWith('order:') || key.startsWith('requisition:') ? key : `requisition:${key}`));
-        const fullyReceived = keys.some((key) => fullyReceivedRefs.has(key));
-        const alreadyDocumented = keys.some((key) =>
-          documentedProducts.has(`${key}|${movement.productId}`),
-        );
-        if (!fullyReceived || alreadyDocumented) continue;
-        for (const key of keys) documentedProducts.add(`${key}|${movement.productId}`);
-      }
+    const pendingReceipts: typeof movements = [];
+    const pushMovement = (movement: (typeof movements)[number]) => {
       const unitPrice = decimalToNumber(movement.unitPrice);
       lines.push({
         productId: movement.productId,
@@ -677,6 +691,72 @@ export class ComprasReportsService {
         categoryLabel: INVENTORY_KIND_LABELS[movement.product.inventoryKind] ?? movement.product.inventoryKind,
         purchasedAt: movement.createdAt,
       });
+    };
+    for (const movement of movements) {
+      const requisitionId =
+        movement.referenceType === 'requisition' && movement.referenceId
+          ? movement.referenceId
+          : movement.referenceType === 'order' && movement.referenceId
+            ? orderRequisitionId.get(movement.referenceId) ?? null
+            : null;
+      const covered =
+        (movement.referenceType === 'requisition' &&
+          !!movement.referenceId &&
+          coveredRequisitionIds.has(movement.referenceId)) ||
+        (movement.referenceType === 'order' &&
+          !!movement.referenceId &&
+          coveredOrderIds.has(movement.referenceId));
+      if (covered && movement.quantity > 0) {
+        const keys = [
+          requisitionId ? `requisition:${requisitionId}` : null,
+          movement.referenceType === 'order' && movement.referenceId
+            ? `order:${movement.referenceId}`
+            : null,
+        ].filter((key): key is string => !!key);
+        const fullyReceived = keys.some((key) => fullyReceivedRefs.has(key));
+        if (!fullyReceived || !requisitionId || !receiptByRequisition.has(requisitionId)) continue;
+        pendingReceipts.push(movement);
+        continue;
+      }
+      pushMovement(movement);
+    }
+    const pendingByRequisition = new Map<string, typeof movements>();
+    for (const movement of pendingReceipts) {
+      const requisitionId =
+        movement.referenceType === 'requisition'
+          ? movement.referenceId
+          : movement.referenceId
+            ? orderRequisitionId.get(movement.referenceId) ?? null
+            : null;
+      if (!requisitionId) continue;
+      const group = pendingByRequisition.get(requisitionId) ?? [];
+      group.push(movement);
+      pendingByRequisition.set(requisitionId, group);
+    }
+    for (const [requisitionId, group] of pendingByRequisition) {
+      const context = receiptByRequisition.get(requisitionId);
+      if (!context) continue;
+      const ordered = [...group].sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+      );
+      const decision = reconcileInventoryReceipts({
+        requestItems: context.requestItems,
+        coveredRequestIndexes: context.coveredRequestIndexes,
+        unresolvedDocument: context.unresolvedDocument,
+        documentedProductIds: context.documentedProductIds,
+        movements: ordered.map((movement) => ({
+          productId: movement.productId,
+          quantity: movement.quantity,
+        })),
+      });
+      ordered.forEach((movement, index) => {
+        if (decision.include[index]) pushMovement(movement);
+      });
+      if (decision.unresolved) {
+        reconciliationNotices.push(
+          `Requisição ${requisitionId}: o documento da compra e o recebimento de estoque não têm um vínculo inequívoco por item. Quantidade e valor do documento foram mantidos uma vez; o recebimento ambíguo não entrou de novo no total.`,
+        );
+      }
     }
 
     const productIds = [...new Set(lines.map((line) => line.productId).filter((id): id is string => !!id))];
@@ -740,6 +820,7 @@ export class ComprasReportsService {
         categoryLabel,
       },
       currencies: consolidatePurchaseLines(filtered),
+      reconciliationNotices,
     };
   }
 }

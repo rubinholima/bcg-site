@@ -41,6 +41,9 @@ export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseRep
     rows.push(["Total geral", "", "", "", "", "", block.grandTotal ?? "—", block.currency]);
     rows.push([]);
   }
+  for (const notice of report.reconciliationNotices ?? []) {
+    rows.push([notice]);
+  }
   const sheet = XLSX.utils.aoa_to_sheet(rows);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "Compras consolidadas");

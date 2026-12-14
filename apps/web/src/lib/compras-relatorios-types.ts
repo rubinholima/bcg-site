@@ -99,6 +99,7 @@ export type ConsolidatedPurchaseReport = {
     inventoryKind: string | null;
     categoryLabel: string | null;
   };
+  reconciliationNotices: string[];
   currencies: Array<{
     currency: string;
     grandTotal: number | null;

@@ -71,11 +71,22 @@ export type ConsolidatedCurrencyBlock = {
 
 type RawPurchaseItem = {
   productId?: string;
+  lineId?: string;
   description?: string;
   quantity?: number;
   unit?: string;
   unitPrice?: number;
   estimatedUnitPrice?: number;
+};
+
+export type InventoryReceiptMovement = {
+  productId: string;
+  quantity: number;
+};
+
+export type InventoryReceiptDecision = {
+  include: boolean[];
+  unresolved: boolean;
 };
 
 function roundMoney(value: number): number {
@@ -330,6 +341,29 @@ function asBreakdown(raw: unknown): QuotePricingBreakdown | null {
   };
 }
 
+type RequestLineRef = {
+  index: number;
+  productId: string | null;
+  quantity: number;
+};
+
+function readRequestLines(raw: unknown): RequestLineRef[] {
+  return parseItems(raw).map((item, index) => ({
+    index,
+    productId: item.productId?.trim() || null,
+    quantity: asNumber(item.quantity) ?? 0,
+  }));
+}
+
+function canonicalRequestLineIndex(lineId: string | undefined, requestCount: number): number | null {
+  const text = lineId?.trim() ?? '';
+  if (!/^\d+$/.test(text)) return null;
+  const index = Number(text);
+  if (!Number.isSafeInteger(index) || String(index) !== text) return null;
+  if (index < 0 || index >= requestCount) return null;
+  return index;
+}
+
 export function linesFromPurchaseDocument(input: {
   sourceId: string;
   departmentName: string | null;
@@ -343,7 +377,10 @@ export function linesFromPurchaseDocument(input: {
   applyPartialReceipt?: boolean;
   /** Sem total registrado, o valor fica em branco. Não completa com a cotação. */
   recordedTotalOnly?: boolean;
-}): ConsolidatedSourceLine[] {
+  requestItems?: unknown;
+  /** O documento é a própria lista da requisição, na mesma ordem. */
+  documentIsRequest?: boolean;
+}): { lines: ConsolidatedSourceLine[]; coveredRequestIndexes: number[]; unresolvedDocument: boolean } {
   const received = input.applyPartialReceipt === false ? null : receivedQuantityMap(input.receiptMetadata);
   const parsed = parseItems(input.items);
   const prepared: Array<{ item: RawPurchaseItem; index: number; quantity: number; unitPrice: number | null }> = [];
@@ -375,10 +412,41 @@ export function linesFromPurchaseDocument(input: {
   );
   const departmentName = normalizeDepartmentName(input.departmentName);
   const currency = normalizePurchaseCurrency(input.currency);
-  return prepared.map((row, index) => {
+  const requestLines = input.requestItems == null ? [] : readRequestLines(input.requestItems);
+  const usedRequestIndexes = new Set<number>();
+  let unresolvedDocument = false;
+  const lines = prepared.map((row, index) => {
     const gross = grosses[index];
     const amount = gross == null || rate == null ? null : roundMoney(gross * rate);
-    const productId = row.item.productId?.trim() || null;
+    const ownProductId = row.item.productId?.trim() || null;
+    let productId = ownProductId;
+    const statedLineId = row.item.lineId?.trim() || '';
+    if (input.documentIsRequest) {
+      const request = requestLines[row.index];
+      if (request) usedRequestIndexes.add(row.index);
+      productId = ownProductId ?? request?.productId ?? null;
+    } else if (statedLineId && requestLines.length > 0) {
+      const requestIndex = canonicalRequestLineIndex(statedLineId, requestLines.length);
+      const request = requestIndex == null ? null : requestLines[requestIndex];
+      if (
+        !request ||
+        usedRequestIndexes.has(request.index) ||
+        (ownProductId != null && request.productId != null && ownProductId !== request.productId)
+      ) {
+        unresolvedDocument = true;
+        productId = null;
+      } else {
+        usedRequestIndexes.add(request.index);
+        productId = ownProductId ?? request.productId;
+      }
+    } else if (ownProductId) {
+      const matches = requestLines.filter((line) => line.productId === ownProductId);
+      const open = matches.filter((line) => !usedRequestIndexes.has(line.index));
+      if (open.length === 1) usedRequestIndexes.add(open[0].index);
+      else if (matches.length > 1 || (matches.length === 1 && open.length === 0)) unresolvedDocument = true;
+    } else if (requestLines.length > 0) {
+      unresolvedDocument = true;
+    }
     return {
       productId,
       sourceKey: productId ? productId : `${input.sourceId}:${row.index}`,
@@ -392,6 +460,57 @@ export function linesFromPurchaseDocument(input: {
       purchasedAt: input.purchasedAt,
     };
   });
+  return {
+    lines,
+    coveredRequestIndexes: [...usedRequestIndexes].sort((a, b) => a - b),
+    unresolvedDocument,
+  };
+}
+
+export function reconcileInventoryReceipts(input: {
+  requestItems: unknown;
+  coveredRequestIndexes: number[];
+  unresolvedDocument: boolean;
+  documentedProductIds: string[];
+  movements: InventoryReceiptMovement[];
+}): InventoryReceiptDecision {
+  const covered = new Set(input.coveredRequestIndexes);
+  const slots = readRequestLines(input.requestItems)
+    .filter((line) => line.productId && line.quantity > 0)
+    .map((line) => ({
+      index: line.index,
+      productId: line.productId as string,
+      quantity: line.quantity,
+      covered: covered.has(line.index),
+    }));
+  const remaining = [...slots];
+  const include = input.movements.map(() => false);
+  let unresolved = false;
+  input.movements.forEach((movement, movementIndex) => {
+    const candidates = remaining.filter((slot) => slot.productId === movement.productId);
+    if (candidates.length === 0) {
+      if (input.documentedProductIds.includes(movement.productId)) return;
+      const productOnRequest = slots.some((slot) => slot.productId === movement.productId);
+      if (!productOnRequest && !input.unresolvedDocument) include[movementIndex] = true;
+      else unresolved = true;
+      return;
+    }
+    const quantityMatches = candidates.filter((slot) => slot.quantity === movement.quantity);
+    const sameCoverage = candidates.every((slot) => slot.covered === candidates[0].covered);
+    const chosen = quantityMatches.length === 1 ? quantityMatches[0] : sameCoverage ? candidates[0] : null;
+    if (!chosen) {
+      unresolved = true;
+      return;
+    }
+    remaining.splice(remaining.indexOf(chosen), 1);
+    if (chosen.covered) return;
+    if (input.unresolvedDocument) {
+      unresolved = true;
+      return;
+    }
+    include[movementIndex] = true;
+  });
+  return { include, unresolved };
 }
 
 export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): ConsolidatedCurrencyBlock[] {
