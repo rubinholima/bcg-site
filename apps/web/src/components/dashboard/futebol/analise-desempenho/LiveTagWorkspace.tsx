@@ -216,6 +216,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     next: () => undefined,
   });
   const openedClipIdRef = useRef<string | null>(null);
+  const drawingRequestRef = useRef(0);
+  const activeVideoIdRef = useRef<string | undefined>(undefined);
   const lastPlayerRef = useRef("");
 
   const reloadEvents = useCallback(async () => {
@@ -338,6 +340,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }, [opponentRoster, opponentSearch]);
 
   const activeVideo = playbackSource ?? detail?.videoSources[0];
+  activeVideoIdRef.current = activeVideo?.id;
   const sessionVideo = detail?.videoSources.find((video) => video.id === activeVideo?.id);
   const youtubeVideoId = extractYoutubeVideoId(activeVideo?.externalUrl);
   const streamPath = activeVideo?.streamUrl ? `/api${activeVideo.streamUrl}` : null;
@@ -662,9 +665,14 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     queueSeek(index);
   }
 
+  function isSingleEventQueue(queue: PlaybackItem[] | null) {
+    return !!queue && queue.length === 1 && queue[0].kind === "event";
+  }
+
   function advanceClip() {
-    if (queueRef.current) {
-      if (queueIndexRef.current + 1 < queueRef.current.length) queueSeek(queueIndexRef.current + 1);
+    const queue = queueRef.current;
+    if (queue && !isSingleEventQueue(queue)) {
+      if (queueIndexRef.current + 1 < queue.length) queueSeek(queueIndexRef.current + 1);
       return;
     }
     stepUnqueued(1);
@@ -672,7 +680,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   clipEndHandlerRef.current = advanceClip;
 
   function previousClip() {
-    if (queueRef.current) {
+    const queue = queueRef.current;
+    if (queue && !isSingleEventQueue(queue)) {
       if (queueIndexRef.current > 0) queueSeek(queueIndexRef.current - 1);
       return;
     }
@@ -892,14 +901,17 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }, [youtubePlayer]);
 
   const reloadDrawings = useCallback(async () => {
-    if (!activeVideo?.id) {
+    const videoId = activeVideo?.id ?? null;
+    const request = ++drawingRequestRef.current;
+    if (!videoId) {
       setSavedDrawings([]);
       return;
     }
     try {
       const res = await api.get<Array<{ startMs: number; endMs: number | null; vectorJson: TacticalVectorDocument | null; strokes?: unknown }>>(
-        `/performance-analysis/sessions/${sessionId}/video-annotations?videoSourceId=${activeVideo.id}`,
+        `/performance-analysis/sessions/${sessionId}/video-annotations?videoSourceId=${videoId}`,
       );
+      if (request !== drawingRequestRef.current || activeVideoIdRef.current !== videoId) return;
       const rows = Array.isArray(res.data) ? res.data : [];
       setSavedDrawings(rows.map((row) => ({
         startMs: row.startMs,
@@ -908,11 +920,13 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         strokes: readAnnotationStrokes(row.strokes),
       })));
     } catch {
+      if (request !== drawingRequestRef.current || activeVideoIdRef.current !== videoId) return;
       setSavedDrawings([]);
     }
   }, [activeVideo?.id, sessionId]);
 
   useEffect(() => {
+    setSavedDrawings([]);
     void reloadDrawings();
   }, [reloadDrawings]);
 
@@ -1121,19 +1135,23 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                   disabled={!sessionVideo}
                   onClick={() => {
                     if (!sessionVideo?.id) return;
+                    const videoId = sessionVideo.id;
                     void api.post(`/performance-analysis/sessions/${sessionId}/video-annotations`, {
-                      videoSourceId: sessionVideo.id,
+                      videoSourceId: videoId,
                       startMs: videoTimeMs,
                       endMs: videoTimeMs + 4000,
                       strokes: drawStrokes,
                       vectorJson: drawingDoc,
                       schemaVersion: 1,
-                    }).then(() => setSavedDrawings((current) => [...current, {
-                      startMs: videoTimeMs,
-                      endMs: videoTimeMs + 4000,
-                      vectorJson: drawingDoc,
-                      strokes: readAnnotationStrokes(drawStrokes),
-                    }]));
+                    }).then(() => {
+                      if (activeVideoIdRef.current !== videoId) return;
+                      setSavedDrawings((current) => [...current, {
+                        startMs: videoTimeMs,
+                        endMs: videoTimeMs + 4000,
+                        vectorJson: drawingDoc,
+                        strokes: readAnnotationStrokes(drawStrokes),
+                      }]);
+                    });
                   }}
                 >
                   Salvar desenho
@@ -1553,12 +1571,17 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           analysisEventId={drawEvent?.id ?? null}
           annotationId={drawEvent ? eventAnnotationIds[drawEvent.id] : null}
           onSaved={async () => {
+            const videoId = activeVideo.id;
             if (drawEvent) {
-              const { data } = await api.get(`/performance-analysis/events/${drawEvent.id}/video-annotation`);
+              const eventId = drawEvent.id;
+              const { data } = await api.get(`/performance-analysis/events/${eventId}/video-annotation`);
+              if (activeVideoIdRef.current !== videoId) return;
               if (data && typeof data === "object" && "id" in data) {
-                setEventAnnotationIds((m) => ({ ...m, [drawEvent.id]: String((data as { id: string }).id) }));
+                setEventAnnotationIds((m) => ({ ...m, [eventId]: String((data as { id: string }).id) }));
               }
             }
+            if (activeVideoIdRef.current !== videoId) return;
+            await reloadDrawings();
           }}
         />
       ) : null}

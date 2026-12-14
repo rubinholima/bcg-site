@@ -833,6 +833,7 @@ export class CaptacaoService {
     prospectId: string,
     kind: string,
     file: { buffer: Buffer; mimetype?: string; originalname?: string },
+    allowed: string[] | null,
   ) {
     if (
       !SCOUTING_PROSPECT_PHOTO_KINDS.includes(
@@ -844,7 +845,7 @@ export class CaptacaoService {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Envie o arquivo no campo "file".');
     }
-    const prospect = await this.findProspect(prospectId);
+    const prospect = await this.findProspect(prospectId, allowed);
     const mime = file.mimetype?.trim() || 'image/jpeg';
     if (!mime.startsWith('image/')) {
       throw new BadRequestException('Envie uma imagem (JPG, PNG ou WEBP).');

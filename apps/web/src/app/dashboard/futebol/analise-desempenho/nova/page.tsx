@@ -13,6 +13,16 @@ import {
   useAnaliseDesempenhoQuery,
 } from "@/components/dashboard/futebol/analise-desempenho/AnaliseDesempenhoFilters";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
 import type { AnalysisSessionKind } from "@/lib/performance-analysis-types";
 
@@ -23,6 +33,16 @@ function lookupDenied(err: unknown): boolean {
   const message = err instanceof Error ? err.message : "";
   return /403|401|acesso negado|não autenticado|forbidden/i.test(message);
 }
+
+type PendingAnalysisSession = {
+  id: string;
+  tenantId: string;
+  kind: AnalysisSessionKind;
+  postMatch: boolean;
+  fmfMatchReportId: string;
+  trainingSessionId: string;
+  opponentProfileId: string;
+};
 
 export default function NovaAnaliseDesempenhoPage() {
   const router = useRouter();
@@ -35,8 +55,9 @@ export default function NovaAnaliseDesempenhoPage() {
   const [games, setGames] = useState<MatchOption[]>([]);
   const [trainings, setTrainings] = useState<TrainingOption[]>([]);
   const [lookupNotice, setLookupNotice] = useState("");
-  const createdSessionId = useRef<string | null>(null);
+  const pendingSession = useRef<PendingAnalysisSession | null>(null);
   const creatingRef = useRef(false);
+  const [contextChoiceOpen, setContextChoiceOpen] = useState(false);
   const [videoTitle, setVideoTitle] = useState("Transmissão");
   const [videoType, setVideoType] = useState("YOUTUBE");
   const [externalUrl, setExternalUrl] = useState("");
@@ -82,37 +103,67 @@ export default function NovaAnaliseDesempenhoPage() {
     });
   }, [tenantId, category]);
 
-  async function handleCreate() {
+  function currentSessionContext(): Omit<PendingAnalysisSession, "id"> {
+    return {
+      tenantId: tenantId ?? "",
+      kind,
+      postMatch,
+      fmfMatchReportId: kind === "MATCH" ? fmfMatchReportId : "",
+      trainingSessionId: kind === "TRAINING" ? trainingSessionId : "",
+      opponentProfileId: kind === "OPPONENT" ? opponentProfileId : "",
+    };
+  }
+
+  function samePendingContext(pending: PendingAnalysisSession) {
+    const current = currentSessionContext();
+    return (
+      pending.tenantId === current.tenantId &&
+      pending.kind === current.kind &&
+      pending.postMatch === current.postMatch &&
+      pending.fmfMatchReportId === current.fmfMatchReportId &&
+      pending.trainingSessionId === current.trainingSessionId &&
+      pending.opponentProfileId === current.opponentProfileId
+    );
+  }
+
+  async function handleCreate(decision?: "resume" | "new") {
     if (!tenantId || !title.trim()) {
       setFeedback({ title: "Campos obrigatórios", message: "Informe o título da análise." });
       return;
     }
     if (creatingRef.current) return;
+    const pending = pendingSession.current;
+    if (pending && decision !== "resume" && decision !== "new" && !samePendingContext(pending)) {
+      setContextChoiceOpen(true);
+      return;
+    }
     creatingRef.current = true;
     setSaving(true);
+    setContextChoiceOpen(false);
+    const reuse = Boolean(pending && decision !== "new" && (decision === "resume" || samePendingContext(pending)));
     try {
-      if (kind === "OPPONENT" && !opponentProfileId) {
+      if (!reuse && kind === "OPPONENT" && !opponentProfileId) {
         setFeedback({
           title: "Perfil adversário",
           message: "Selecione um perfil de adversário ou crie um em Adversário antes.",
         });
-        setSaving(false);
         return;
       }
-      let sessionId = createdSessionId.current;
+      let sessionId = reuse ? pending?.id ?? null : null;
       if (!sessionId) {
+        const context = currentSessionContext();
         const { data: session } = await api.post<{ id: string }>("/performance-analysis/sessions", {
           tenantId,
           kind: postMatch ? "MATCH" : kind,
           status: postMatch ? "review" : undefined,
           title: title.trim(),
           category: sessionCategory || null,
-          fmfMatchReportId: kind === "MATCH" && fmfMatchReportId ? fmfMatchReportId : null,
-          trainingSessionId: kind === "TRAINING" && trainingSessionId ? trainingSessionId : null,
-          opponentProfileId: kind === "OPPONENT" ? opponentProfileId : null,
+          fmfMatchReportId: context.fmfMatchReportId || null,
+          trainingSessionId: context.trainingSessionId || null,
+          opponentProfileId: context.opponentProfileId || null,
         });
         sessionId = session.id;
-        createdSessionId.current = sessionId;
+        pendingSession.current = { id: sessionId, ...context };
       }
       if (videoTitle.trim()) {
         await api.post(`/performance-analysis/sessions/${sessionId}/video-sources`, {
@@ -122,7 +173,13 @@ export default function NovaAnaliseDesempenhoPage() {
           externalUrl: videoType !== "UPLOAD" ? externalUrl.trim() : undefined,
         });
       }
-      if (kind === "OPPONENT" && opponentProfileId) {
+      pendingSession.current = null;
+      if (decision === "resume" && pending) {
+        const params = new URLSearchParams(qs || "");
+        if (pending.tenantId) params.set("tenantId", pending.tenantId);
+        const next = params.toString();
+        router.push(`${ANALISE_DESEMPENHO_BASE}/sessoes/${sessionId}${next ? `?${next}` : ""}`);
+      } else if (kind === "OPPONENT" && opponentProfileId) {
         router.push(`${ANALISE_DESEMPENHO_BASE}/adversarios/${opponentProfileId}${qs ? `?${qs}` : ""}`);
       } else if (postMatch) {
         router.push(`${ANALISE_DESEMPENHO_BASE}/sessoes?status=review${qs ? `&${qs.replace(/^\?/, "")}` : ""}`);
@@ -131,9 +188,9 @@ export default function NovaAnaliseDesempenhoPage() {
       }
     } catch (err) {
       setFeedback({
-        title: createdSessionId.current ? "Vídeo não registrado" : "Erro",
-        message: createdSessionId.current
-          ? "A sessão já foi criada. Tente de novo para registrar o vídeo nesta mesma sessão."
+        title: pendingSession.current ? "Vídeo não registrado" : "Erro",
+        message: pendingSession.current
+          ? "A sessão já foi criada. Com a mesma empresa, tipo e vínculo, a nova tentativa registra o vídeo nela."
           : err instanceof Error ? err.message : "Não foi possível criar a sessão.",
       });
     } finally {
@@ -262,6 +319,23 @@ export default function NovaAnaliseDesempenhoPage() {
           Criar sessão
         </Button>
       </PageSection>
+
+      <AlertDialog open={contextChoiceOpen} onOpenChange={setContextChoiceOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sessão já criada</AlertDialogTitle>
+            <AlertDialogDescription>
+              A empresa, o tipo ou o vínculo mudou. A sessão anterior permanece.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => void handleCreate("new")}>Criar nova sessão</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleCreate("resume")}>
+              Continuar na sessão anterior
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <FeedbackModal
         open={Boolean(feedback)}

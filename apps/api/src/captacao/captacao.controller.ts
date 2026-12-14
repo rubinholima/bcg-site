@@ -178,15 +178,18 @@ export class CaptacaoController {
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
-  uploadProspectPhoto(
+  async uploadProspectPhoto(
     @Param('id') id: string,
     @Param('kind') kind: string,
-    @UploadedFile() file?: { buffer: Buffer; mimetype?: string; originalname?: string },
+    @UploadedFile() file: { buffer: Buffer; mimetype?: string; originalname?: string } | undefined,
+    @Req() req: Request & { user: CognitoJwtPayload },
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('Envie o arquivo no campo "file".');
     }
-    return this.service.uploadProspectPhoto(id, kind, file);
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
+    return this.service.uploadProspectPhoto(id, kind, file, allowed);
   }
 
   @Patch('prospects/:id')

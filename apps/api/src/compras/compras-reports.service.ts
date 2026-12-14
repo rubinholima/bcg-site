@@ -8,9 +8,11 @@ import {
   consolidatePurchaseLines,
   dedupePurchaseOrders,
   isWithinInclusiveDate,
+  latestPurchaseExecution,
   linesFromPurchaseDocument,
   normalizeDepartmentName,
   orderIsCompletedPurchase,
+  purchaseFullyReceived,
   requisitionPurchaseWasExecuted,
   resolvePurchaseReportPeriod,
   type ConsolidatedSourceLine,
@@ -494,7 +496,7 @@ export class ComprasReportsService {
             items: true,
             receipt: { select: { receivedAt: true, metadata: true } },
             selectedQuote: { select: { items: true, totalAmount: true, pricingBreakdown: true } },
-            approvals: { select: { role: true, decision: true, decidedAt: true } },
+            approvals: { select: { role: true, decision: true, decidedAt: true, notes: true } },
           },
         },
       },
@@ -518,72 +520,104 @@ export class ComprasReportsService {
     const keptOrders = dedupePurchaseOrders(eligible);
 
     const lines: ConsolidatedSourceLine[] = [];
+    const fullyReceivedRefs = new Set<string>();
+    const documentedProducts = new Set<string>();
+    const orderRequisitionId = new Map<string, string>();
+    for (const order of eligible) {
+      if (order.requisitionId) orderRequisitionId.set(order.id, order.requisitionId);
+    }
+    const rememberReceipt = (
+      refs: { orderId?: string | null; requisitionId?: string | null },
+      fullyReceived: boolean,
+      docLines: ConsolidatedSourceLine[],
+    ) => {
+      if (!fullyReceived) return;
+      const keys = [
+        refs.orderId ? `order:${refs.orderId}` : null,
+        refs.requisitionId ? `requisition:${refs.requisitionId}` : null,
+      ].filter((key): key is string => !!key);
+      for (const key of keys) fullyReceivedRefs.add(key);
+      for (const line of docLines) {
+        if (!line.productId) continue;
+        for (const key of keys) documentedProducts.add(`${key}|${line.productId}`);
+      }
+    };
     for (const order of keptOrders) {
-      const executedAt = order.requisition?.approvals.find(
-        (row) => row.role === 'efetivacao' && row.decision === 'purchased',
-      )?.decidedAt;
+      const execution = latestPurchaseExecution(order.requisition?.approvals);
       const purchasedAt =
-        executedAt ?? order.requisition?.receipt?.receivedAt ?? order.orderedAt;
+        execution?.decidedAt ?? order.requisition?.receipt?.receivedAt ?? order.orderedAt;
       if (!isWithinInclusiveDate(purchasedAt, period.from, period.to)) continue;
       const quote = order.requisition?.selectedQuote;
-      lines.push(
-        ...linesFromPurchaseDocument({
-          sourceId: order.id,
-          departmentName: order.requisition?.departmentName ?? null,
-          currency: order.requisition?.currency ?? null,
-          items: order.items ?? quote?.items ?? order.requisition?.items,
-          orderTotal: order.totalAmount ?? quote?.totalAmount ?? null,
-          pricingBreakdown: quote?.pricingBreakdown ?? null,
-          receiptMetadata: order.requisition?.receipt?.metadata ?? null,
-          purchasedAt,
-        }),
+      const fullyReceived = purchaseFullyReceived({
+        orderStatus: order.status,
+        requisitionStatus: order.requisition?.status,
+      });
+      const recordedAmount = execution?.actualAmount ?? order.totalAmount ?? null;
+      const docLines = linesFromPurchaseDocument({
+        sourceId: order.id,
+        departmentName: order.requisition?.departmentName ?? null,
+        currency: order.requisition?.currency ?? null,
+        items: order.items ?? quote?.items ?? order.requisition?.items,
+        orderTotal: recordedAmount,
+        pricingBreakdown: recordedAmount == null ? null : quote?.pricingBreakdown ?? null,
+        receiptMetadata: order.requisition?.receipt?.metadata ?? null,
+        purchasedAt,
+        applyPartialReceipt: !fullyReceived,
+        recordedTotalOnly: true,
+      });
+      rememberReceipt(
+        { orderId: order.id, requisitionId: order.requisitionId },
+        fullyReceived,
+        docLines,
       );
+      lines.push(...docLines);
     }
 
     const looseRequisitions = await this.prisma.purchaseRequisition.findMany({
       where: {
         tenantId,
         ...(coveredRequisitionIds.size > 0 ? { id: { notIn: [...coveredRequisitionIds] } } : {}),
+        status: { notIn: ['cancelada', 'reprovada'] },
         OR: [
           { status: { in: ['recebida_compras', 'aguardando_assinatura', 'concluida', 'recebimento_parcial'] } },
-          {
-            status: 'em_compra',
-            approvals: { some: { role: 'efetivacao', decision: 'purchased' } },
-          },
+          { approvals: { some: { role: 'efetivacao', decision: 'purchased' } } },
         ],
       },
       select: {
         id: true,
+        status: true,
         departmentName: true,
         currency: true,
         items: true,
         updatedAt: true,
         receipt: { select: { receivedAt: true, metadata: true } },
         selectedQuote: { select: { items: true, totalAmount: true, pricingBreakdown: true } },
-        approvals: { select: { role: true, decision: true, decidedAt: true } },
+        approvals: { select: { role: true, decision: true, decidedAt: true, notes: true } },
       },
     });
 
     for (const requisition of looseRequisitions) {
-      const executedAt = requisition.approvals.find(
-        (row) => row.role === 'efetivacao' && row.decision === 'purchased',
-      )?.decidedAt;
-      const purchasedAt = executedAt ?? requisition.receipt?.receivedAt ?? null;
+      const execution = latestPurchaseExecution(requisition.approvals);
+      const purchasedAt = execution?.decidedAt ?? requisition.receipt?.receivedAt ?? null;
       if (!purchasedAt || !isWithinInclusiveDate(purchasedAt, period.from, period.to)) continue;
       coveredRequisitionIds.add(requisition.id);
       const quote = requisition.selectedQuote;
-      lines.push(
-        ...linesFromPurchaseDocument({
-          sourceId: requisition.id,
-          departmentName: requisition.departmentName,
-          currency: requisition.currency,
-          items: quote?.items ?? requisition.items,
-          orderTotal: quote?.totalAmount ?? null,
-          pricingBreakdown: quote?.pricingBreakdown ?? null,
-          receiptMetadata: requisition.receipt?.metadata ?? null,
-          purchasedAt,
-        }),
-      );
+      const fullyReceived = purchaseFullyReceived({ requisitionStatus: requisition.status });
+      const recordedAmount = execution?.actualAmount ?? null;
+      const docLines = linesFromPurchaseDocument({
+        sourceId: requisition.id,
+        departmentName: requisition.departmentName,
+        currency: requisition.currency,
+        items: quote?.items ?? requisition.items,
+        orderTotal: recordedAmount,
+        pricingBreakdown: null,
+        receiptMetadata: requisition.receipt?.metadata ?? null,
+        purchasedAt,
+        applyPartialReceipt: !fullyReceived,
+        recordedTotalOnly: true,
+      });
+      rememberReceipt({ requisitionId: requisition.id }, fullyReceived, docLines);
+      lines.push(...docLines);
     }
 
     const movements = await this.prisma.stockMovement.findMany({
@@ -609,7 +643,27 @@ export class ComprasReportsService {
         (movement.referenceType === 'order' &&
           !!movement.referenceId &&
           coveredOrderIds.has(movement.referenceId));
-      if (covered && movement.quantity > 0) continue;
+      if (covered && movement.quantity > 0) {
+        const keys = [
+          movement.referenceType === 'requisition' && movement.referenceId
+            ? `requisition:${movement.referenceId}`
+            : null,
+          movement.referenceType === 'order' && movement.referenceId
+            ? `order:${movement.referenceId}`
+            : null,
+          movement.referenceType === 'order' && movement.referenceId
+            ? orderRequisitionId.get(movement.referenceId)
+            : null,
+        ]
+          .filter((key): key is string => !!key)
+          .map((key) => (key.startsWith('order:') || key.startsWith('requisition:') ? key : `requisition:${key}`));
+        const fullyReceived = keys.some((key) => fullyReceivedRefs.has(key));
+        const alreadyDocumented = keys.some((key) =>
+          documentedProducts.has(`${key}|${movement.productId}`),
+        );
+        if (!fullyReceived || alreadyDocumented) continue;
+        for (const key of keys) documentedProducts.add(`${key}|${movement.productId}`);
+      }
       const unitPrice = decimalToNumber(movement.unitPrice);
       lines.push({
         productId: movement.productId,

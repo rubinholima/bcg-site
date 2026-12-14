@@ -223,6 +223,50 @@ export function requisitionPurchaseWasExecuted(approvals: Array<{ role?: string 
   return (approvals ?? []).some((row) => row.role === 'efetivacao' && row.decision === 'purchased');
 }
 
+const FULLY_RECEIVED_REQUISITION_STATUSES = new Set([
+  'recebida_compras',
+  'aguardando_assinatura',
+  'concluida',
+]);
+
+export function purchaseFullyReceived(input: {
+  orderStatus?: string | null;
+  requisitionStatus?: string | null;
+}): boolean {
+  if (input.orderStatus === 'received') return true;
+  return !!input.requisitionStatus && FULLY_RECEIVED_REQUISITION_STATUSES.has(input.requisitionStatus);
+}
+
+export function executionActualAmount(notes: string | null | undefined): number | null {
+  if (!notes) return null;
+  const match = notes.match(/Valor real:\s*([0-9]+(?:[.,][0-9]+)?)/);
+  if (!match) return null;
+  const value = Number(match[1].replace(',', '.'));
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export function latestPurchaseExecution(
+  approvals: Array<{
+    role?: string | null;
+    decision?: string | null;
+    notes?: string | null;
+    decidedAt?: Date | string | null;
+  }> | null | undefined,
+): { decidedAt: Date | null; actualAmount: number | null } | null {
+  const rows = (approvals ?? []).filter((row) => row.role === 'efetivacao' && row.decision === 'purchased');
+  if (!rows.length) return null;
+  const chosen = [...rows].sort((a, b) => {
+    const at = a.decidedAt ? new Date(a.decidedAt).getTime() : 0;
+    const bt = b.decidedAt ? new Date(b.decidedAt).getTime() : 0;
+    return bt - at;
+  })[0];
+  const decidedAt = chosen.decidedAt ? new Date(chosen.decidedAt) : null;
+  return {
+    decidedAt: decidedAt && !Number.isNaN(decidedAt.getTime()) ? decidedAt : null,
+    actualAmount: executionActualAmount(chosen.notes),
+  };
+}
+
 export function dedupePurchaseOrders<
   T extends { id: string; requisitionId: string | null; status: string; orderedAt: Date },
 >(orders: T[]): T[] {
@@ -295,8 +339,12 @@ export function linesFromPurchaseDocument(input: {
   pricingBreakdown: unknown;
   receiptMetadata: unknown;
   purchasedAt: Date;
+  /** Compra já recebida por completo: não reaplica quantidades parciais antigas. */
+  applyPartialReceipt?: boolean;
+  /** Sem total registrado, o valor fica em branco. Não completa com a cotação. */
+  recordedTotalOnly?: boolean;
 }): ConsolidatedSourceLine[] {
-  const received = receivedQuantityMap(input.receiptMetadata);
+  const received = input.applyPartialReceipt === false ? null : receivedQuantityMap(input.receiptMetadata);
   const parsed = parseItems(input.items);
   const prepared: Array<{ item: RawPurchaseItem; index: number; quantity: number; unitPrice: number | null }> = [];
   let orderedSubtotal = 0;
@@ -315,8 +363,13 @@ export function linesFromPurchaseDocument(input: {
     prepared.push({ item, index, quantity, unitPrice });
   });
   const recorded = asNumber(input.orderTotal);
-  const net = recorded ?? computeQuoteGrandTotal(orderedSubtotal, asBreakdown(input.pricingBreakdown));
-  const rate = orderedSubtotal > 0 ? net / orderedSubtotal : null;
+  const net =
+    recorded != null
+      ? recorded
+      : input.recordedTotalOnly
+        ? null
+        : computeQuoteGrandTotal(orderedSubtotal, asBreakdown(input.pricingBreakdown));
+  const rate = net != null && orderedSubtotal > 0 ? net / orderedSubtotal : null;
   const grosses = prepared.map((row) =>
     row.unitPrice == null ? null : roundMoney(row.quantity * row.unitPrice),
   );

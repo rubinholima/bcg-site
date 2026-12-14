@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Loader2, Upload } from "lucide-react";
@@ -46,6 +46,8 @@ export default function AnaliseDesempenhoSessionPage() {
   const [clipStart, setClipStart] = useState("0");
   const [clipEnd, setClipEnd] = useState("5000");
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
+  const [clipSaving, setClipSaving] = useState(false);
+  const clipSavingRef = useRef(false);
   const [feedback, setFeedback] = useState<{ title: string; message: string } | null>(null);
 
   const reload = useCallback(async () => {
@@ -110,8 +112,12 @@ export default function AnaliseDesempenhoSessionPage() {
   }
 
   async function handleCreateClip() {
+    if (clipSavingRef.current) return;
     const startMs = Number(clipStart);
     const endMs = Number(clipEnd);
+    if (!editingClipId && !detail?.videoSources[0]?.id) return;
+    clipSavingRef.current = true;
+    setClipSaving(true);
     try {
       if (editingClipId) {
         await api.patch(`/performance-analysis/clips/${editingClipId}`, {
@@ -139,6 +145,9 @@ export default function AnaliseDesempenhoSessionPage() {
         title: "Clip",
         message: err instanceof Error ? err.message : "Não foi possível salvar o clip.",
       });
+    } finally {
+      clipSavingRef.current = false;
+      setClipSaving(false);
     }
   }
 
@@ -341,11 +350,11 @@ export default function AnaliseDesempenhoSessionPage() {
             />
           </div>
           <div className="flex gap-2">
-            <Button type="button" onClick={() => void handleCreateClip()}>
+            <Button type="button" disabled={clipSaving} onClick={() => void handleCreateClip()}>
               {editingClipId ? "Salvar clip" : "Criar clip virtual"}
             </Button>
             {editingClipId ? (
-              <Button type="button" variant="outline" onClick={startNewClip}>
+              <Button type="button" variant="outline" disabled={clipSaving} onClick={startNewClip}>
                 Novo clip
               </Button>
             ) : null}
