@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { Camera, User } from "lucide-react";
+import { Camera, ImageIcon, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,9 @@ type Props = {
   className?: string;
 };
 
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/*";
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
 function PhotoSlot({
   label,
   hint,
@@ -26,10 +29,12 @@ function PhotoSlot({
   hint: string;
   file: File | null;
   onChange: (file: File | null) => void;
-  capture?: "user" | "environment";
+  capture: "user" | "environment";
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!file) {
@@ -40,6 +45,23 @@ function PhotoSlot({
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  function applyFile(list: FileList | null) {
+    const next = list?.[0] ?? null;
+    if (cameraRef.current) cameraRef.current.value = "";
+    if (galleryRef.current) galleryRef.current.value = "";
+    if (!next) return;
+    if (next.type && !next.type.startsWith("image/")) {
+      setLocalError("Escolha uma imagem.");
+      return;
+    }
+    if (next.size > MAX_IMAGE_BYTES) {
+      setLocalError("A imagem passa de 8 MB.");
+      return;
+    }
+    setLocalError(null);
+    onChange(next);
+  }
 
   return (
     <div className="space-y-2">
@@ -64,22 +86,41 @@ function PhotoSlot({
           <User className="h-10 w-10 text-muted-foreground" aria-hidden />
         )}
         <input
-          ref={inputRef}
+          ref={cameraRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/*"
+          accept={IMAGE_ACCEPT}
           capture={capture}
           className="sr-only"
-          onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+          onChange={(e) => applyFile(e.target.files)}
         />
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-[44px] w-full sm:w-auto"
-          onClick={() => inputRef.current?.click()}
-        >
-          <Camera className="mr-2 h-4 w-4" />
-          {file ? "Trocar foto" : "Escolher ou tirar foto"}
-        </Button>
+        <input
+          ref={galleryRef}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          className="sr-only"
+          onChange={(e) => applyFile(e.target.files)}
+        />
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-[44px] w-full sm:w-auto"
+            onClick={() => cameraRef.current?.click()}
+          >
+            <Camera className="mr-2 h-4 w-4" />
+            Tirar foto
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-[44px] w-full sm:w-auto"
+            onClick={() => galleryRef.current?.click()}
+          >
+            <ImageIcon className="mr-2 h-4 w-4" />
+            Escolher da galeria
+          </Button>
+        </div>
+        {localError ? <p className="text-center text-xs text-destructive">{localError}</p> : null}
         <p className="text-center text-xs text-muted-foreground">{hint}</p>
       </div>
     </div>
