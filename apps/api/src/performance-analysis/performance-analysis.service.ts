@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { S3Service } from '../s3/s3.service';
 import { PerformanceAnalysisAccessService } from './performance-analysis-access.service';
 import {
@@ -29,6 +30,7 @@ import { buildZoneHeatCounts } from './analysis-pitch-zones.util';
 import {
   applyClockCommand,
   effectiveClockSeconds,
+  effectiveMatchElapsedMs,
   formatClock,
   parseLiveClock,
   type LiveClockState,
@@ -209,6 +211,7 @@ export class PerformanceAnalysisService {
         liveClock: {
           ...clock,
           effectiveClockSeconds: effectiveClockSeconds(clock),
+          effectiveMatchElapsedMs: effectiveMatchElapsedMs(clock),
           display: formatClock(effectiveClockSeconds(clock)),
         },
         createdAt: session.createdAt.toISOString(),
@@ -418,15 +421,7 @@ export class PerformanceAnalysisService {
     if (dto.relatedPlayerId) {
       await this.access.assertPlayerInTenant(dto.relatedPlayerId, session.tenantId);
     }
-    if (dto.opponentPlayerId?.trim()) {
-      const opp = await this.prisma.analysisOpponentPlayer.findFirst({
-        where: { id: dto.opponentPlayerId.trim(), tenantId: session.tenantId },
-      });
-      if (!opp) throw new BadRequestException('Jogador adversário inválido para este tenant.');
-      if (dto.playerId?.trim()) {
-        throw new BadRequestException('Use apenas jogador do elenco ou adversário, não ambos.');
-      }
-    }
+    await this.assertOpponentPlayer(session, dto);
     if (dto.videoSourceId) {
       await this.access.assertVideoSourceInSession(
         dto.videoSourceId,
@@ -585,12 +580,22 @@ export class PerformanceAnalysisService {
   ) {
     const row = await this.prisma.analysisEvent.findUnique({
       where: { id: eventId },
-      include: { analysisSession: { select: { status: true } } },
+      include: { analysisSession: { select: { status: true, tenantId: true, opponentProfileId: true } } },
     });
     if (!row) throw new NotFoundException('Evento não encontrado.');
     this.access.assertTenant(allowedTenantIds, row.tenantId);
     this.assertSessionMutable(this.normalizeStatus(row.analysisSession.status));
     if (dto.playerId) await this.access.assertPlayerInTenant(dto.playerId, row.tenantId);
+    if (dto.relatedPlayerId?.trim()) {
+      await this.access.assertPlayerInTenant(dto.relatedPlayerId.trim(), row.tenantId);
+    }
+    if (dto.opponentPlayerId !== undefined || dto.playerId !== undefined || dto.teamSide !== undefined) {
+      await this.assertOpponentPlayer(row.analysisSession, {
+        opponentPlayerId: dto.opponentPlayerId === undefined ? row.opponentPlayerId : dto.opponentPlayerId,
+        playerId: dto.playerId === undefined ? row.playerId : dto.playerId,
+        teamSide: dto.teamSide === undefined ? row.teamSide : dto.teamSide,
+      });
+    }
     if (dto.tagDefinitionId) {
       await this.access.assertTagInTenant(dto.tagDefinitionId, row.tenantId);
     }
@@ -647,6 +652,26 @@ export class PerformanceAnalysisService {
     });
   }
 
+  private async assertOpponentPlayer(
+    session: { tenantId: string; opponentProfileId: string | null },
+    input: { opponentPlayerId?: string | null; playerId?: string | null; teamSide?: string | null },
+  ) {
+    const id = input.opponentPlayerId?.trim();
+    const side = input.teamSide?.trim().toLowerCase();
+    if (side === 'adversario' && input.playerId?.trim()) {
+      throw new BadRequestException('O atleta do elenco deve estar no lado próprio.');
+    }
+    if (!id) return;
+    if (input.playerId?.trim() || side === 'proprio' || !session.opponentProfileId) {
+      throw new BadRequestException('Jogador adversário incompatível com o lado ou perfil da sessão.');
+    }
+    const player = await this.prisma.analysisOpponentPlayer.findFirst({
+      where: { id, tenantId: session.tenantId, opponentProfileId: session.opponentProfileId },
+      select: { id: true },
+    });
+    if (!player) throw new BadRequestException('Jogador adversário inválido para esta sessão.');
+  }
+
   async deleteEvent(eventId: string, allowedTenantIds: string[] | null) {
     const row = await this.prisma.analysisEvent.findUnique({
       where: { id: eventId },
@@ -684,20 +709,22 @@ export class PerformanceAnalysisService {
     allowedTenantIds: string[] | null,
   ) {
     const session = await this.access.loadSession(sessionId, allowedTenantIds);
-    const current = parseLiveClock(session.liveClock);
-    let next = applyClockCommand(current, body);
-    if (body.videoSyncOffsetMs !== undefined) {
-      next = { ...next, videoSyncOffsetMs: body.videoSyncOffsetMs };
-    }
-    const updated = await this.prisma.analysisSession.update({
-      where: { id: session.id },
-      data: { liveClock: JSON.parse(JSON.stringify(next)) },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const current = await this.lockLiveClock(tx, session.id);
+      const now = Date.now();
+      const next = applyClockCommand(current, body, now);
+      if (body.videoSyncOffsetMs !== undefined) next.videoSyncOffsetMs = body.videoSyncOffsetMs;
+      if (body.action === 'reset' || next.period !== current.period) {
+        await this.closePossessionIntervals(tx, session, effectiveMatchElapsedMs(current, now));
+      }
+      return tx.analysisSession.update({ where: { id: session.id }, data: { liveClock: next } });
     });
     const clock = parseLiveClock(updated.liveClock);
     return {
       liveClock: {
         ...clock,
         effectiveClockSeconds: effectiveClockSeconds(clock),
+        effectiveMatchElapsedMs: effectiveMatchElapsedMs(clock),
         display: formatClock(effectiveClockSeconds(clock)),
       },
     };
@@ -723,9 +750,17 @@ export class PerformanceAnalysisService {
     if (!allowed[current]?.includes(next)) {
       throw new BadRequestException(`Transição ${current} → ${next} não permitida.`);
     }
-    return this.prisma.analysisSession.update({
-      where: { id: session.id },
-      data: { status: next },
+    if (next !== 'completed') {
+      return this.prisma.analysisSession.update({ where: { id: session.id }, data: { status: next } });
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const clock = await this.lockLiveClock(tx, session.id, true);
+      const now = Date.now();
+      await this.closePossessionIntervals(tx, session, effectiveMatchElapsedMs(clock, now));
+      return tx.analysisSession.update({
+        where: { id: session.id },
+        data: { status: next, liveClock: applyClockCommand(clock, { action: 'pause' }, now) },
+      });
     });
   }
 
@@ -944,11 +979,12 @@ export class PerformanceAnalysisService {
         : [];
     const nameById = new Map(players.map((p) => [p.id, p.name]));
     const bySide = computeTeamMetricsBySide(tagged);
+    const elapsedMs = effectiveMatchElapsedMs(parseLiveClock(session.liveClock));
     const possession = computePossessionDurationMetrics(
       events.map((e) => ({
         tagKey: e.tagDefinition.key,
-        startMs: e.startMs,
-        endMs: e.endMs,
+        possessionStartMs: e.possessionStartMs,
+        possessionEndMs: e.possessionEndMs ?? elapsedMs,
       })),
       bySide.all.possessionMarks,
     );
@@ -969,9 +1005,7 @@ export class PerformanceAnalysisService {
     sessionId: string,
     input: {
       target: PossessionTransitionTarget;
-      startMs: number;
-      matchPeriod?: string | null;
-      matchClockSeconds?: number | null;
+      startMs?: number | null;
       videoSourceId?: string | null;
       clientEventKey?: string | null;
       authorUserId?: string | null;
@@ -1000,68 +1034,91 @@ export class PerformanceAnalysisService {
       throw new BadRequestException('Tags de posse não configuradas para este tenant.');
     }
 
-    const stateRows = await this.prisma.analysisEvent.findMany({
-      where: {
-        analysisSessionId: session.id,
-        tenantId: session.tenantId,
-        tagDefinition: {
-          key: {
-            in: [
-              POSSESSION_STATE_KEYS.our,
-              POSSESSION_STATE_KEYS.opponent,
-              POSSESSION_STATE_KEYS.out,
-            ],
-          },
-        },
-      },
-      include: { tagDefinition: { select: { key: true } } },
-      orderBy: { startMs: 'asc' },
-    });
-
-    const openIntervals = stateRows.map((e) => ({
-      eventId: e.id,
-      tagKey: e.tagDefinition.key,
-      startMs: e.startMs,
-      endMs: e.endMs,
-    }));
-
-    const plan = planPossessionTransition(openIntervals, input.target, input.startMs, tagKey);
-
-    if (input.clientEventKey?.trim()) {
-      const dup = await this.prisma.analysisEvent.findFirst({
-        where: { analysisSessionId: session.id, clientEventKey: input.clientEventKey.trim() },
-      });
-      if (dup) return { ok: true, event: dup, skipped: true };
+    const videoSourceId = input.startMs == null ? null : input.videoSourceId?.trim() || null;
+    if (videoSourceId) {
+      await this.access.assertVideoSourceInSession(videoSourceId, session.id, session.tenantId);
     }
+    const clientEventKey = input.clientEventKey?.trim() || randomUUID();
 
     return this.prisma.$transaction(async (tx) => {
-      for (const id of plan.closeIds) {
-        await tx.analysisEvent.update({
-          where: { id },
-          data: { endMs: input.startMs },
-        });
-      }
-      if (!plan.createNew) {
-        return { ok: true, created: false, closedCount: plan.closeIds.length };
-      }
+      const clock = await this.lockLiveClock(tx, session.id, true);
+      const duplicate = await tx.analysisEvent.findUnique({
+        where: { analysisSessionId_clientEventKey: { analysisSessionId: session.id, clientEventKey } },
+      });
+      if (duplicate) return { ok: true, event: duplicate, skipped: true };
+
+      const now = Date.now();
+      const matchMs = effectiveMatchElapsedMs(clock, now);
+      const open = await tx.analysisEvent.findMany({
+        where: {
+          analysisSessionId: session.id,
+          tenantId: session.tenantId,
+          possessionStartMs: { not: null },
+          possessionEndMs: null,
+          tagDefinition: { key: { in: Object.values(POSSESSION_STATE_KEYS) } },
+        },
+        select: { id: true, possessionStartMs: true, tagDefinition: { select: { key: true } } },
+      });
+      const plan = planPossessionTransition(
+        open.map((event) => ({
+          eventId: event.id,
+          tagKey: event.tagDefinition.key,
+          startMs: event.possessionStartMs!,
+          endMs: null,
+        })),
+        input.target,
+        matchMs,
+        tagKey,
+      );
+      if (!plan.createNew) return { ok: true, created: false, closedCount: 0 };
+
+      await tx.analysisEvent.updateMany({
+        where: { id: { in: plan.closeIds } },
+        data: { possessionEndMs: matchMs },
+      });
       const event = await tx.analysisEvent.create({
         data: {
           tenantId: session.tenantId,
           analysisSessionId: session.id,
-          videoSourceId: input.videoSourceId?.trim() || null,
+          videoSourceId,
           tagDefinitionId: targetTag.id,
-          startMs: input.startMs,
-          endMs: null,
-          matchPeriod: input.matchPeriod?.trim() || null,
-          matchClockSeconds: input.matchClockSeconds ?? null,
+          startMs: videoSourceId ? input.startMs ?? 0 : 0,
+          possessionStartMs: matchMs,
+          matchPeriod: clock.period,
+          matchClockSeconds: effectiveClockSeconds(clock, now),
           source: 'LIVE',
-          clientEventKey: input.clientEventKey?.trim() || null,
+          clientEventKey,
           authorUserId: input.authorUserId ?? null,
           teamSide: input.target === 'our' ? 'proprio' : input.target === 'opponent' ? 'adversario' : null,
         },
         include: { tagDefinition: { select: { key: true, label: true } } },
       });
       return { ok: true, created: true, event, closedCount: plan.closeIds.length };
+    });
+  }
+
+  private async lockLiveClock(tx: Prisma.TransactionClient, sessionId: string, mutable = false) {
+    const [session] = await tx.$queryRaw<Array<{ liveClock: Prisma.JsonValue; status: string }>>`
+      SELECT "liveClock", "status" FROM "AnalysisSession" WHERE "id" = ${sessionId} FOR UPDATE
+    `;
+    if (!session) throw new NotFoundException('Sessão de análise não encontrada.');
+    if (mutable) this.assertSessionMutable(this.normalizeStatus(session.status), true);
+    return parseLiveClock(session.liveClock);
+  }
+
+  private async closePossessionIntervals(
+    tx: Prisma.TransactionClient,
+    session: { id: string; tenantId: string },
+    matchMs: number,
+  ) {
+    await tx.analysisEvent.updateMany({
+      where: {
+        analysisSessionId: session.id,
+        tenantId: session.tenantId,
+        possessionStartMs: { not: null },
+        possessionEndMs: null,
+      },
+      data: { possessionEndMs: matchMs },
     });
   }
 
@@ -1259,13 +1316,25 @@ export class PerformanceAnalysisService {
       session.id,
       session.tenantId,
     );
-    if (dto.endMs <= dto.startMs) {
+    if (!Number.isInteger(dto.startMs) || !Number.isInteger(dto.endMs) || dto.startMs < 0 || dto.endMs <= dto.startMs) {
       throw new BadRequestException('Intervalo do clip inválido.');
     }
-    for (const pid of dto.playerIds ?? []) {
-      await this.access.assertPlayerInTenant(pid, session.tenantId);
+    const playerIds = [...new Set(dto.playerIds ?? [])];
+    for (const playerId of playerIds) {
+      await this.access.assertPlayerInTenant(playerId, session.tenantId);
     }
-    const clip = await this.prisma.analysisClip.create({
+    const sourceEventId = dto.sourceEventId?.trim() || null;
+    const eventIds = [...new Set(dto.eventIds ?? [])];
+    const referencedEventIds = [...new Set(sourceEventId ? [...eventIds, sourceEventId] : eventIds)];
+    if (referencedEventIds.length) {
+      const count = await this.prisma.analysisEvent.count({
+        where: { id: { in: referencedEventIds }, analysisSessionId: session.id, tenantId: session.tenantId },
+      });
+      if (count !== referencedEventIds.length) {
+        throw new BadRequestException('Evento vinculado inválido para esta sessão.');
+      }
+    }
+    return this.prisma.analysisClip.create({
       data: {
         tenantId: session.tenantId,
         analysisSessionId: session.id,
@@ -1274,31 +1343,12 @@ export class PerformanceAnalysisService {
         startMs: dto.startMs,
         endMs: dto.endMs,
         notes: dto.notes?.trim() || null,
-        sourceEventId: dto.sourceEventId ?? null,
+        sourceEventId,
         authorUserId: dto.authorUserId ?? null,
+        ...(eventIds.length ? { events: { createMany: { data: eventIds.map((eventId) => ({ eventId })) } } } : {}),
+        ...(playerIds.length ? { players: { createMany: { data: playerIds.map((playerId) => ({ playerId })) } } } : {}),
       },
     });
-    if (dto.eventIds?.length) {
-      const valid = await this.prisma.analysisEvent.findMany({
-        where: {
-          id: { in: dto.eventIds },
-          analysisSessionId: session.id,
-          tenantId: session.tenantId,
-        },
-        select: { id: true },
-      });
-      await this.prisma.analysisClipEvent.createMany({
-        data: valid.map((e) => ({ clipId: clip.id, eventId: e.id })),
-        skipDuplicates: true,
-      });
-    }
-    if (dto.playerIds?.length) {
-      await this.prisma.analysisClipPlayer.createMany({
-        data: dto.playerIds.map((playerId) => ({ clipId: clip.id, playerId })),
-        skipDuplicates: true,
-      });
-    }
-    return clip;
   }
 
   async updateClip(
@@ -1309,7 +1359,10 @@ export class PerformanceAnalysisService {
     const clip = await this.prisma.analysisClip.findUnique({ where: { id: clipId } });
     if (!clip) throw new NotFoundException('Clip não encontrado.');
     this.access.assertTenant(allowedTenantIds, clip.tenantId);
-    if (dto.startMs != null && dto.endMs != null && dto.endMs <= dto.startMs) {
+    const startMs = dto.startMs ?? clip.startMs;
+    const endMs = dto.endMs ?? clip.endMs;
+    if ((dto.startMs !== undefined || dto.endMs !== undefined) &&
+        (!Number.isInteger(startMs) || !Number.isInteger(endMs) || startMs < 0 || endMs <= startMs)) {
       throw new BadRequestException('Intervalo do clip inválido.');
     }
     return this.prisma.analysisClip.update({

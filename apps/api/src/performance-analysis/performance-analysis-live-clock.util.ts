@@ -8,6 +8,8 @@ export type LiveClockState = {
   scoreAway: number | null;
   /** Added to video currentTime when syncing tag to video ms */
   videoSyncOffsetMs: number;
+  /** Elapsed playing time at anchorAt, independent of display clock adjustments. */
+  matchElapsedMs?: number;
 };
 
 export const DEFAULT_LIVE_CLOCK: LiveClockState = {
@@ -31,6 +33,7 @@ export function parseLiveClock(raw: unknown): LiveClockState {
     scoreHome: typeof o.scoreHome === 'number' ? o.scoreHome : null,
     scoreAway: typeof o.scoreAway === 'number' ? o.scoreAway : null,
     videoSyncOffsetMs: typeof o.videoSyncOffsetMs === 'number' ? o.videoSyncOffsetMs : 0,
+    ...(typeof o.matchElapsedMs === 'number' ? { matchElapsedMs: o.matchElapsedMs } : {}),
   };
 }
 
@@ -39,6 +42,11 @@ export function effectiveClockSeconds(state: LiveClockState, nowMs = Date.now())
   if (!state.running || state.anchorAt == null) return state.clockSeconds;
   const elapsed = Math.floor((nowMs - state.anchorAt) / 1000);
   return state.clockSeconds + Math.max(0, elapsed);
+}
+
+export function effectiveMatchElapsedMs(state: LiveClockState, nowMs = Date.now()): number {
+  const elapsed = state.running && state.anchorAt != null ? Math.max(0, nowMs - state.anchorAt) : 0;
+  return (state.matchElapsedMs ?? 0) + elapsed;
 }
 
 export function applyClockCommand(
@@ -52,7 +60,14 @@ export function applyClockCommand(
   },
   nowMs = Date.now(),
 ): LiveClockState {
-  const base = { ...state, clockSeconds: effectiveClockSeconds(state, nowMs) };
+  if (cmd.action === 'set_score') {
+    return { ...state, scoreHome: cmd.scoreHome ?? null, scoreAway: cmd.scoreAway ?? null };
+  }
+  const base = {
+    ...state,
+    clockSeconds: effectiveClockSeconds(state, nowMs),
+    matchElapsedMs: effectiveMatchElapsedMs(state, nowMs),
+  };
   switch (cmd.action) {
     case 'start':
       return { ...base, running: true, anchorAt: nowMs };
@@ -61,7 +76,7 @@ export function applyClockCommand(
     case 'resume':
       return { ...base, running: true, anchorAt: nowMs };
     case 'reset':
-      return { ...DEFAULT_LIVE_CLOCK };
+      return { ...DEFAULT_LIVE_CLOCK, matchElapsedMs: base.matchElapsedMs };
     case 'set_period':
       return {
         ...base,
@@ -75,12 +90,6 @@ export function applyClockCommand(
         running: false,
         anchorAt: null,
         clockSeconds: cmd.clockSeconds ?? 0,
-      };
-    case 'set_score':
-      return {
-        ...base,
-        scoreHome: cmd.scoreHome ?? null,
-        scoreAway: cmd.scoreAway ?? null,
       };
     default:
       return base;

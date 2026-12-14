@@ -4,7 +4,7 @@ import { POSSESSION_STATE_KEYS } from './possession-state.util';
 describe('possession duration metrics', () => {
   it('não reinterpreta posse_bola legado como duração', () => {
     const m = computePossessionDurationMetrics(
-      [{ tagKey: 'posse_bola', startMs: 0, endMs: null }],
+      [{ tagKey: 'posse_bola' }, { tagKey: POSSESSION_STATE_KEYS.our }],
       3,
     );
     expect(m.ourPossessionMs).toBe(0);
@@ -17,13 +17,13 @@ describe('possession duration metrics', () => {
       [
         {
           tagKey: POSSESSION_STATE_KEYS.our,
-          startMs: 0,
-          endMs: 10000,
+          possessionStartMs: 0,
+          possessionEndMs: 10000,
         },
         {
           tagKey: POSSESSION_STATE_KEYS.opponent,
-          startMs: 10000,
-          endMs: 25000,
+          possessionStartMs: 10000,
+          possessionEndMs: 25000,
         },
       ],
       0,

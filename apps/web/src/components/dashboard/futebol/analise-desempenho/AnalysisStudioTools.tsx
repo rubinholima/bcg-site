@@ -27,10 +27,11 @@ type Props = {
   onFilter: (filter: EventFilter) => void;
   onPlay: (eventId: string) => void;
   onPlayMany: (eventIds: string[]) => void;
+  onPlayClips: (clipIds: string[]) => void;
   metrics: TeamMetrics | null;
 };
 
-export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChanged, onFilter, onPlay, onPlayMany, metrics }: Props) {
+export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChanged, onFilter, onPlay, onPlayMany, onPlayClips, metrics }: Props) {
   const [editingId, setEditingId] = useState("");
   const [label, setLabel] = useState("");
   const [color, setColor] = useState("#f59e0b");
@@ -282,6 +283,7 @@ export function AnalysisStudioTools({ tenantId, sessionId, tags, events, onChang
         metrics={metrics}
         onPlay={onPlay}
         onPlayMany={onPlayMany}
+        onPlayClips={onPlayClips}
         onChanged={onChanged}
       />
       {message ? <p className="text-amber-200">{message}</p> : null}

@@ -13,33 +13,28 @@ export type PossessionDurationMetrics = {
 
 type DurationEvent = {
   tagKey: string;
-  startMs: number;
-  endMs: number | null;
+  possessionStartMs?: number | null;
+  possessionEndMs?: number | null;
 };
 
 export function computePossessionDurationMetrics(
   events: DurationEvent[],
   legacyPossessionMarkCount: number,
 ): PossessionDurationMetrics {
-  const intervals: OpenStateInterval[] = events.map((e, idx) => ({
-    eventId: `ev-${idx}`,
-    tagKey: e.tagKey,
-    startMs: e.startMs,
-    endMs: e.endMs,
-  }));
+  const intervals: OpenStateInterval[] = events.flatMap((event, index) =>
+    event.possessionStartMs == null ? [] : [{
+      eventId: `ev-${index}`,
+      tagKey: event.tagKey,
+      startMs: event.possessionStartMs,
+      endMs: event.possessionEndMs ?? null,
+    }],
+  );
 
   const ourMs = sumDurationMs(intervals, POSSESSION_STATE_KEYS.our);
   const oppMs = sumDurationMs(intervals, POSSESSION_STATE_KEYS.opponent);
   const outMs = sumDurationMs(intervals, POSSESSION_STATE_KEYS.out);
   const pct = possessionPercent(ourMs, oppMs);
-  const usesDurationIntervals = events.some(
-    (e) =>
-      (e.tagKey === POSSESSION_STATE_KEYS.our ||
-        e.tagKey === POSSESSION_STATE_KEYS.opponent ||
-        e.tagKey === POSSESSION_STATE_KEYS.out) &&
-      e.endMs != null &&
-      e.endMs > e.startMs,
-  );
+  const usesDurationIntervals = ourMs > 0 || oppMs > 0 || outMs > 0;
 
   return {
     ourPossessionMs: ourMs,

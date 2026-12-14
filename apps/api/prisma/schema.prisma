@@ -9163,6 +9163,8 @@ model AnalysisEvent {
   endMs              Int?
   matchPeriod        String?
   matchClockSeconds  Int?
+  possessionStartMs  Int?
+  possessionEndMs    Int?
   fieldX             Float?
   fieldY             Float?
   /// Grade 3×3 (corredor × terço) — ex.: esq_meio

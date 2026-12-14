@@ -7,13 +7,18 @@ export type YoutubePlayerHandle = {
   play: () => void;
   pause: () => void;
   seekToMs: (ms: number) => void;
+  loadSegment: (startMs: number, endMs: number, autoplay: boolean) => void;
   getPlaybackRate: () => number | null;
   setPlaybackRate: (rate: number) => void;
   getPlayerState: () => YoutubePlayerState | null;
   destroy: () => void;
 };
 
+type YTSegment = { videoId: string; startSeconds: number; endSeconds: number };
+
 type YTPlayer = {
+  loadVideoById: (segment: YTSegment) => void;
+  cueVideoById: (segment: YTSegment) => void;
   getCurrentTime: () => number;
   playVideo: () => void;
   pauseVideo: () => void;
@@ -89,9 +94,11 @@ export async function createYoutubePlayer(
   if (!window.YT?.Player) {
     throw new Error("YouTube IFrame API indisponível neste ambiente.");
   }
+  const mount = document.createElement("div");
+  container.replaceChildren(mount);
   const player = await new Promise<YTPlayer>((resolve, reject) => {
     try {
-      new window.YT!.Player(container, {
+      new window.YT!.Player(mount, {
         videoId,
         width: "100%",
         height: "100%",
@@ -126,6 +133,11 @@ export async function createYoutubePlayer(
       } catch {
         return null;
       }
+    },
+    loadSegment: (startMs, endMs, autoplay) => {
+      const segment = { videoId, startSeconds: startMs / 1000, endSeconds: endMs / 1000 };
+      if (autoplay) player.loadVideoById(segment);
+      else player.cueVideoById(segment);
     },
     play: () => player.playVideo(),
     pause: () => player.pauseVideo(),

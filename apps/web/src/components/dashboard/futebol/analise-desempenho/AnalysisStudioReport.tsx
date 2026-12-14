@@ -31,10 +31,11 @@ type Props = {
   metrics: TeamMetrics | null;
   onPlay: (eventId: string) => void;
   onPlayMany: (eventIds: string[]) => void;
+  onPlayClips: (clipIds: string[]) => void;
   onChanged: () => void;
 };
 
-export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metrics, onPlay, onPlayMany, onChanged }: Props) {
+export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metrics, onPlay, onPlayMany, onPlayClips, onChanged }: Props) {
   const [charts, setCharts] = useState<ChartConfig[]>([
     { id: "acoes", title: "Ações", type: "bar" },
   ]);
@@ -225,7 +226,7 @@ export function AnalysisStudioReport({ tenantId, sessionId, tags, events, metric
               }}>Tirar</Button>
             </div>
           ))}
-          <Button type="button" size="sm" variant="outline" onClick={() => onPlayMany(collection.items.map((item) => item.clip?.sourceEventId).filter((id): id is string => Boolean(id)))}>Reproduzir</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => onPlayClips(collection.items.map((item) => item.clipId))}>Reproduzir</Button>
         </div>
       ))}
       <Button type="button" size="sm" variant="outline" onClick={() => {

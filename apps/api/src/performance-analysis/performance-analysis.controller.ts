@@ -310,15 +310,16 @@ export class PerformanceAnalysisController {
     @Body()
     body: {
       target: 'our' | 'opponent' | 'out';
-      startMs: number;
-      matchPeriod?: string;
-      matchClockSeconds?: number;
-      videoSourceId?: string;
+      startMs?: number | null;
+      videoSourceId?: string | null;
       clientEventKey?: string;
     },
   ) {
-    if (!body?.target || body.startMs == null) {
-      throw new BadRequestException('target e startMs são obrigatórios.');
+    if (!body || !['our', 'opponent', 'out'].includes(body.target)) {
+      throw new BadRequestException('Estado de posse inválido.');
+    }
+    if (body.startMs != null && (!Number.isInteger(body.startMs) || body.startMs < 0)) {
+      throw new BadRequestException('Tempo de vídeo inválido.');
     }
     return this.service.transitionPossessionState(
       sessionId,

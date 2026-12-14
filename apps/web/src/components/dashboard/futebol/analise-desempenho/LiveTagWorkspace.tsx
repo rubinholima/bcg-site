@@ -37,6 +37,9 @@ import {
 } from "@/lib/live-tag-shortcuts";
 import {
   type AnalysisEventRow,
+  type AnalysisClipPlayback,
+  type AnalysisClipRow,
+  type AnalysisVideoSourcePublic,
   type AnalysisSessionDetail,
   type AnalysisTagDefinition,
   type TeamMetrics,
@@ -66,8 +69,8 @@ import {
   type StudioMode,
 } from "@/lib/analysis-studio-layout";
 import { virtualClipBounds } from "@/lib/analysis-virtual-clip";
-import { clipShouldStop, editClipBounds, filterStudioEvents, type EventFilter } from "@/lib/analysis-studio-completion";
-import { applyHandleDrag, applyLabelSelection, joinLabels, moveItem, nextQueueIndex, pointerToTimelineMs, splitLabels } from "@/lib/analysis-studio-082";
+import { editClipBounds, filterStudioEvents, type EventFilter } from "@/lib/analysis-studio-completion";
+import { applyHandleDrag, applyLabelSelection, joinLabels, moveItem, pointerToTimelineMs, splitLabels } from "@/lib/analysis-studio-082";
 import { freezeReview, readLabels } from "@/lib/analysis-studio-083";
 import { AnalysisVideoFrameLayer } from "./AnalysisVideoFrameLayer";
 import { dragStudioDivider, toggleStudioPanel } from "@/lib/analysis-studio-layout";
@@ -89,6 +92,7 @@ type LiveClockDto = {
   period: string;
   clockSeconds: number;
   effectiveClockSeconds: number;
+  effectiveMatchElapsedMs: number;
   display: string;
   scoreHome: number | null;
   scoreAway: number | null;
@@ -129,6 +133,9 @@ const OUTCOME_LABEL: Record<string, string> = {
   contra: "Contra",
 };
 
+type PlaybackItem = { kind: "event" | "clip"; id: string };
+type Segment = { sourceId: string; startMs: number; endMs: number };
+
 type Props = {
   sessionId: string;
   tenantId: string;
@@ -156,7 +163,9 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [selectedOpponentPlayerId, setSelectedOpponentPlayerId] = useState("");
   const [selectedZone, setSelectedZone] = useState<AnalysisPitchZoneKey | null>(null);
   const [fieldXY, setFieldXY] = useState<{ x: number; y: number } | null>(null);
-  const [videoSourceId, setVideoSourceId] = useState("");
+  const [clips, setClips] = useState<AnalysisClipRow[]>([]);
+  const [playbackSource, setPlaybackSource] = useState<AnalysisVideoSourcePublic>();
+  const [segment, setSegment] = useState<Segment | null>(null);
   const [drawToolActive, setDrawToolActive] = useState(false);
   const [drawStrokes, setDrawStrokes] = useState<AnalysisVideoStroke[]>([]);
   const [resetOpen, setResetOpen] = useState(false);
@@ -169,14 +178,17 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const [eventFilter, setEventFilter] = useState<EventFilter>({});
   const [drawingDoc, setDrawingDoc] = useState<TacticalVectorDocument>(emptyTacticalDocument());
   const [savedDrawings, setSavedDrawings] = useState<Array<{ startMs: number; endMs: number | null; vectorJson: TacticalVectorDocument | null }>>([]);
-  const clipEndRef = useRef<number | null>(null);
-  const queueRef = useRef<string[] | null>(null);
+  const segmentRef = useRef<Segment | null>(null);
+  const finishedRef = useRef(false);
+  const requestRef = useRef(0);
+  const youtubeSourceRef = useRef<string | undefined>(undefined);
+  const queueRef = useRef<PlaybackItem[] | null>(null);
   const queueIndexRef = useRef(0);
-  const clipEndHandlerRef = useRef<(pause?: () => void) => void>(() => undefined);
-  const clipArmedRef = useRef(false);
+  const possessionRequests = useRef<Promise<void>>(Promise.resolve());
+  const clipEndHandlerRef = useRef<() => void>(() => undefined);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [showDrawings, setShowDrawings] = useState(true);
-  const [clipDraft, setClipDraft] = useState<{ eventId: string; startSec: string; endSec: string; clipId?: string } | null>(null);
+  const [clipDraft, setClipDraft] = useState<{ eventId: string | null; videoSourceId: string; startSec: string; endSec: string; clipId?: string } | null>(null);
   const [clipMessage, setClipMessage] = useState("");
   const [videoTimeMs, setVideoTimeMs] = useState(0);
   const [listOutcome, setListOutcome] = useState("");
@@ -195,13 +207,15 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   const lastPlayerRef = useRef("");
 
   const reloadEvents = useCallback(async () => {
-    const [{ data: evs }, { data: m }] = await Promise.all([
+    const [{ data: evs }, { data: m }, { data: savedClips }] = await Promise.all([
       api.get<AnalysisEventRow[]>(`/performance-analysis/sessions/${sessionId}/events`),
       api.get<{ team: TeamMetrics; possession?: typeof possession }>(
         `/performance-analysis/sessions/${sessionId}/metrics`,
       ),
+      api.get<AnalysisClipRow[]>(`/performance-analysis/sessions/${sessionId}/clips`),
     ]);
     setEvents(Array.isArray(evs) ? evs : []);
+    setClips(Array.isArray(savedClips) ? savedClips : []);
     setMetrics(m.team);
     if (m.possession) setPossession(m.possession);
   }, [sessionId]);
@@ -220,7 +234,6 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
       setClock(sess.session.liveClock as LiveClockDto);
       setRoster(ros.players ?? []);
       setOpponentRoster(opp.players ?? []);
-      if (sess.videoSources[0]?.id) setVideoSourceId(sess.videoSources[0].id);
       await reloadEvents();
     } finally {
       setLoading(false);
@@ -270,6 +283,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
           ? {
               ...c,
               effectiveClockSeconds: c.effectiveClockSeconds + 1,
+              effectiveMatchElapsedMs: c.effectiveMatchElapsedMs + 1000,
               display: formatClockDisplay(c.effectiveClockSeconds + 1),
             }
           : c,
@@ -294,7 +308,8 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     );
   }, [opponentRoster, opponentSearch]);
 
-  const activeVideo = detail?.videoSources.find((v) => v.id === videoSourceId);
+  const activeVideo = playbackSource ?? detail?.videoSources[0];
+  const sessionVideo = detail?.videoSources.find((video) => video.id === activeVideo?.id);
   const youtubeVideoId = extractYoutubeVideoId(activeVideo?.externalUrl);
   const streamPath = activeVideo?.streamUrl ? `/api${activeVideo.streamUrl}` : null;
   const videoCaps = getVideoTimeCapabilities(Boolean(streamPath), Boolean(youtubeVideoId), youtubeReady);
@@ -306,47 +321,57 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
       return;
     }
     let handle: YoutubePlayerHandle | null = null;
+    let cancelled = false;
     const el = youtubeContainerRef.current;
-    void createYoutubePlayer(el, youtubeVideoId, clock?.videoSyncOffsetMs ?? 0)
+    void createYoutubePlayer(el, youtubeVideoId)
       .then((h) => {
+        if (cancelled) { h.destroy(); return; }
         handle = h;
+        youtubeSourceRef.current = activeVideo?.id;
         setYoutubePlayer(h);
         setYoutubeReady(true);
       })
       .catch(() => {
+        if (cancelled) return;
+        setClipMessage("Não foi possível carregar o vídeo do YouTube.");
         setYoutubePlayer(null);
         setYoutubeReady(false);
       });
     return () => {
+      cancelled = true;
       handle?.destroy();
+      youtubeSourceRef.current = undefined;
       setYoutubePlayer(null);
       setYoutubeReady(false);
     };
-  }, [youtubeVideoId, activeVideo?.id, clock?.videoSyncOffsetMs]);
+  }, [youtubeVideoId, activeVideo?.id]);
 
   const ourTeamLabel = "Nosso time";
   const opponentTeamLabel = "Adversário";
 
   async function clockCmd(body: Record<string, unknown>) {
-    const { data } = await api.patch<{ liveClock: LiveClockDto }>(
+    const request = possessionRequests.current.then(() => api.patch<{ liveClock: LiveClockDto }>(
       `/performance-analysis/sessions/${sessionId}/live-clock`,
       body,
-    );
+    ));
+    possessionRequests.current = request.then(() => undefined, () => undefined);
+    const { data } = await request;
     setClock(data.liveClock);
+    if (body.action === "set_period" || body.action === "reset" || body.action === "pause") await reloadEvents();
   }
 
   function captureVideoMs(): number | null {
-    const fromYt = readYoutubeTimeMs(youtubePlayer);
+    const fromYt = youtubeSourceRef.current === activeVideo?.id ? readYoutubeTimeMs(youtubePlayer) : null;
     if (fromYt != null) return fromYt;
-    const fromVideo = readHtml5TimeMs(videoRef, clock?.videoSyncOffsetMs ?? 0);
+    const fromVideo = readHtml5TimeMs(videoRef, 0);
     if (fromVideo != null) return fromVideo;
     return null;
   }
 
   function stampNow() {
-    const vid = captureVideoMs();
+    const vid = sessionVideo ? captureVideoMs() : null;
     return {
-      startMs: vid ?? clock?.videoSyncOffsetMs ?? 0,
+      startMs: vid == null ? 0 : Math.max(0, vid + (clock?.videoSyncOffsetMs ?? 0)),
       matchClockSeconds: clock?.effectiveClockSeconds ?? 0,
       matchPeriod: clock?.period ?? "1T",
       videoTimeUnknown: vid == null && !youtubeVideoId && !streamPath,
@@ -374,7 +399,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
         startMs: stamp.startMs ?? 0,
         matchPeriod: stamp.matchPeriod,
         matchClockSeconds: stamp.matchClockSeconds,
-        videoSourceId: activeVideo?.id ?? null,
+        videoSourceId: sessionVideo?.id ?? null,
         liveCaptureStamp: true,
         source: "LIVE",
       },
@@ -406,10 +431,10 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     const patch: Record<string, unknown> = {};
     if (outcome || selectedOutcome) patch.outcome = outcome ?? selectedOutcome;
     if (selectedQualifier) patch.eventQualifier = selectedQualifier;
-    if (teamSide === "proprio" && selectedPlayerId) {
+    if (pendingCapture.teamSide === "proprio" && selectedPlayerId) {
       patch.playerId = selectedPlayerId;
     }
-    if (teamSide === "adversario" && selectedOpponentPlayerId) {
+    if (pendingCapture.teamSide === "adversario" && selectedOpponentPlayerId) {
       patch.opponentPlayerId = selectedOpponentPlayerId;
     }
     if (selectedZone) {
@@ -426,7 +451,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     } else {
       analysisEventQueue.patchPayload(pendingCapture.clientEventKey, patch);
     }
-    if (selectedPlayerId) lastPlayerRef.current = selectedPlayerId;
+    if (pendingCapture.teamSide === "proprio" && selectedPlayerId) lastPlayerRef.current = selectedPlayerId;
     setPendingCapture(null);
     setSelectedZone(null);
     setFieldXY(null);
@@ -435,16 +460,23 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
 
   async function transitionPossession(target: "our" | "opponent" | "out") {
     if (!clock) return;
-    const stamp = stampNow();
-    await api.post(`/performance-analysis/sessions/${sessionId}/possession-transition`, {
+    const videoMs = sessionVideo ? captureVideoMs() : null;
+    const transition = {
       target,
-      startMs: stamp.startMs,
-      matchPeriod: stamp.matchPeriod,
-      matchClockSeconds: stamp.matchClockSeconds,
-      videoSourceId: activeVideo?.id ?? null,
-      clientEventKey: `pos-${target}-${stamp.startMs}`,
+      startMs: videoMs,
+      videoSourceId: videoMs == null ? null : sessionVideo?.id,
+      clientEventKey: crypto.randomUUID(),
+    };
+    const request = possessionRequests.current.then(async () => {
+      await api.post(`/performance-analysis/sessions/${sessionId}/possession-transition`, transition);
     });
-    await reloadEvents();
+    possessionRequests.current = request.catch(() => undefined);
+    try {
+      await request;
+      await reloadEvents();
+    } catch {
+      setClipMessage("Não foi possível registrar a mudança de posse.");
+    }
   }
 
   async function undoLast() {
@@ -456,6 +488,10 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }
 
   function togglePlayPause() {
+    if (segmentRef.current && finishedRef.current && queueRef.current) {
+      queueSeek(queueIndexRef.current);
+      return;
+    }
     if (youtubePlayer && videoCaps.canPlayPause) {
       const st = youtubePlayer.getPlayerState();
       if (st === "playing") youtubePlayer.pause();
@@ -469,56 +505,101 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }
 
   function seekVideoMs(ms: number) {
-    if (youtubePlayer && videoCaps.canSeek) {
-      youtubePlayer.seekToMs(ms);
-      return;
+    const bounds = segmentRef.current;
+    const target = bounds ? Math.min(bounds.endMs, Math.max(bounds.startMs, ms)) : ms;
+    if (youtubePlayer && videoCaps.canSeek) youtubePlayer.seekToMs(target);
+    else if (videoRef.current?.readyState) videoRef.current.currentTime = target / 1000;
+  }
+
+  async function playQueueItem(index: number, request: number) {
+    const queue = queueRef.current;
+    if (!queue) return;
+    for (let i = index; i < queue.length; i += 1) {
+      const item = queue[i];
+      const event = item.kind === "event" ? events.find((row) => row.id === item.id) : undefined;
+      const saved = event && (clips.find((clip) => clip.sourceEventId === event.id) ??
+        clips.find((clip) => clip.events?.some((link) => link.event.id === event.id)));
+      const clipId = item.kind === "clip" ? item.id : saved?.id;
+      try {
+        let source: AnalysisVideoSourcePublic | undefined;
+        let bounds: { startMs: number; endMs: number } | undefined;
+        if (clipId) {
+          const { data } = await api.get<AnalysisClipPlayback>(`/performance-analysis/clips/${clipId}/playback`);
+          source = data.videoSource;
+          bounds = data.clip;
+        } else if (event?.videoSourceId) {
+          source = detail?.videoSources.find((video) => video.id === event.videoSourceId);
+          const tag = detail?.tags.find((entry) => entry.id === event.tagDefinitionId);
+          bounds = virtualClipBounds(event.startMs, tag?.autoClipPreMs ?? 8000, tag?.autoClipPostMs ?? 4000, source?.durationMs);
+        }
+        if (request !== requestRef.current) return;
+        if (!source || !bounds || (!source.streamUrl && !extractYoutubeVideoId(source.externalUrl))) {
+          setClipMessage("O item não tem uma fonte de vídeo reproduzível.");
+          continue;
+        }
+        const eventId = event?.id ?? clips.find((clip) => clip.id === clipId)?.sourceEventId ?? null;
+        queueIndexRef.current = i;
+        setClipMessage("");
+        setSelectedEventId(eventId);
+        setClipDraft({
+          eventId,
+          videoSourceId: source.id,
+          clipId,
+          startSec: String(bounds.startMs / 1000),
+          endSec: String(bounds.endMs / 1000),
+        });
+        setPlaybackSource(source);
+        setSegment({ sourceId: source.id, startMs: bounds.startMs, endMs: bounds.endMs });
+        return;
+      } catch {
+        if (request !== requestRef.current) return;
+        setClipMessage("Não foi possível carregar o clipe.");
+      }
     }
-    const el = videoRef.current;
-    if (el) el.currentTime = ms / 1000;
+  }
+
+  function queueSeek(index: number) {
+    segmentRef.current = null;
+    setSegment(null);
+    videoRef.current?.pause();
+    youtubePlayer?.pause();
+    void playQueueItem(index, ++requestRef.current);
+  }
+
+  function startQueue(items: PlaybackItem[]) {
+    if (!items.length) return;
+    queueRef.current = items;
+    queueIndexRef.current = 0;
+    queueSeek(0);
   }
 
   function playEventClip(eventId: string) {
-    const ev = events.find((item) => item.id === eventId);
-    if (!ev) return;
-    const tag = detail?.tags.find((item) => item.id === ev.tagDefinitionId);
-    const bounds = virtualClipBounds(ev.startMs, tag?.autoClipPreMs ?? 8000, tag?.autoClipPostMs ?? 4000, activeVideo?.durationMs);
-    clipEndRef.current = bounds.endMs;
-    clipArmedRef.current = false;
-    window.setTimeout(() => {
-      clipArmedRef.current = true;
-    }, 400);
-    setSelectedEventId(eventId);
-    setClipDraft({ eventId, startSec: String(Math.round(bounds.startMs / 1000)), endSec: String(Math.round(bounds.endMs / 1000)) });
-    seekVideoMs(bounds.startMs);
-    const el = videoRef.current;
-    if (el) void el.play();
-    youtubePlayer?.play();
+    startQueue([{ kind: "event", id: eventId }]);
   }
 
-  function advanceClip(pause?: () => void) {
-    pause?.();
-    const queue = queueRef.current;
-    const next = queue ? nextQueueIndex(queueIndexRef.current, queue.length) : null;
-    if (queue && next != null) {
-      queueIndexRef.current = next;
-      playEventClip(queue[next]);
-      return;
+  function advanceClip() {
+    if (queueRef.current && queueIndexRef.current + 1 < queueRef.current.length) {
+      queueSeek(queueIndexRef.current + 1);
     }
-    queueRef.current = null;
-    clipEndRef.current = null;
   }
   clipEndHandlerRef.current = advanceClip;
 
   function previousClip() {
-    const queue = queueRef.current;
-    if (!queue || queueIndexRef.current <= 0) return;
-    queueIndexRef.current -= 1;
-    playEventClip(queue[queueIndexRef.current]);
+    if (queueRef.current && queueIndexRef.current > 0) queueSeek(queueIndexRef.current - 1);
+  }
+
+  function clearPlayback() {
+    requestRef.current += 1;
+    segmentRef.current = null;
+    queueRef.current = null;
+    setSegment(null);
+    // YouTube drops the native segment end after a seek.
+    if (youtubePlayer) youtubePlayer.seekToMs(youtubePlayer.getCurrentTimeMs() ?? videoTimeMs);
   }
 
   function freezeSelected() {
     const event = events.find((item) => item.id === selectedEventId);
-    const plan = freezeReview(event?.startMs ?? videoTimeMs);
+    const plan = freezeReview(event?.videoSourceId === activeVideo?.id ? event?.startMs ?? videoTimeMs : videoTimeMs);
     seekVideoMs(plan.seekMs);
     videoRef.current?.pause();
     youtubePlayer?.pause();
@@ -527,39 +608,49 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }
 
   function playMany(eventIds: string[]) {
-    const ids = eventIds.filter((id) => events.some((event) => event.id === id));
-    if (!ids.length) return;
-    queueRef.current = ids;
-    queueIndexRef.current = 0;
-    playEventClip(ids[0]);
+    startQueue(eventIds.map((id) => ({ kind: "event", id })));
+  }
+
+  function playClips(clipIds: string[]) {
+    startQueue(clipIds.map((id) => ({ kind: "clip", id })));
   }
 
   async function saveClipDraft() {
-    if (!clipDraft || !activeVideo?.id) return;
+    if (!clipDraft || !activeVideo || clipDraft.videoSourceId !== activeVideo.id) return;
+    if (!Number.isFinite(Number(clipDraft.startSec)) || !Number.isFinite(Number(clipDraft.endSec))) {
+      setClipMessage("Informe tempos válidos para o clipe.");
+      return;
+    }
     const edited = editClipBounds(
       { startMs: 0, endMs: 1 },
-      { startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 },
+      { startMs: Math.round(Number(clipDraft.startSec) * 1000), endMs: Math.round(Number(clipDraft.endSec) * 1000) },
       activeVideo.durationMs,
     );
     if ("error" in edited) {
       setClipMessage(edited.error);
       return;
     }
-    if (clipDraft.clipId) {
-      await api.patch(`/performance-analysis/clips/${clipDraft.clipId}`, edited);
-    } else {
-      const created = await api.post<{ id: string }>(`/performance-analysis/sessions/${sessionId}/clips`, {
-        videoSourceId: activeVideo.id,
-        title: "Clipe ajustado",
-        startMs: edited.startMs,
-        endMs: edited.endMs,
-        sourceEventId: clipDraft.eventId,
-        eventIds: [clipDraft.eventId],
-      });
-      setClipDraft((current) => (current ? { ...current, clipId: created.data.id } : current));
+    try {
+      let clipId = clipDraft.clipId;
+      if (clipId) {
+        await api.patch(`/performance-analysis/clips/${clipId}`, edited);
+      } else {
+        const created = await api.post<{ id: string }>(`/performance-analysis/sessions/${sessionId}/clips`, {
+          videoSourceId: activeVideo.id,
+          title: "Clipe ajustado",
+          startMs: edited.startMs,
+          endMs: edited.endMs,
+          sourceEventId: clipDraft.eventId,
+          eventIds: clipDraft.eventId ? [clipDraft.eventId] : [],
+        });
+        clipId = created.data.id;
+      }
+      setClipDraft((current) => current === clipDraft ? { ...current, clipId } : current);
+      await reloadEvents();
+      setClipMessage("Limites do clipe salvos. O instante da tag não mudou.");
+    } catch {
+      setClipMessage("Não foi possível salvar os limites do clipe.");
     }
-    clipEndRef.current = edited.endMs;
-    setClipMessage("Limites do clipe salvos. O instante da tag não mudou.");
   }
 
   function startDrag(edge: "left" | "right" | "timeline" | "quadCol" | "quadRow", event: React.PointerEvent) {
@@ -611,15 +702,15 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
     } as const;
     const open = [...events]
       .reverse()
-      .find((e) => e.tagDefinition?.key && e.tagDefinition.key in keys && e.endMs == null);
+      .find((e) => e.tagDefinition?.key && e.tagDefinition.key in keys && e.possessionStartMs != null && e.possessionEndMs == null);
     if (!open?.tagDefinition?.key) return null;
     const label = keys[open.tagDefinition.key as keyof typeof keys];
     const elapsedSec =
-      open.matchClockSeconds != null && clock?.effectiveClockSeconds != null
-        ? Math.max(0, clock.effectiveClockSeconds - open.matchClockSeconds)
+      open.possessionStartMs != null && clock?.effectiveMatchElapsedMs != null
+        ? Math.max(0, Math.floor((clock.effectiveMatchElapsedMs - open.possessionStartMs) / 1000))
         : null;
     return { label, elapsedSec, eventId: open.id };
-  }, [events, clock?.effectiveClockSeconds, ourTeamLabel, opponentTeamLabel]);
+  }, [events, clock?.effectiveMatchElapsedMs, ourTeamLabel, opponentTeamLabel]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -654,15 +745,49 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
   }, [detail?.tags, teamSide, clock, videoCaps.canPlayPause]);
 
   useEffect(() => {
+    if (!segment || segment.sourceId !== activeVideo?.id) return;
+    const activate = () => {
+      finishedRef.current = false;
+      segmentRef.current = segment;
+    };
+    if (youtubeVideoId) {
+      if (youtubePlayer && youtubeSourceRef.current === segment.sourceId) {
+        youtubePlayer.loadSegment(segment.startMs, segment.endMs, true);
+        activate();
+      }
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    const start = () => {
+      video.currentTime = segment.startMs / 1000;
+      activate();
+      void video.play().catch(() => undefined);
+    };
+    if (video.readyState >= 1) start();
+    else video.addEventListener("loadedmetadata", start, { once: true });
+    return () => video.removeEventListener("loadedmetadata", start);
+  }, [segment, activeVideo?.id, youtubePlayer, youtubeVideoId]);
+
+  function checkClipEnd(ms: number, pause: () => void, ended = false) {
+    const bounds = segmentRef.current;
+    if (!bounds || finishedRef.current || (!ended && ms < bounds.endMs)) return;
+    finishedRef.current = true;
+    pause();
+    clipEndHandlerRef.current();
+  }
+
+  useEffect(() => {
     if (!youtubePlayer) return;
     const id = window.setInterval(() => {
       const ms = youtubePlayer.getCurrentTimeMs();
       if (ms == null) return;
       setVideoTimeMs(ms);
-      if (clipArmedRef.current && clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
-        clipEndHandlerRef.current(() => youtubePlayer.pause());
+      const state = youtubePlayer.getPlayerState();
+      if (state === "playing" || state === "paused" || state === "ended") {
+        checkClipEnd(ms, () => youtubePlayer.pause(), state === "ended");
       }
-    }, 250);
+    }, 100);
     return () => window.clearInterval(id);
   }, [youtubePlayer]);
 
@@ -862,6 +987,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 onFilter={setEventFilter}
                 onPlay={playEventClip}
                 onPlayMany={playMany}
+                onPlayClips={playClips}
                 metrics={metrics}
               />
             ) : studioLayout.mode === "drawing" ? (
@@ -871,10 +997,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 <Button
                   type="button"
                   size="sm"
+                  disabled={!sessionVideo}
                   onClick={() => {
-                    if (!activeVideo?.id) return;
+                    if (!sessionVideo?.id) return;
                     void api.post(`/performance-analysis/sessions/${sessionId}/video-annotations`, {
-                      videoSourceId: activeVideo.id,
+                      videoSourceId: sessionVideo.id,
                       startMs: videoTimeMs,
                       endMs: videoTimeMs + 4000,
                       strokes: drawStrokes,
@@ -885,10 +1012,10 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 >
                   Salvar desenho
                 </Button>
-                {streamPath && activeVideo?.id ? (
+                {streamPath && sessionVideo?.id ? (
                   <AnalysisVideoTelestrationToolbar
                     sessionId={sessionId}
-                    videoSourceId={activeVideo.id}
+                    videoSourceId={sessionVideo.id}
                     videoRef={videoRef}
                     toolActive={drawToolActive}
                     setToolActive={setDrawToolActive}
@@ -1020,15 +1147,19 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
             <>
               {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
               <video
+                key={activeVideo?.id}
                 ref={videoRef}
                 src={streamPath}
+                onEnded={() => checkClipEnd(videoTimeMs, () => undefined, true)}
                 className="h-full w-full object-contain"
                 onTimeUpdate={(e) => {
                   const ms = Math.round(e.currentTarget.currentTime * 1000);
                   setVideoTimeMs(ms);
-                  if (clipArmedRef.current && clipEndRef.current != null && clipShouldStop(ms, clipEndRef.current)) {
-                    advanceClip(() => e.currentTarget.pause());
-                  }
+                  checkClipEnd(ms, () => {
+                    e.currentTarget.pause();
+                    const end = segmentRef.current?.endMs;
+                    if (end != null && ms > end) e.currentTarget.currentTime = end / 1000;
+                  });
                 }}
                 onRateChange={(e) => setPlaybackRate(e.currentTarget.playbackRate)}
               />
@@ -1060,12 +1191,12 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
               <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(Math.max(0, cur - 5000)); }}>−5s</Button>
               <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={previousClip}>Anterior</Button>
               <Button type="button" size="sm" variant="secondary" className="h-8" onClick={togglePlayPause}><Play className="h-4 w-4" /></Button>
-              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => advanceClip(() => videoRef.current?.pause())}>Próximo</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={advanceClip}>Próximo</Button>
               <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { const cur = captureVideoMs(); if (cur != null) seekVideoMs(cur + 5000); }}>+5s</Button>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-1">
-              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { queueRef.current = null; clipEndRef.current = null; }}>Contínuo</Button>
-              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => selectedEventId && playEventClip(selectedEventId)}>Repetir</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={clearPlayback}>Contínuo</Button>
+              <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => { if (queueRef.current) queueSeek(queueIndexRef.current); }}>Repetir</Button>
               <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={freezeSelected}>Congelar quadro</Button>
               <Button type="button" size="sm" variant="outline" className="h-8 border-[#344155] bg-[#243247] text-[#F1F5F9]" onClick={() => setShowDrawings((value) => !value)}>{showDrawings ? "Ocultar desenho" : "Ver desenho"}</Button>
               <span className="rounded bg-black px-2 py-1 text-xs text-[#F1F5F9]">{formatClockDisplay(Math.floor(videoTimeMs / 1000))}</span>
@@ -1123,11 +1254,11 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                 </div>
                 <div className="flex gap-1">
                   <Button type="button" size="sm" onClick={() => void saveClipDraft()}>Salvar clipe</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => { setClipDraft(null); clipEndRef.current = null; }}>Cancelar</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => { setClipDraft(null); clearPlayback(); }}>Cancelar</Button>
                 </div>
-                {clipMessage ? <p className="text-[10px] text-amber-200">{clipMessage}</p> : null}
               </div>
             ) : null}
+            {clipMessage ? <p className="text-[10px] text-amber-200">{clipMessage}</p> : null}
             <div className="min-h-0 flex-1 overflow-y-auto">
             {tagsByGroup.map(([group, tags]) => {
               const rows = filterStudioEvents(
@@ -1224,7 +1355,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                               if (!track || !clipDraft) return;
                               const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left, trackWidth: track.width, spanMs: span });
                               const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "start", ms, activeVideo?.durationMs);
-                              if (!("error" in next)) setClipDraft({ ...clipDraft, startSec: String(Math.round(next.startMs / 1000)) });
+                              if (!("error" in next)) setClipDraft({ ...clipDraft, startSec: String(next.startMs / 1000) });
                             };
                             const up = () => {
                               window.removeEventListener("pointermove", move);
@@ -1243,7 +1374,7 @@ export function LiveTagWorkspace({ sessionId, tenantId, mode }: Props) {
                               if (!track || !clipDraft) return;
                               const ms = pointerToTimelineMs({ clientX: ev.clientX, trackLeft: track.left, trackWidth: track.width, spanMs: span });
                               const next = applyHandleDrag({ startMs: Number(clipDraft.startSec) * 1000, endMs: Number(clipDraft.endSec) * 1000 }, "end", ms, activeVideo?.durationMs);
-                              if (!("error" in next)) setClipDraft({ ...clipDraft, endSec: String(Math.round(next.endMs / 1000)) });
+                              if (!("error" in next)) setClipDraft({ ...clipDraft, endSec: String(next.endMs / 1000) });
                             };
                             const up = () => {
                               window.removeEventListener("pointermove", move);
