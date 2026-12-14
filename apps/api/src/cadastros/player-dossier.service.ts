@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { resolvePublicMediaUrl } from '../common/public-media-url.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlayersService } from './players.service';
 import { FmfMatchReportService } from '../fmf-scraper/fmf-match-report.service';
@@ -342,7 +343,7 @@ export class PlayerDossierService {
       cover: {
         name: player.name,
         nickname: reg.nickname,
-        photoUrl: player.photoUrl,
+        photoUrl: resolvePublicMediaUrl(player.photoUrl) || null,
         jerseyNumber: player.jerseyNumber,
         category: player.category,
         position: player.position,
