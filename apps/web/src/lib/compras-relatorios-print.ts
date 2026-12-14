@@ -1,7 +1,7 @@
 import { formatDateDayMonYear } from "@/lib/format-date";
 import { printHtmlDocument } from "@/lib/futebol-relatorios-print";
 import { REPORT_PRINT_BREAK_CSS, wrapPrintRootDocument } from "@/lib/report-print-layout";
-import type { ComprasEstoqueReport } from "@/lib/compras-relatorios-types";
+import type { ComprasEstoqueReport, ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
 import { scopeLabel } from "@/lib/compras-relatorios-types";
 
 const ADM = {
@@ -200,4 +200,117 @@ export function buildComprasEstoquePrintHtml(report: ComprasEstoqueReport): stri
 
 export function printComprasEstoqueReport(report: ComprasEstoqueReport): void {
   printHtmlDocument(buildComprasEstoquePrintHtml(report), "Relatório — Estoque e Compras");
+}
+
+function moneyLabel(value: number | null, currency: string): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  if (currency === "BRL") return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return `${currency} ${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function qtyLabel(value: number): string {
+  return value.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+}
+
+function avgLabel(value: number | null, currency: string): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  if (currency === "BRL") {
+    return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 4 });
+  }
+  return `${currency} ${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+}
+
+export function consolidatedPeriodText(report: ConsolidatedPurchaseReport): string {
+  if (report.filters.periodMode === "custom") {
+    const from = formatDateDayMonYear(new Date(`${report.filters.from}T12:00:00`));
+    const to = formatDateDayMonYear(new Date(`${report.filters.to}T12:00:00`));
+    return `${from} a ${to}`;
+  }
+  return report.filters.periodLabel;
+}
+
+export function consolidatedFilterText(report: ConsolidatedPurchaseReport): string {
+  const parts = [
+    report.tenant.name,
+    consolidatedPeriodText(report),
+    report.filters.departmentName ? `Departamento: ${report.filters.departmentName}` : "Todos os departamentos",
+    report.filters.productName ? `Produto: ${report.filters.productName}` : "Todos os produtos",
+    report.filters.categoryLabel ? `Categoria: ${report.filters.categoryLabel}` : "Todas as categorias",
+  ];
+  return parts.join(" · ");
+}
+
+function consolidatedTables(report: ConsolidatedPurchaseReport): string {
+  if (report.currencies.length === 0) {
+    return `<p class="muted">Nenhuma compra concluída no período.</p>`;
+  }
+  return report.currencies
+    .map((block) => {
+      const departments = block.departments
+        .map((department) => {
+          const body = department.products
+            .map(
+              (row) => `<tr>
+                <td>${esc(row.productName)}</td>
+                <td>${esc(row.categoryLabel ?? "—")}</td>
+                <td>${esc(row.unit)}</td>
+                <td class="num">${esc(qtyLabel(row.quantity))}</td>
+                <td class="num">${esc(avgLabel(row.averageUnitPrice, block.currency))}</td>
+                <td class="num">${esc(moneyLabel(row.totalAmount, block.currency))}</td>
+              </tr>`,
+            )
+            .join("");
+          return `<h3>${esc(department.departmentName)}</h3>
+            <table class="data">
+              <thead><tr>
+                <th>Produto</th><th>Categoria</th><th>Unidade</th><th>Quantidade</th><th>Preço médio</th><th>Total</th>
+              </tr></thead>
+              <tbody>${body}</tbody>
+              <tfoot><tr>
+                <td colspan="5"><strong>Subtotal do departamento</strong></td>
+                <td class="num"><strong>${esc(moneyLabel(department.subtotal, block.currency))}</strong></td>
+              </tr></tfoot>
+            </table>`;
+        })
+        .join("");
+      return `<section class="section">
+        <h2>Moeda ${esc(block.currency)}</h2>
+        ${departments}
+        <p class="grand"><strong>Total geral:</strong> ${esc(moneyLabel(block.grandTotal, block.currency))}</p>
+      </section>`;
+    })
+    .join("");
+}
+
+export function buildConsolidatedPurchasePrintHtml(report: ConsolidatedPurchaseReport): string {
+  const title = `Compras consolidadas — ${report.tenant.name}`;
+  const styles = `
+    @page { size: A4 landscape; margin: 10mm; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #111; margin: 0; }
+    h1 { font-size: 18px; margin: 0 0 4px; color: ${ADM.emeraldDark}; }
+    h2 { font-size: 13px; margin: 18px 0 8px; color: ${ADM.sky}; border-bottom: 2px solid ${ADM.emeraldLight}; padding-bottom: 4px; }
+    h3 { font-size: 12px; margin: 12px 0 6px; color: ${ADM.emeraldDark}; }
+    .brand-bar { height: 4px; background: linear-gradient(90deg, ${ADM.emerald}, ${ADM.sky}); margin-bottom: 10px; border-radius: 2px; }
+    .meta { color: #444; margin-bottom: 10px; line-height: 1.5; }
+    table.data { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+    table.data th, table.data td { border: 1px solid #ccc; padding: 5px 6px; vertical-align: top; }
+    table.data th { background: #f3f4f6; text-align: left; font-size: 9px; text-transform: uppercase; }
+    tfoot td { background: ${ADM.emeraldLight}; }
+    .num { text-align: right; white-space: nowrap; }
+    .muted { color: #666; }
+    .grand { margin: 8px 0 16px; font-size: 12px; }
+    ${REPORT_PRINT_BREAK_CSS}
+  `;
+  return wrapPrintRootDocument({
+    title,
+    styles,
+    headerHtml: `<div class="brand-bar"></div><h1>${esc(title)}</h1>`,
+    metaHtml: `<div class="meta"><div>${esc(consolidatedFilterText(report))}</div><div><strong>Gerado em:</strong> ${esc(formatDateDayMonYear(new Date()))}</div></div>`,
+    bodyHtml: consolidatedTables(report),
+    footerHtml: `<div style="font-size:9px;color:#666;padding-top:8px;">Boston City Group — Compras consolidadas</div>`,
+  });
+}
+
+export function printConsolidatedPurchaseReport(report: ConsolidatedPurchaseReport): void {
+  printHtmlDocument(buildConsolidatedPurchasePrintHtml(report), "Relatório — Compras consolidadas");
 }

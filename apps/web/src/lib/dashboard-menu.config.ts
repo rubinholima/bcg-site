@@ -1155,6 +1155,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             icon: Package,
             moduleSlug: "relatorios_adm",
           },
+          {
+            slug: "adm_rel_compras_consolidadas",
+            label: "Compras consolidadas",
+            href: "/dashboard/relatorios/adm/compras-consolidadas",
+            icon: ShoppingCart,
+            moduleSlug: "relatorios_adm",
+          },
         ],
       },
     ],

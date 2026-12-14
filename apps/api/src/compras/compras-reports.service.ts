@@ -4,6 +4,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber } from './product-pricing.util';
 import { INVENTORY_KIND_LABELS } from './inventory-kinds';
 import { REQUISITION_STATUS_LABELS } from './purchase-workflow.constants';
+import {
+  consolidatePurchaseLines,
+  dedupePurchaseOrders,
+  isWithinInclusiveDate,
+  linesFromPurchaseDocument,
+  normalizeDepartmentName,
+  orderIsCompletedPurchase,
+  requisitionPurchaseWasExecuted,
+  resolvePurchaseReportPeriod,
+  type ConsolidatedSourceLine,
+} from './procurement-consolidated-report.util';
 
 export const COMPRAS_REPORT_SCOPES = [
   'geral',
@@ -426,6 +437,255 @@ export class ComprasReportsService {
       movements,
       requisitions,
       orders,
+    };
+  }
+
+  async listReportProducts(tenantId: string) {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } });
+    if (!tenant) throw new NotFoundException('Clube não encontrado');
+    return this.prisma.product.findMany({
+      where: { tenantId },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, unit: true, inventoryKind: true },
+    });
+  }
+
+  async buildConsolidatedPurchaseReport(input: {
+    tenantId: string;
+    periodMode?: string;
+    year?: string;
+    quarter?: string;
+    month?: string;
+    from?: string;
+    to?: string;
+    departmentName?: string;
+    productId?: string;
+    inventoryKind?: string;
+  }) {
+    const tenantId = input.tenantId?.trim();
+    if (!tenantId) throw new BadRequestException('Informe o clube/empresa');
+    const period = resolvePurchaseReportPeriod(input);
+    const departmentFilter = input.departmentName?.trim().toLocaleUpperCase('pt-BR') || null;
+    const productFilter = input.productId?.trim() || null;
+    const categoryFilter = input.inventoryKind?.trim() || null;
+
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, name: true, slug: true, tradeName: true },
+    });
+    if (!tenant) throw new NotFoundException('Clube não encontrado');
+
+    const orders = await this.prisma.purchaseOrder.findMany({
+      where: {
+        tenantId,
+        status: { notIn: ['cancelled', 'draft'] },
+        OR: [
+          { status: 'received' },
+          { requisition: { approvals: { some: { role: 'efetivacao', decision: 'purchased' } } } },
+        ],
+      },
+      include: {
+        requisition: {
+          select: {
+            id: true,
+            departmentName: true,
+            currency: true,
+            status: true,
+            items: true,
+            receipt: { select: { receivedAt: true, metadata: true } },
+            selectedQuote: { select: { items: true, totalAmount: true, pricingBreakdown: true } },
+            approvals: { select: { role: true, decision: true, decidedAt: true } },
+          },
+        },
+      },
+    });
+
+    const eligible = orders.filter((order) =>
+      orderIsCompletedPurchase({
+        status: order.status,
+        requisition: order.requisition
+          ? {
+              status: order.requisition.status,
+              purchaseExecuted: requisitionPurchaseWasExecuted(order.requisition.approvals),
+            }
+          : null,
+      }),
+    );
+    const coveredRequisitionIds = new Set(
+      eligible.map((order) => order.requisitionId).filter((id): id is string => !!id),
+    );
+    const coveredOrderIds = new Set(eligible.map((order) => order.id));
+    const keptOrders = dedupePurchaseOrders(eligible);
+
+    const lines: ConsolidatedSourceLine[] = [];
+    for (const order of keptOrders) {
+      const executedAt = order.requisition?.approvals.find(
+        (row) => row.role === 'efetivacao' && row.decision === 'purchased',
+      )?.decidedAt;
+      const purchasedAt =
+        executedAt ?? order.requisition?.receipt?.receivedAt ?? order.orderedAt;
+      if (!isWithinInclusiveDate(purchasedAt, period.from, period.to)) continue;
+      const quote = order.requisition?.selectedQuote;
+      lines.push(
+        ...linesFromPurchaseDocument({
+          sourceId: order.id,
+          departmentName: order.requisition?.departmentName ?? null,
+          currency: order.requisition?.currency ?? null,
+          items: order.items ?? quote?.items ?? order.requisition?.items,
+          orderTotal: order.totalAmount ?? quote?.totalAmount ?? null,
+          pricingBreakdown: quote?.pricingBreakdown ?? null,
+          receiptMetadata: order.requisition?.receipt?.metadata ?? null,
+          purchasedAt,
+        }),
+      );
+    }
+
+    const looseRequisitions = await this.prisma.purchaseRequisition.findMany({
+      where: {
+        tenantId,
+        ...(coveredRequisitionIds.size > 0 ? { id: { notIn: [...coveredRequisitionIds] } } : {}),
+        OR: [
+          { status: { in: ['recebida_compras', 'aguardando_assinatura', 'concluida', 'recebimento_parcial'] } },
+          {
+            status: 'em_compra',
+            approvals: { some: { role: 'efetivacao', decision: 'purchased' } },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        departmentName: true,
+        currency: true,
+        items: true,
+        updatedAt: true,
+        receipt: { select: { receivedAt: true, metadata: true } },
+        selectedQuote: { select: { items: true, totalAmount: true, pricingBreakdown: true } },
+        approvals: { select: { role: true, decision: true, decidedAt: true } },
+      },
+    });
+
+    for (const requisition of looseRequisitions) {
+      const executedAt = requisition.approvals.find(
+        (row) => row.role === 'efetivacao' && row.decision === 'purchased',
+      )?.decidedAt;
+      const purchasedAt = executedAt ?? requisition.receipt?.receivedAt ?? null;
+      if (!purchasedAt || !isWithinInclusiveDate(purchasedAt, period.from, period.to)) continue;
+      coveredRequisitionIds.add(requisition.id);
+      const quote = requisition.selectedQuote;
+      lines.push(
+        ...linesFromPurchaseDocument({
+          sourceId: requisition.id,
+          departmentName: requisition.departmentName,
+          currency: requisition.currency,
+          items: quote?.items ?? requisition.items,
+          orderTotal: quote?.totalAmount ?? null,
+          pricingBreakdown: quote?.pricingBreakdown ?? null,
+          receiptMetadata: requisition.receipt?.metadata ?? null,
+          purchasedAt,
+        }),
+      );
+    }
+
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        type: 'purchase',
+        createdAt: {
+          gte: new Date(`${period.from}T00:00:00.000Z`),
+          lte: new Date(`${period.to}T23:59:59.999Z`),
+        },
+        product: { tenantId },
+      },
+      include: {
+        department: { select: { name: true } },
+        product: { select: { id: true, name: true, unit: true, inventoryKind: true } },
+      },
+    });
+
+    for (const movement of movements) {
+      const covered =
+        (movement.referenceType === 'requisition' &&
+          !!movement.referenceId &&
+          coveredRequisitionIds.has(movement.referenceId)) ||
+        (movement.referenceType === 'order' &&
+          !!movement.referenceId &&
+          coveredOrderIds.has(movement.referenceId));
+      if (covered && movement.quantity > 0) continue;
+      const unitPrice = decimalToNumber(movement.unitPrice);
+      lines.push({
+        productId: movement.productId,
+        sourceKey: movement.productId,
+        description: movement.product.name,
+        unit: movement.product.unit?.trim() || '',
+        quantity: movement.quantity,
+        amount: unitPrice == null ? null : Math.round(movement.quantity * unitPrice * 100) / 100,
+        currency: 'BRL',
+        departmentName: normalizeDepartmentName(movement.department?.name),
+        categoryLabel: INVENTORY_KIND_LABELS[movement.product.inventoryKind] ?? movement.product.inventoryKind,
+        purchasedAt: movement.createdAt,
+      });
+    }
+
+    const productIds = [...new Set(lines.map((line) => line.productId).filter((id): id is string => !!id))];
+    const products = productIds.length
+      ? await this.prisma.product.findMany({
+          where: { tenantId, id: { in: productIds } },
+          select: { id: true, name: true, unit: true, inventoryKind: true },
+        })
+      : [];
+    const productById = new Map(products.map((product) => [product.id, product]));
+    let productName: string | null = null;
+    if (productFilter && !productById.has(productFilter)) {
+      const selected = await this.prisma.product.findFirst({
+        where: { id: productFilter, tenantId },
+        select: { id: true, name: true, unit: true, inventoryKind: true },
+      });
+      if (selected) productById.set(selected.id, selected);
+    }
+
+    const filtered = lines.flatMap((line) => {
+      const product = line.productId ? productById.get(line.productId) : undefined;
+      if (productFilter && line.productId !== productFilter) return [];
+      if (categoryFilter && product?.inventoryKind !== categoryFilter) return [];
+      if (departmentFilter && line.departmentName.toLocaleUpperCase('pt-BR') !== departmentFilter) return [];
+      return [
+        {
+          ...line,
+          description: product?.name?.trim() || line.description,
+          unit: line.unit || product?.unit?.trim() || '',
+          categoryLabel: product
+            ? (INVENTORY_KIND_LABELS[product.inventoryKind] ?? product.inventoryKind)
+            : line.categoryLabel,
+        },
+      ];
+    });
+
+    if (productFilter) productName = productById.get(productFilter)?.name ?? null;
+
+    const categoryLabel = categoryFilter
+      ? (INVENTORY_KIND_LABELS[categoryFilter] ?? categoryFilter)
+      : null;
+
+    return {
+      tenant: {
+        id: tenant.id,
+        name: tenant.tradeName?.trim() || tenant.name,
+        slug: tenant.slug,
+      },
+      filters: {
+        periodMode: period.periodMode,
+        year: period.year,
+        quarter: period.quarter,
+        month: period.month,
+        from: period.from,
+        to: period.to,
+        periodLabel: period.periodLabel,
+        departmentName: input.departmentName?.trim() || null,
+        productId: productFilter,
+        productName,
+        inventoryKind: categoryFilter,
+        categoryLabel,
+      },
+      currencies: consolidatePurchaseLines(filtered),
     };
   }
 }

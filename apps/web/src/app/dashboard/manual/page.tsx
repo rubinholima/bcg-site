@@ -17,6 +17,7 @@ const NAV: Array<{ id: string; label: string; indent?: boolean }> = [
   { id: "empresas", label: "Empresas" },
   { id: "adm", label: "Administrativo" },
   { id: "requisicoes", label: "Requisições" },
+  { id: "compras-consolidadas", label: "→ Compras consolidadas", indent: true },
   { id: "futebol", label: "Depto Futebol" },
   { id: "futebol-cadastro-atletas", label: "→ Cadastro de atletas", indent: true },
   { id: "futebol-logistica-convocacao", label: "→ Logística e convocação", indent: true },
@@ -349,6 +350,16 @@ export default function ManualPage() {
               informa preço unitário de cada item; as respostas entram como cotações na requisição. Use{" "}
               <em>Menor preço por item</em> para ver a matriz comparativa. Fluxo de aprovação e limites
               (mín./máx. cotações) continuam iguais para todas as empresas.
+            </p>
+          </Section>
+
+          <Section id="compras-consolidadas" title="Relatório de compras consolidadas">
+            <p>
+              Em Administrativo → Relatórios → Compras consolidadas, escolha empresa, ano, trimestre,
+              mês ou período, e, se quiser, departamento, categoria e produto. O relatório soma as compras
+              concluídas por departamento e produto, com quantidade, preço médio e total. A visualização,
+              a impressão, o PDF e o Excel usam os mesmos filtros. Cotações, pedidos pendentes e compras
+              canceladas ficam de fora.
             </p>
           </Section>
 

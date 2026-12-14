@@ -74,6 +74,50 @@ export function scopeLabel(scope: string): string {
   return COMPRAS_REPORT_SCOPES.find((s) => s.value === scope)?.label ?? scope;
 }
 
+export const PURCHASE_REPORT_PERIOD_MODES = [
+  { value: "year", label: "Ano" },
+  { value: "quarter", label: "Trimestre" },
+  { value: "month", label: "Mês" },
+  { value: "custom", label: "Período personalizado" },
+] as const;
+
+export type PurchaseReportPeriodMode = (typeof PURCHASE_REPORT_PERIOD_MODES)[number]["value"];
+
+export type ConsolidatedPurchaseReport = {
+  tenant: { id: string; name: string; slug: string };
+  filters: {
+    periodMode: PurchaseReportPeriodMode;
+    year: number | null;
+    quarter: number | null;
+    month: number | null;
+    from: string;
+    to: string;
+    periodLabel: string;
+    departmentName: string | null;
+    productId: string | null;
+    productName: string | null;
+    inventoryKind: string | null;
+    categoryLabel: string | null;
+  };
+  currencies: Array<{
+    currency: string;
+    grandTotal: number | null;
+    departments: Array<{
+      departmentName: string;
+      subtotal: number | null;
+      products: Array<{
+        productId: string | null;
+        productName: string;
+        unit: string;
+        categoryLabel: string | null;
+        quantity: number;
+        averageUnitPrice: number | null;
+        totalAmount: number | null;
+      }>;
+    }>;
+  }>;
+};
+
 export function defaultReportPeriod(): { from: string; to: string } {
   const to = new Date();
   const from = new Date();

@@ -16,6 +16,11 @@ const REPORT_OPTIONS = [
     title: "Estoque e Compras",
     icon: Package,
   },
+  {
+    href: "/dashboard/relatorios/adm/compras-consolidadas",
+    title: "Compras consolidadas",
+    icon: Package,
+  },
 ] as const;
 
 export default function AdmRelatoriosHubPage() {
