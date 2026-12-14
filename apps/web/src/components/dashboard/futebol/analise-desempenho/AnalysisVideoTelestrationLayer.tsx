@@ -42,10 +42,22 @@ export function AnalysisVideoTelestrationCanvas({
   }, [videoRef]);
 
   useEffect(() => {
-    syncCanvasSize();
-    window.addEventListener("resize", syncCanvasSize);
-    return () => window.removeEventListener("resize", syncCanvasSize);
-  }, [syncCanvasSize]);
+    const paint = () => {
+      syncCanvasSize();
+      redraw(current ? [...strokes, current] : strokes);
+    };
+    paint();
+    window.addEventListener("resize", paint);
+    const video = videoRef.current;
+    const observer = video && typeof ResizeObserver !== "undefined" ? new ResizeObserver(paint) : null;
+    if (video && observer) observer.observe(video);
+    video?.addEventListener("loadedmetadata", paint);
+    return () => {
+      window.removeEventListener("resize", paint);
+      observer?.disconnect();
+      video?.removeEventListener("loadedmetadata", paint);
+    };
+  }, [syncCanvasSize, strokes, current, videoRef]);
 
   function contentBox(canvas: HTMLCanvasElement) {
     const video = videoRef.current;
@@ -132,6 +144,7 @@ type ToolbarProps = {
   setToolActive: (v: boolean | ((p: boolean) => boolean)) => void;
   strokes: Stroke[];
   setStrokes: React.Dispatch<React.SetStateAction<Stroke[]>>;
+  onSaved?: () => void;
 };
 
 export function AnalysisVideoTelestrationToolbar({
@@ -142,6 +155,7 @@ export function AnalysisVideoTelestrationToolbar({
   setToolActive,
   strokes,
   setStrokes,
+  onSaved,
 }: ToolbarProps) {
   const [saving, setSaving] = useState(false);
 
@@ -157,6 +171,7 @@ export function AnalysisVideoTelestrationToolbar({
         label: "Telestracao",
       });
       setStrokes([]);
+      onSaved?.();
     } finally {
       setSaving(false);
     }

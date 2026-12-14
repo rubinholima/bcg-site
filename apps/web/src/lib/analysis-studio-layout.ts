@@ -96,7 +96,7 @@ export function clampStudioLayout(
   layout: StudioLayout,
   viewport: { width: number; height: number },
 ): StudioLayout {
-  const height = Math.max(640, finiteNumber(viewport.height, 900));
+  const height = Math.max(1, finiteNumber(viewport.height, 900));
   let leftRatio = clampNumber(finiteNumber(layout.leftRatio, DEFAULT_STUDIO_LAYOUT.leftRatio), MIN_SIDE_RATIO, MAX_SIDE_RATIO);
   let rightRatio = clampNumber(finiteNumber(layout.rightRatio, DEFAULT_STUDIO_LAYOUT.rightRatio), MIN_SIDE_RATIO, MAX_SIDE_RATIO);
   if (leftRatio + rightRatio > MAX_SIDES_SUM) {
@@ -110,7 +110,11 @@ export function clampStudioLayout(
     rightRatio,
     leftWidth: finiteNumber(layout.leftWidth, DEFAULT_STUDIO_LAYOUT.leftWidth),
     rightWidth: finiteNumber(layout.rightWidth, DEFAULT_STUDIO_LAYOUT.rightWidth),
-    timelineHeight: clampNumber(finiteNumber(layout.timelineHeight, 156), 96, Math.round(height * 0.42)),
+    timelineHeight: clampNumber(
+      finiteNumber(layout.timelineHeight, 156),
+      Math.min(96, Math.max(72, Math.round(height * 0.42))),
+      Math.max(72, Math.round(height * 0.42)),
+    ),
     quadCol: clampNumber(finiteNumber(layout.quadCol, 0.5), 0.2, 0.8),
     quadRow: clampNumber(finiteNumber(layout.quadRow, 0.5), 0.2, 0.8),
     timelineZoom: clampNumber(finiteNumber(layout.timelineZoom, 1), 1, 4),

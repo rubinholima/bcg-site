@@ -139,7 +139,27 @@ export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChang
         }}
       >
         {objects.map((object) => {
-          if (object.type === "line" || object.type === "arrow") {
+          if (
+            object.type === "line" ||
+            object.type === "arrow" ||
+            object.type === "dashedLine" ||
+            object.type === "curvedArrow" ||
+            object.type === "dashedArrow"
+          ) {
+            const dashed = object.type === "dashedLine" || object.type === "dashedArrow";
+            const select = () => setSelectedId(object.id);
+            if (object.type === "curvedArrow" && object.cx != null && object.cy != null) {
+              return (
+                <path
+                  key={object.id}
+                  d={`M ${object.x1} ${object.y1} Q ${object.cx} ${object.cy} ${object.x2} ${object.y2}`}
+                  fill="none"
+                  stroke={object.color}
+                  strokeWidth={0.008}
+                  onClick={select}
+                />
+              );
+            }
             return (
               <line
                 key={object.id}
@@ -149,8 +169,51 @@ export function AnalysisVideoFrameLayer({ active, show, videoRef, value, onChang
                 y2={object.y2}
                 stroke={object.color}
                 strokeWidth={0.008}
+                strokeDasharray={dashed ? "0.02 0.012" : undefined}
+                onClick={select}
+              />
+            );
+          }
+          if (object.type === "freehand" && object.points.length > 1) {
+            const d = object.points.map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`).join(" ");
+            return (
+              <path
+                key={object.id}
+                d={d}
+                fill="none"
+                stroke={object.color}
+                strokeWidth={0.008}
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 onClick={() => setSelectedId(object.id)}
               />
+            );
+          }
+          if (object.type === "polygon" && object.points.length > 1) {
+            return (
+              <polygon
+                key={object.id}
+                points={object.points.map((point) => `${point.x},${point.y}`).join(" ")}
+                fill={object.fill ?? "transparent"}
+                fillOpacity={object.opacity ?? 0.2}
+                stroke={object.color}
+                strokeWidth={0.008}
+                onClick={() => setSelectedId(object.id)}
+              />
+            );
+          }
+          if (object.type === "playerOur" || object.type === "playerOpp" || object.type === "ball" || object.type === "marker") {
+            const color = object.type === "playerOpp" ? "#fca5a5" : object.type === "ball" ? "#f8fafc" : object.type === "marker" ? object.color : "#86efac";
+            const label = object.type === "marker" ? String(object.n) : object.type === "ball" ? "" : object.number || object.label || "";
+            return (
+              <g key={object.id} onClick={() => setSelectedId(object.id)}>
+                <circle cx={object.x} cy={object.y} r={object.type === "ball" ? 0.012 : 0.018} fill={color} />
+                {label ? (
+                  <text x={object.x + 0.02} y={object.y} fill={color} fontSize={0.03}>
+                    {label}
+                  </text>
+                ) : null}
+              </g>
             );
           }
           if (object.type === "circle" || object.type === "ellipse") {
