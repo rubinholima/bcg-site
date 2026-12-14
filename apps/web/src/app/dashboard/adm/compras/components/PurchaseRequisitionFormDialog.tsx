@@ -17,6 +17,7 @@ import { Tenant } from "@/types/tenant";
 import { ProductRow } from "./ProductFormDialog";
 
 export interface RequisitionItem {
+  requestItemId?: string;
   productId?: string;
   description: string;
   quantity: number;
@@ -58,6 +59,7 @@ interface PurchaseRequisitionFormDialogProps {
 function parseItems(items: unknown): RequisitionItem[] {
   if (!Array.isArray(items) || items.length === 0) return [{ description: "", quantity: 1, unit: "un" }];
   return items.map((it: Record<string, unknown>) => ({
+    requestItemId: typeof it.requestItemId === "string" ? it.requestItemId : undefined,
     productId: typeof it.productId === "string" ? it.productId : undefined,
     description: typeof it.description === "string" ? it.description : "",
     quantity: typeof it.quantity === "number" ? it.quantity : 1,
@@ -135,6 +137,7 @@ export function PurchaseRequisitionFormDialog({
         requestedByName: requestedByName.trim(),
         justification: justification.trim() || undefined,
         items: validItems.map((i) => ({
+          requestItemId: i.requestItemId,
           productId: i.productId || undefined,
           description: i.description.trim(),
           quantity: Number(i.quantity) || 1,

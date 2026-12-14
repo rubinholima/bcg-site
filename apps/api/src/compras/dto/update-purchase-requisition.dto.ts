@@ -4,6 +4,10 @@ import { Type } from 'class-transformer';
 class RequisitionItemDto {
   @IsString()
   @IsOptional()
+  requestItemId?: string;
+
+  @IsString()
+  @IsOptional()
   productId?: string;
 
   @IsString()

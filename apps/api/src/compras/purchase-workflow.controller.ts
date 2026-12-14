@@ -258,6 +258,7 @@ export class PurchaseWorkflowController {
       supplierId?: string;
       supplierName: string;
       items: Array<{
+        requestItemId?: string;
         description: string;
         quantity: number;
         unit?: string;
@@ -380,7 +381,7 @@ export class PurchaseWorkflowController {
       orderReference?: string;
       expectedDelivery?: string;
       notes?: string;
-      items?: Array<{ description: string; quantity: number; unitPrice?: number }>;
+      items?: Array<{ requestItemId?: string; description: string; quantity: number; unitPrice?: number }>;
     },
   ) {
     return this.workflow.confirmPurchase(id, requestActor(req.user), body);
@@ -424,7 +425,7 @@ export class PurchaseWorkflowController {
       assetCategoryId?: string;
       location?: string;
       partial?: boolean;
-      receivedQuantities?: Array<{ description: string; quantity: number }>;
+      receivedQuantities?: Array<{ requestItemId?: string; description: string; quantity: number }>;
     },
   ) {
     return this.workflow.receiveGoods(id, body);

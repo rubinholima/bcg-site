@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { purchaseItemId } from './procurement-item-identity.util';
 import {
   computeQuoteGrandTotal,
   type QuotePricingBreakdown,
@@ -45,6 +46,8 @@ export type ConsolidatedSourceLine = {
   departmentName: string;
   categoryLabel: string | null;
   purchasedAt: Date;
+  provisional?: boolean;
+  reconciliationOnly?: boolean;
 };
 
 export type ConsolidatedProductRow = {
@@ -52,41 +55,35 @@ export type ConsolidatedProductRow = {
   productName: string;
   unit: string;
   categoryLabel: string | null;
-  quantity: number;
+  quantity: number | null;
   averageUnitPrice: number | null;
   totalAmount: number | null;
+  provisional: boolean;
 };
 
 export type ConsolidatedDepartmentBlock = {
   departmentName: string;
   products: ConsolidatedProductRow[];
   subtotal: number | null;
+  provisional: boolean;
 };
 
 export type ConsolidatedCurrencyBlock = {
   currency: string;
   departments: ConsolidatedDepartmentBlock[];
   grandTotal: number | null;
+  provisional: boolean;
 };
 
 type RawPurchaseItem = {
   productId?: string;
   lineId?: string;
+  requestItemId?: string;
   description?: string;
   quantity?: number;
   unit?: string;
   unitPrice?: number;
   estimatedUnitPrice?: number;
-};
-
-export type InventoryReceiptMovement = {
-  productId: string;
-  quantity: number;
-};
-
-export type InventoryReceiptDecision = {
-  include: boolean[];
-  unresolved: boolean;
 };
 
 function roundMoney(value: number): number {
@@ -250,7 +247,7 @@ export function purchaseFullyReceived(input: {
 
 export function executionActualAmount(notes: string | null | undefined): number | null {
   if (!notes) return null;
-  const match = notes.match(/Valor real:\s*([0-9]+(?:[.,][0-9]+)?)/);
+  const match = [...notes.matchAll(/^Valor real:[ \t]*([0-9]+(?:[.,][0-9]+)?)[ \t]*\r?$/gm)].at(-1);
   if (!match) return null;
   const value = Number(match[1].replace(',', '.'));
   return Number.isFinite(value) && value >= 0 ? value : null;
@@ -258,12 +255,13 @@ export function executionActualAmount(notes: string | null | undefined): number 
 
 export function latestPurchaseExecution(
   approvals: Array<{
+    id?: string;
     role?: string | null;
     decision?: string | null;
     notes?: string | null;
     decidedAt?: Date | string | null;
   }> | null | undefined,
-): { decidedAt: Date | null; actualAmount: number | null } | null {
+): { id?: string; decidedAt: Date | null; actualAmount: number | null } | null {
   const rows = (approvals ?? []).filter((row) => row.role === 'efetivacao' && row.decision === 'purchased');
   if (!rows.length) return null;
   const chosen = [...rows].sort((a, b) => {
@@ -273,6 +271,7 @@ export function latestPurchaseExecution(
   })[0];
   const decidedAt = chosen.decidedAt ? new Date(chosen.decidedAt) : null;
   return {
+    ...(chosen.id ? { id: chosen.id } : {}),
     decidedAt: decidedAt && !Number.isNaN(decidedAt.getTime()) ? decidedAt : null,
     actualAmount: executionActualAmount(chosen.notes),
   };
@@ -312,22 +311,36 @@ function parseItems(raw: unknown): RawPurchaseItem[] {
   return raw.filter((row): row is RawPurchaseItem => !!row && typeof row === 'object');
 }
 
-function receivedQuantityMap(metadata: unknown): Map<string, number> | null {
-  if (!metadata || typeof metadata !== 'object') return null;
-  const partial = (metadata as { partial?: boolean }).partial === true;
-  const rows = (metadata as { receivedQuantities?: unknown }).receivedQuantities;
-  if (!partial || !Array.isArray(rows)) return null;
-  const map = new Map<string, number>();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const description = String((row as { description?: string }).description ?? '')
-      .trim()
-      .toLocaleLowerCase('pt-BR');
-    const quantity = asNumber((row as { quantity?: number }).quantity);
-    if (!description || quantity == null) continue;
-    map.set(description, quantity);
+type ReceiptMetadata = {
+  partial?: boolean;
+  receivedQuantities?: Array<{ requestItemId?: string; quantity?: number }>;
+  stockReceiptItems?: Array<{ requestItemId?: string; movementId?: string; productId?: string; quantity?: number; unit?: string }>;
+};
+
+function receiptUnit(unit: unknown): string {
+  return typeof unit === 'string' ? unit.trim().toLowerCase() || 'un' : 'un';
+}
+
+function readReceiptMetadata(raw: unknown): ReceiptMetadata {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as ReceiptMetadata : {};
+}
+
+export function stockReceiptItems(metadata: unknown) {
+  const entries = readReceiptMetadata(metadata).stockReceiptItems;
+  const ids = new Map<string, { requestItemId: string; productId: string; quantity: number; unit: string }>();
+  const duplicates = new Set<string>();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const id = purchaseItemId(entry?.requestItemId);
+    if (!id || typeof entry?.movementId !== 'string' || typeof entry.productId !== 'string' ||
+        typeof entry.quantity !== 'number' || duplicates.has(entry.movementId)) continue;
+    if (ids.has(entry.movementId)) {
+      ids.delete(entry.movementId);
+      duplicates.add(entry.movementId);
+    } else {
+      ids.set(entry.movementId, { requestItemId: id, productId: entry.productId, quantity: entry.quantity, unit: receiptUnit(entry.unit) });
+    }
   }
-  return map;
+  return ids;
 }
 
 function asBreakdown(raw: unknown): QuotePricingBreakdown | null {
@@ -341,29 +354,6 @@ function asBreakdown(raw: unknown): QuotePricingBreakdown | null {
   };
 }
 
-type RequestLineRef = {
-  index: number;
-  productId: string | null;
-  quantity: number;
-};
-
-function readRequestLines(raw: unknown): RequestLineRef[] {
-  return parseItems(raw).map((item, index) => ({
-    index,
-    productId: item.productId?.trim() || null,
-    quantity: asNumber(item.quantity) ?? 0,
-  }));
-}
-
-function canonicalRequestLineIndex(lineId: string | undefined, requestCount: number): number | null {
-  const text = lineId?.trim() ?? '';
-  if (!/^\d+$/.test(text)) return null;
-  const index = Number(text);
-  if (!Number.isSafeInteger(index) || String(index) !== text) return null;
-  if (index < 0 || index >= requestCount) return null;
-  return index;
-}
-
 export function linesFromPurchaseDocument(input: {
   sourceId: string;
   departmentName: string | null;
@@ -373,144 +363,128 @@ export function linesFromPurchaseDocument(input: {
   pricingBreakdown: unknown;
   receiptMetadata: unknown;
   purchasedAt: Date;
-  /** Compra já recebida por completo: não reaplica quantidades parciais antigas. */
   applyPartialReceipt?: boolean;
-  /** Sem total registrado, o valor fica em branco. Não completa com a cotação. */
   recordedTotalOnly?: boolean;
-  requestItems?: unknown;
-  /** O documento é a própria lista da requisição, na mesma ordem. */
-  documentIsRequest?: boolean;
-}): { lines: ConsolidatedSourceLine[]; coveredRequestIndexes: number[]; unresolvedDocument: boolean } {
-  const received = input.applyPartialReceipt === false ? null : receivedQuantityMap(input.receiptMetadata);
+  hasRequisition?: boolean;
+  mutableDocument?: boolean;
+  unresolvedRelationship?: boolean;
+}) {
   const parsed = parseItems(input.items);
-  const prepared: Array<{ item: RawPurchaseItem; index: number; quantity: number; unitPrice: number | null }> = [];
-  let orderedSubtotal = 0;
-  parsed.forEach((item, index) => {
-    const orderedQty = asNumber(item.quantity);
-    if (orderedQty == null || orderedQty === 0) return;
-    const unitPrice = asNumber(item.unitPrice) ?? asNumber(item.estimatedUnitPrice);
-    if (unitPrice != null) orderedSubtotal = roundMoney(orderedSubtotal + orderedQty * unitPrice);
-    let quantity = orderedQty;
-    if (received) {
-      const key = (item.description ?? '').trim().toLocaleLowerCase('pt-BR');
-      const got = key ? received.get(key) : undefined;
-      if (got == null || got === 0) return;
-      quantity = got;
+  const receipt = readReceiptMetadata(input.receiptMetadata);
+  const partial = input.applyPartialReceipt !== false && receipt.partial === true;
+  const received = new Map<string, number>();
+  let validPartial = partial && Array.isArray(receipt.receivedQuantities) && receipt.receivedQuantities.length > 0;
+  for (const row of partial && Array.isArray(receipt.receivedQuantities) ? receipt.receivedQuantities : []) {
+    const id = purchaseItemId(row?.requestItemId);
+    const quantity = asNumber(row?.quantity);
+    const documentItem = id ? parsed.find((item) => item.requestItemId === id) : undefined;
+    if (!id || quantity == null || quantity < 0 || received.has(id) || !documentItem ||
+        quantity > (asNumber(documentItem.quantity) ?? 0)) {
+      validPartial = false;
+      continue;
     }
-    prepared.push({ item, index, quantity, unitPrice });
+    received.set(id, quantity);
+  }
+
+  const ordered = (input.mutableDocument ? [] : parsed).flatMap((item, index) => {
+    const quantity = asNumber(item.quantity);
+    if (quantity == null || quantity === 0) return [];
+    return [{ item, index, quantity, price: asNumber(item.unitPrice) ?? asNumber(item.estimatedUnitPrice) }];
   });
+  const orderedSubtotal = ordered.reduce((sum, row) => roundMoney(sum + row.quantity * (row.price ?? 0)), 0);
   const recorded = asNumber(input.orderTotal);
-  const net =
-    recorded != null
-      ? recorded
-      : input.recordedTotalOnly
-        ? null
-        : computeQuoteGrandTotal(orderedSubtotal, asBreakdown(input.pricingBreakdown));
-  const rate = net != null && orderedSubtotal > 0 ? net / orderedSubtotal : null;
-  const grosses = prepared.map((row) =>
-    row.unitPrice == null ? null : roundMoney(row.quantity * row.unitPrice),
-  );
+  const net = recorded ?? (input.recordedTotalOnly ? null : computeQuoteGrandTotal(orderedSubtotal, asBreakdown(input.pricingBreakdown)));
+  const rate = net != null && orderedSubtotal > 0 && ordered.every((row) => row.price != null)
+    ? net / orderedSubtotal
+    : null;
   const departmentName = normalizeDepartmentName(input.departmentName);
   const currency = normalizePurchaseCurrency(input.currency);
-  const requestLines = input.requestItems == null ? [] : readRequestLines(input.requestItems);
-  const usedRequestIndexes = new Set<number>();
-  let unresolvedDocument = false;
-  const lines = prepared.map((row, index) => {
-    const gross = grosses[index];
-    const amount = gross == null || rate == null ? null : roundMoney(gross * rate);
-    const ownProductId = row.item.productId?.trim() || null;
-    let productId = ownProductId;
-    const statedLineId = row.item.lineId?.trim() || '';
-    if (input.documentIsRequest) {
-      const request = requestLines[row.index];
-      if (request) usedRequestIndexes.add(row.index);
-      productId = ownProductId ?? request?.productId ?? null;
-    } else if (statedLineId && requestLines.length > 0) {
-      const requestIndex = canonicalRequestLineIndex(statedLineId, requestLines.length);
-      const request = requestIndex == null ? null : requestLines[requestIndex];
-      if (
-        !request ||
-        usedRequestIndexes.has(request.index) ||
-        (ownProductId != null && request.productId != null && ownProductId !== request.productId)
-      ) {
-        unresolvedDocument = true;
-        productId = null;
-      } else {
-        usedRequestIndexes.add(request.index);
-        productId = ownProductId ?? request.productId;
-      }
-    } else if (ownProductId) {
-      const matches = requestLines.filter((line) => line.productId === ownProductId);
-      const open = matches.filter((line) => !usedRequestIndexes.has(line.index));
-      if (open.length === 1) usedRequestIndexes.add(open[0].index);
-      else if (matches.length > 1 || (matches.length === 1 && open.length === 0)) unresolvedDocument = true;
-    } else if (requestLines.length > 0) {
-      unresolvedDocument = true;
-    }
-    return {
+  const itemCounts = new Map<string, number>();
+  for (const { item } of ordered) {
+    const id = purchaseItemId(item.requestItemId);
+    if (id) itemCounts.set(id, (itemCounts.get(id) ?? 0) + 1);
+  }
+  const representedItems = new Map<string, { productId: string; quantity: number; unit: string }>();
+  let unresolvedDocument = Boolean(input.mutableDocument || input.unresolvedRelationship || (partial && !validPartial) || !ordered.length);
+  const lines = ordered.flatMap(({ item, index, quantity: orderedQuantity, price }): ConsolidatedSourceLine[] => {
+    const suppliedId = purchaseItemId(item.requestItemId);
+    const duplicatedId = suppliedId && (itemCounts.get(suppliedId) ?? 0) > 1;
+    const id = duplicatedId || input.mutableDocument ? undefined : suppliedId;
+    const productId = duplicatedId || typeof item.productId !== 'string' ? null : item.productId.trim() || null;
+    const provisional = Boolean(input.mutableDocument || input.unresolvedRelationship || duplicatedId || (partial && !validPartial) ||
+      (input.hasRequisition && !id));
+    unresolvedDocument ||= provisional;
+    const quantity = validPartial ? (id ? received.get(id) ?? 0 : 0) : orderedQuantity;
+    if (quantity === 0) return [];
+    if (id && productId && !provisional) representedItems.set(id, { productId, quantity, unit: receiptUnit(item.unit) });
+    const amount = ordered.length === 1 && net != null
+      ? roundMoney(net * quantity / orderedQuantity)
+      : price != null && rate != null ? roundMoney(roundMoney(quantity * price) * rate) : null;
+    return [{
       productId,
-      sourceKey: productId ? productId : `${input.sourceId}:${row.index}`,
-      description: row.item.description?.trim() || 'Item sem descrição',
-      unit: row.item.unit?.trim() || '',
-      quantity: roundQty(row.quantity),
+      sourceKey: `${input.sourceId}:${index}`,
+      description: item.description?.trim() || 'Item sem descrição',
+      unit: item.unit?.trim() || '',
+      quantity: roundQty(quantity),
       amount,
       currency,
       departmentName,
       categoryLabel: null,
       purchasedAt: input.purchasedAt,
-    };
+      provisional,
+    }];
   });
-  return {
-    lines,
-    coveredRequestIndexes: [...usedRequestIndexes].sort((a, b) => a - b),
-    unresolvedDocument,
-  };
+  if (unresolvedDocument && lines.length && !lines.some((line) => line.provisional)) {
+    lines.push({ productId: null, sourceKey: input.sourceId, description: 'Itens do documento pendentes de conciliação',
+      unit: '', quantity: 0, amount: null, currency, departmentName, categoryLabel: null,
+      purchasedAt: input.purchasedAt, provisional: true, reconciliationOnly: true });
+  }
+  if (!ordered.length) {
+    lines.push({
+      productId: null, sourceKey: input.sourceId, description: 'Documento sem itens contabilizáveis',
+      unit: '', quantity: 0, amount: net, currency, departmentName, categoryLabel: null,
+      purchasedAt: input.purchasedAt, provisional: true, reconciliationOnly: net == null,
+    });
+  }
+  // Complete allocations must reproduce the recorded cents.
+  if (!validPartial && net != null && lines.length > 1 && lines.every((line) => line.amount != null)) {
+    const residual = roundMoney(net - lines.reduce((sum, line) => sum + line.amount!, 0));
+    const largest = lines.reduce((a, b) => (b.amount ?? 0) > (a.amount ?? 0) ? b : a);
+    largest.amount = roundMoney(largest.amount! + residual);
+  }
+  if (ordered.length && !validPartial && net != null && lines.length > 1 && lines.every((line) => line.amount == null)) {
+    lines.push({ productId: null, sourceKey: input.sourceId, description: 'Valor registrado sem rateio por item',
+      unit: '', quantity: 0, amount: net, currency, departmentName, categoryLabel: null,
+      purchasedAt: input.purchasedAt, provisional: true });
+    unresolvedDocument = true;
+  }
+  return { lines, representedItems, unresolvedDocument };
 }
 
-export function reconcileInventoryReceipts(input: {
-  requestItems: unknown;
-  coveredRequestIndexes: number[];
-  unresolvedDocument: boolean;
-  documentedProductIds: string[];
-  movements: InventoryReceiptMovement[];
-}): InventoryReceiptDecision {
-  const covered = new Set(input.coveredRequestIndexes);
-  const slots = readRequestLines(input.requestItems)
-    .filter((line) => line.productId && line.quantity > 0)
-    .map((line) => ({
-      index: line.index,
-      productId: line.productId as string,
-      quantity: line.quantity,
-      covered: covered.has(line.index),
-    }));
-  const remaining = [...slots];
-  const include = input.movements.map(() => false);
-  let unresolved = false;
-  input.movements.forEach((movement, movementIndex) => {
-    const candidates = remaining.filter((slot) => slot.productId === movement.productId);
-    if (candidates.length === 0) {
-      if (input.documentedProductIds.includes(movement.productId)) return;
-      const productOnRequest = slots.some((slot) => slot.productId === movement.productId);
-      if (!productOnRequest && !input.unresolvedDocument) include[movementIndex] = true;
-      else unresolved = true;
-      return;
-    }
-    const quantityMatches = candidates.filter((slot) => slot.quantity === movement.quantity);
-    const sameCoverage = candidates.every((slot) => slot.covered === candidates[0].covered);
-    const chosen = quantityMatches.length === 1 ? quantityMatches[0] : sameCoverage ? candidates[0] : null;
-    if (!chosen) {
-      unresolved = true;
-      return;
-    }
-    remaining.splice(remaining.indexOf(chosen), 1);
-    if (chosen.covered) return;
-    if (input.unresolvedDocument) {
-      unresolved = true;
-      return;
-    }
-    include[movementIndex] = true;
-  });
-  return { include, unresolved };
+export type InventoryReceiptOutcome = 'represented' | 'independent' | 'unresolved';
+
+export function reconcileInventoryReceipt(input: {
+  linkedPurchase: boolean;
+  requestItemId?: string;
+  productId: string;
+  quantity: number;
+  representedItems?: ReadonlyMap<string, { productId: string; quantity: number; unit: string }>;
+  authoritativeReceiptItem?: { productId: string; quantity: number; unit: string };
+  unresolvedDocument?: boolean;
+}): InventoryReceiptOutcome {
+  if (!input.linkedPurchase || input.quantity <= 0) return 'independent';
+  const receipt = input.authoritativeReceiptItem;
+  if (!input.requestItemId || !receipt || receipt.productId !== input.productId || receipt.quantity !== input.quantity) {
+    return 'unresolved';
+  }
+  const represented = input.representedItems?.get(input.requestItemId);
+  if (represented) {
+    return represented.productId === input.productId && represented.quantity === input.quantity &&
+      represented.unit === receipt.unit
+      ? 'represented'
+      : 'unresolved';
+  }
+  return input.unresolvedDocument ? 'unresolved' : 'independent';
 }
 
 export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): ConsolidatedCurrencyBlock[] {
@@ -522,6 +496,8 @@ export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): Conso
     quantity: number;
     amount: number;
     amountKnown: boolean;
+    accounted: boolean;
+    provisional: boolean;
     departmentName: string;
     currency: string;
   };
@@ -539,15 +515,21 @@ export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): Conso
         categoryLabel: line.categoryLabel,
         quantity: line.quantity,
         amount: line.amount ?? 0,
-        amountKnown: line.amount != null,
+        amountKnown: Boolean(line.reconciliationOnly || line.amount != null),
+        accounted: !line.reconciliationOnly,
+        provisional: Boolean(line.provisional),
         departmentName: line.departmentName,
         currency: line.currency,
       });
       continue;
     }
     current.quantity = roundQty(current.quantity + line.quantity);
-    if (line.amount == null) current.amountKnown = false;
-    else current.amount = roundMoney(current.amount + line.amount);
+    current.provisional ||= Boolean(line.provisional);
+    if (!line.reconciliationOnly) {
+      current.accounted = true;
+      if (line.amount == null) current.amountKnown = false;
+      else current.amount = roundMoney(current.amount + line.amount);
+    }
     if (!current.categoryLabel && line.categoryLabel) current.categoryLabel = line.categoryLabel;
   }
 
@@ -564,13 +546,16 @@ export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): Conso
     .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
     .map(([currency, departments]) => {
       let currencyComplete = true;
+      let currencyAccounted = false;
       const departmentBlocks = [...departments.entries()]
         .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
         .map(([departmentName, rows]) => {
+          const accounted = rows.filter((row) => row.accounted);
+          const provisional = rows.some((row) => row.provisional);
           const products = rows
             .sort((a, b) => a.productName.localeCompare(b.productName, 'pt-BR'))
             .map((row) => {
-              const totalAmount = row.amountKnown ? roundMoney(row.amount) : null;
+              const totalAmount = row.accounted && row.amountKnown ? roundMoney(row.amount) : null;
               const averageUnitPrice =
                 totalAmount != null && row.quantity !== 0
                   ? Math.round((totalAmount / row.quantity) * 10000) / 10000
@@ -580,21 +565,23 @@ export function consolidatePurchaseLines(lines: ConsolidatedSourceLine[]): Conso
                 productName: row.productName,
                 unit: row.unit || '—',
                 categoryLabel: row.categoryLabel,
-                quantity: row.quantity,
+                quantity: row.accounted && (row.productId != null || row.quantity !== 0) ? row.quantity : null,
+                provisional: row.provisional,
                 averageUnitPrice,
                 totalAmount,
               };
             });
-          const complete = products.every((row) => row.totalAmount != null);
+          const complete = accounted.every((row) => row.amountKnown);
+          currencyAccounted ||= accounted.length > 0;
           if (!complete) currencyComplete = false;
-          const subtotal = complete
-            ? roundMoney(products.reduce((sum, row) => sum + (row.totalAmount ?? 0), 0))
+          const subtotal = complete && accounted.length
+            ? roundMoney(accounted.reduce((sum, row) => sum + row.amount, 0))
             : null;
-          return { departmentName, products, subtotal };
+          return { departmentName, products, subtotal, provisional };
         });
-      const grandTotal = currencyComplete
+      const grandTotal = currencyComplete && currencyAccounted
         ? roundMoney(departmentBlocks.reduce((sum, row) => sum + (row.subtotal ?? 0), 0))
         : null;
-      return { currency, departments: departmentBlocks, grandTotal };
+      return { currency, departments: departmentBlocks, grandTotal, provisional: departmentBlocks.some((row) => row.provisional) };
     });
 }

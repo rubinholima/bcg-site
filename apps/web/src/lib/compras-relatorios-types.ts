@@ -83,6 +83,8 @@ export const PURCHASE_REPORT_PERIOD_MODES = [
 
 export type PurchaseReportPeriodMode = (typeof PURCHASE_REPORT_PERIOD_MODES)[number]["value"];
 
+export const PROVISIONAL_PURCHASE_TOTAL = "Total provisório — conciliação pendente";
+
 export type ConsolidatedPurchaseReport = {
   tenant: { id: string; name: string; slug: string };
   filters: {
@@ -103,15 +105,18 @@ export type ConsolidatedPurchaseReport = {
   currencies: Array<{
     currency: string;
     grandTotal: number | null;
+    provisional: boolean;
     departments: Array<{
       departmentName: string;
       subtotal: number | null;
+      provisional: boolean;
       products: Array<{
         productId: string | null;
         productName: string;
         unit: string;
         categoryLabel: string | null;
-        quantity: number;
+        quantity: number | null;
+        provisional: boolean;
         averageUnitPrice: number | null;
         totalAmount: number | null;
       }>;

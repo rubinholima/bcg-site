@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePurchaseRequisitionDto } from './dto/create-purchase-requisition.dto';
 import { UpdatePurchaseRequisitionDto } from './dto/update-purchase-requisition.dto';
+import { identifyRequestItems } from './procurement-item-identity.util';
 import { cadastroUpperRequired } from '../common/cadastro-text';
 
 @Injectable()
@@ -36,7 +37,7 @@ export class PurchaseRequisitionsService {
         tenantId: dto.tenantId,
         requestedByName: cadastroUpperRequired(dto.requestedByName),
         justification: dto.justification ?? null,
-        items: dto.items as object,
+        items: identifyRequestItems(dto.items) as object,
         totalEstimated: dto.totalEstimated ?? null,
         status: 'rascunho',
       },
@@ -45,11 +46,11 @@ export class PurchaseRequisitionsService {
   }
 
   async update(id: string, dto: UpdatePurchaseRequisitionDto) {
-    await this.findOne(id);
+    const request = await this.findOne(id);
     const data: Record<string, unknown> = {};
     if (dto.requestedByName != null) data.requestedByName = cadastroUpperRequired(dto.requestedByName);
     if (dto.justification !== undefined) data.justification = dto.justification ?? null;
-    if (dto.items != null) data.items = dto.items;
+    if (dto.items != null) data.items = identifyRequestItems(dto.items, request.items);
     if (dto.totalEstimated !== undefined) data.totalEstimated = dto.totalEstimated ?? null;
     if (dto.status != null) data.status = dto.status;
     return this.prisma.purchaseRequisition.update({

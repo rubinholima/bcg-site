@@ -153,6 +153,10 @@ export function PurchaseRequisitionWorkflowPanel({
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [receiveBy, setReceiveBy] = useState("");
   const [receivePartial, setReceivePartial] = useState(false);
+  const [receiptQuantities, setReceiptQuantities] = useState<Record<string, string>>({});
+  const receiptItems = (Array.isArray(selected?.items) ? selected.items : []) as Array<{
+    requestItemId?: string; description: string; quantity: number;
+  }>;
   const [assetCategoryId, setAssetCategoryId] = useState("");
   const [receiveLocation, setReceiveLocation] = useState("");
 
@@ -490,8 +494,28 @@ export function PurchaseRequisitionWorkflowPanel({
     }
   };
 
+  const openReceipt = () => {
+    const partial = selected?.receipt?.metadata;
+    setReceivePartial(partial?.partial === true);
+    setReceiptQuantities(Object.fromEntries((partial?.receivedQuantities ?? []).flatMap((row) =>
+      row.requestItemId ? [[row.requestItemId, String(row.quantity)]] : [],
+    )));
+    setReceiveOpen(true);
+  };
+
   const handleReceive = async () => {
     if (!selected || !receiveBy.trim()) return;
+    const receivedQuantities = receivePartial ? receiptItems.flatMap((item) => {
+      const id = item.requestItemId;
+      return id && receiptQuantities[id]?.trim() ? [{ requestItemId: id, description: item.description, quantity: Number(receiptQuantities[id]) }] : [];
+    }) : [];
+    if (receivedQuantities.length && (receivedQuantities.length !== receiptItems.length || receivedQuantities.some((row) => {
+      const requested = receiptItems.find((item) => item.requestItemId === row.requestItemId);
+      return !Number.isFinite(row.quantity) || row.quantity < 0 || row.quantity > (requested?.quantity ?? 0);
+    }))) {
+      setFeedback({ open: true, title: "Recebimento parcial", message: "Informe a quantidade acumulada de cada item, incluindo zero para itens ainda não recebidos." });
+      return;
+    }
     setActionLoading(true);
     try {
       await api.post(`/compras/workflow/requisitions/${selected.id}/receive`, {
@@ -499,6 +523,7 @@ export function PurchaseRequisitionWorkflowPanel({
         assetCategoryId: selected.isPatrimonial ? assetCategoryId : undefined,
         location: receiveLocation || undefined,
         partial: receivePartial || undefined,
+        receivedQuantities: receivedQuantities.length ? receivedQuantities : undefined,
       });
       setReceiveOpen(false);
       await refreshSelected();
@@ -910,7 +935,7 @@ export function PurchaseRequisitionWorkflowPanel({
                   </Button>
                 )}
                 {mode === "compras" && (selected.status === "em_compra" || selected.status === "recebimento_parcial") && (
-                  <Button type="button" onClick={() => setReceiveOpen(true)}>Registrar recebimento</Button>
+                  <Button type="button" onClick={openReceipt}>Registrar recebimento</Button>
                 )}
                 {mode === "compras" && selected.status === "recebida_compras" && (
                   <>
@@ -1293,6 +1318,21 @@ export function PurchaseRequisitionWorkflowPanel({
               />
               Recebimento parcial
             </label>
+            {receivePartial && receiptItems.length > 0 && receiptItems.every((item) => item.requestItemId) ? (
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Quantidade recebida até agora</legend>
+                {receiptItems.map((item) => {
+                  const id = item.requestItemId!;
+                  return (
+                    <label key={id} className="flex items-center justify-between gap-3 text-sm">
+                      <span>{item.description} (de {item.quantity})</span>
+                      <Input className="w-24" type="number" min={0} max={item.quantity} step="any" value={receiptQuantities[id] ?? ""}
+                        onChange={(event) => setReceiptQuantities((current) => ({ ...current, [id]: event.target.value }))} />
+                    </label>
+                  );
+                })}
+              </fieldset>
+            ) : null}
             {selected?.isPatrimonial && (
               <>
                 <div className="grid gap-2">

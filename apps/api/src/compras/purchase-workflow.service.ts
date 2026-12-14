@@ -30,7 +30,10 @@ import {
   isFootballPurchaseDepartment,
 } from './purchase-football-gate.util';
 
+import { identifyRequestItems, linkDocumentItems, PURCHASE_EXECUTION_SNAPSHOT } from './procurement-item-identity.util';
+
 interface RequisitionItem {
+  requestItemId?: string;
   productId?: string;
   description: string;
   quantity: number;
@@ -233,11 +236,11 @@ export class PurchaseWorkflowService {
         requestType: input.requestType ?? 'compra',
         departmentName: cadastroUpper(input.departmentName),
         justification: input.justification ?? null,
-        items: input.items.map((i) => ({
+        items: identifyRequestItems(input.items.map((i) => ({
           ...i,
           description: cadastroUpperRequired(i.description),
           unit: i.unit ? cadastroUpperRequired(i.unit) : i.unit,
-        })) as object,
+        }))) as object,
         totalEstimated: input.totalEstimated ?? null,
         isPatrimonial,
         status: REQUISITION_STATUS.RASCUNHO,
@@ -269,11 +272,11 @@ export class PurchaseWorkflowService {
       data: {
         ...(input.justification !== undefined && { justification: input.justification }),
         ...(input.items != null && {
-          items: input.items.map((i) => ({
+          items: identifyRequestItems(input.items.map((i) => ({
             ...i,
             description: cadastroUpperRequired(i.description),
             unit: i.unit ? cadastroUpperRequired(i.unit) : i.unit,
-          })) as object,
+          })), req.items) as object,
         }),
         ...(input.totalEstimated !== undefined && { totalEstimated: input.totalEstimated }),
         ...(input.isPatrimonial !== undefined && { isPatrimonial: input.isPatrimonial }),
@@ -418,6 +421,7 @@ export class PurchaseWorkflowService {
       supplierId?: string;
       supplierName: string;
       items: Array<{
+        requestItemId?: string;
         description: string;
         quantity: number;
         unit?: string;
@@ -462,7 +466,7 @@ export class PurchaseWorkflowService {
         throw new BadRequestException('Fornecedor inativo ou bloqueado não pode receber cotação.');
       }
     }
-    const normalizedItems = input.items.map((i) => ({
+    const normalizedItems = linkDocumentItems(input.items, req.items).map((i) => ({
       ...i,
       description: cadastroUpperRequired(i.description),
       unit: i.unit ? cadastroUpperRequired(i.unit) : i.unit,
@@ -601,11 +605,11 @@ export class PurchaseWorkflowService {
         requestType: 'compra',
         departmentName: cadastroUpper('COMPRAS — COTAÇÃO'),
         justification: input.description?.trim() || input.notes?.trim() || null,
-        items: input.items.map((i) => ({
+        items: identifyRequestItems(input.items.map((i) => ({
           ...i,
           description: cadastroUpperRequired(i.description),
           unit: i.unit ? cadastroUpperRequired(i.unit) : i.unit ?? 'un',
-        })) as object,
+        }))) as object,
         quoteDeadline: input.quoteDeadline ? new Date(input.quoteDeadline) : null,
         currency: input.currency?.trim() || 'BRL',
         status: REQUISITION_STATUS.EM_COTACAO,
@@ -955,7 +959,7 @@ export class PurchaseWorkflowService {
       assetCategoryId?: string;
       location?: string;
       partial?: boolean;
-      receivedQuantities?: Array<{ description: string; quantity: number }>;
+      receivedQuantities?: Array<{ requestItemId?: string; description: string; quantity: number }>;
     },
   ) {
     const req = await this.findRequisition(requisitionId);
@@ -967,6 +971,7 @@ export class PurchaseWorkflowService {
     }
     const items = parseRequisitionItems(req.items);
     const order = req.purchaseOrders[0];
+    const stockReceiptItems: Array<{ movementId: string; requestItemId: string; productId: string; quantity: number; unit?: string }> = [];
     const totalValue = req.approvedTotal ?? req.selectedQuote?.totalAmount ?? null;
 
     if (!input.partial && req.isPatrimonial) {
@@ -1002,7 +1007,7 @@ export class PurchaseWorkflowService {
     } else if (!input.partial) {
       for (const item of items) {
         if (!item.productId) continue;
-        await this.stockMovements.create({
+        const movement = await this.stockMovements.create({
           productId: item.productId,
           quantity: item.quantity,
           type: 'purchase',
@@ -1011,6 +1016,15 @@ export class PurchaseWorkflowService {
           referenceId: requisitionId,
           notes: `Recebimento requisição ${requisitionId}`,
         });
+        if (item.requestItemId) {
+          stockReceiptItems.push({
+            movementId: movement.id,
+            requestItemId: item.requestItemId,
+            productId: item.productId,
+            quantity: item.quantity,
+            ...(item.unit ? { unit: item.unit } : {}),
+          });
+        }
       }
     }
 
@@ -1023,7 +1037,7 @@ export class PurchaseWorkflowService {
 
     const receiptMetadata = input.partial
       ? { partial: true, receivedQuantities: input.receivedQuantities ?? [] }
-      : undefined;
+      : { partial: false, stockReceiptItems };
     await this.prisma.purchaseReceipt.upsert({
       where: { requisitionId },
       create: {
@@ -1035,7 +1049,7 @@ export class PurchaseWorkflowService {
       update: {
         receivedByName: cadastroUpperRequired(input.receivedByName),
         receivedAt: new Date(),
-        ...(receiptMetadata ? { metadata: receiptMetadata } : {}),
+        metadata: receiptMetadata,
       },
     });
 
@@ -1084,6 +1098,12 @@ export class PurchaseWorkflowService {
       signatureField: { page: 1, x: 100, y: 650 },
     });
 
+    const previousMetadata = req.receipt?.metadata;
+    const metadata = previousMetadata && typeof previousMetadata === 'object' && !Array.isArray(previousMetadata)
+      ? { ...previousMetadata }
+      : {};
+    if (result.signingUrl) metadata.signingUrl = result.signingUrl;
+    else delete metadata.signingUrl;
     await this.prisma.purchaseReceipt.upsert({
       where: { requisitionId },
       create: {
@@ -1092,14 +1112,14 @@ export class PurchaseWorkflowService {
         signerName: normalizedSignerName,
         helloSignRequestId: result.signatureRequestId,
         signatureStatus: 'sent',
-        metadata: result.signingUrl ? { signingUrl: result.signingUrl } : {},
+        metadata,
       },
       update: {
         signerEmail: normalizedSignerEmail,
         signerName: normalizedSignerName,
         helloSignRequestId: result.signatureRequestId,
         signatureStatus: 'sent',
-        metadata: result.signingUrl ? { signingUrl: result.signingUrl } : {},
+        metadata,
       },
     });
 
@@ -1245,7 +1265,7 @@ export class PurchaseWorkflowService {
       orderReference?: string;
       expectedDelivery?: string;
       notes?: string;
-      items?: Array<{ description: string; quantity: number; unitPrice?: number }>;
+      items?: Array<{ requestItemId?: string; description: string; quantity: number; unitPrice?: number }>;
     },
   ) {
     const req = await this.findRequisition(requisitionId);
@@ -1261,47 +1281,56 @@ export class PurchaseWorkflowService {
     if (!Number.isFinite(actualAmount) || actualAmount < 0) {
       throw new BadRequestException('Informe o valor real da compra.');
     }
-    const estimated = req.selectedQuote?.totalAmount ?? req.totalEstimated ?? null;
-    await this.prisma.purchaseApproval.create({
-      data: {
-        requisitionId,
-        role: 'efetivacao',
-        approverUserId: actor.userId ?? null,
-        approverName: cadastroUpperRequired(actor.name),
-        decision: 'purchased',
-        notes: [
-          input.notes?.trim(),
-          input.supplierName ? `Fornecedor: ${input.supplierName}` : null,
-          input.marketplace ? `Marketplace: ${input.marketplace}` : null,
-          input.orderReference ? `Pedido: ${input.orderReference}` : null,
-          estimated != null ? `Valor estimado: ${estimated}` : null,
-          `Valor real: ${actualAmount}`,
-          input.expectedDelivery ? `Entrega prevista: ${input.expectedDelivery}` : null,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      },
-    });
     const supplierId = req.selectedQuote?.supplierId;
-    if (supplierId) {
-      await this.prisma.purchaseOrder.create({
+    const executionItems = input.items ? linkDocumentItems(input.items, req.items) : req.selectedQuote?.items ?? req.items;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const estimated = req.selectedQuote?.totalAmount ?? req.totalEstimated ?? null;
+      const approval = await tx.purchaseApproval.create({
         data: {
-          tenantId: req.tenantId,
           requisitionId,
-          quoteId: req.selectedQuoteId,
-          supplierId,
-          items: (input.items ?? req.selectedQuote?.items ?? req.items) as object,
-          totalAmount: actualAmount,
-          status: 'sent',
-          orderNumber: input.orderReference?.trim() || `OP-${Date.now().toString().slice(-8)}`,
-          expectedDelivery: input.expectedDelivery ? new Date(input.expectedDelivery) : null,
+          role: 'efetivacao',
+          approverUserId: actor.userId ?? null,
+          approverName: cadastroUpperRequired(actor.name),
+          decision: 'purchased',
+          notes: [
+            input.notes?.trim(),
+            input.supplierName ? `Fornecedor: ${input.supplierName}` : null,
+            input.marketplace ? `Marketplace: ${input.marketplace}` : null,
+            input.orderReference ? `Pedido: ${input.orderReference}` : null,
+            estimated != null ? `Valor estimado: ${estimated}` : null,
+            input.expectedDelivery ? `Entrega prevista: ${input.expectedDelivery}` : null,
+            `Valor real: ${actualAmount}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
         },
       });
-    }
-    const updated = await this.prisma.purchaseRequisition.update({
-      where: { id: requisitionId },
-      data: { status: REQUISITION_STATUS.EM_COMPRA },
-      include: requisitionInclude,
+      await tx.procurementAuditLog.create({
+        data: {
+          tenantId: req.tenantId, entityType: 'purchase_approval', entityId: approval.id,
+          action: PURCHASE_EXECUTION_SNAPSHOT, metadata: { items: executionItems, actualAmount },
+        },
+      });
+      if (supplierId) {
+        await tx.purchaseOrder.create({
+          data: {
+            tenantId: req.tenantId,
+            requisitionId,
+            quoteId: req.selectedQuoteId,
+            supplierId,
+            items: executionItems as object,
+            totalAmount: actualAmount,
+            status: 'sent',
+            orderNumber: input.orderReference?.trim() || `OP-${Date.now().toString().slice(-8)}`,
+            expectedDelivery: input.expectedDelivery ? new Date(input.expectedDelivery) : null,
+          },
+        });
+      }
+      return tx.purchaseRequisition.update({
+        where: { id: requisitionId, status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO, updatedAt: req.updatedAt },
+        data: { status: REQUISITION_STATUS.EM_COMPRA },
+        include: requisitionInclude,
+      });
     });
     await this.notifyProcurementHandoff(updated, actor.userId, 'Compra realizada', false);
     return updated;

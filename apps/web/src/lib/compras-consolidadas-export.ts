@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import type { ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
+import { PROVISIONAL_PURCHASE_TOTAL, type ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
 import { consolidatedFilterText } from "@/lib/compras-relatorios-print";
 
 export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseReport): void {
@@ -8,7 +8,7 @@ export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseRep
     [report.tenant.name],
     [consolidatedFilterText(report)],
     [],
-    ["Departamento", "Produto", "Categoria", "Unidade", "Quantidade", "Preço médio", "Total", "Moeda"],
+    ["Departamento", "Produto", "Categoria", "Unidade", "Quantidade", "Preço médio", "Total", "Moeda", "Conciliação"],
   ];
   if (report.currencies.length === 0) {
     rows.push(["Nenhuma compra concluída no período"]);
@@ -21,10 +21,11 @@ export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseRep
           product.productName,
           product.categoryLabel ?? "—",
           product.unit,
-          product.quantity,
+          product.quantity ?? "Indisponível",
           product.averageUnitPrice ?? "—",
-          product.totalAmount ?? "—",
+          product.totalAmount ?? "Indisponível",
           block.currency,
+          product.provisional ? PROVISIONAL_PURCHASE_TOTAL : "",
         ]);
       }
       rows.push([
@@ -34,11 +35,12 @@ export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseRep
         "",
         "",
         "",
-        department.subtotal ?? "—",
+        department.subtotal ?? "Indisponível",
         block.currency,
+        department.provisional ? PROVISIONAL_PURCHASE_TOTAL : "",
       ]);
     }
-    rows.push(["Total geral", "", "", "", "", "", block.grandTotal ?? "—", block.currency]);
+    rows.push(["Total geral", "", "", "", "", "", block.grandTotal ?? "Indisponível", block.currency, block.provisional ? PROVISIONAL_PURCHASE_TOTAL : ""]);
     rows.push([]);
   }
   for (const notice of report.reconciliationNotices ?? []) {

@@ -45,23 +45,17 @@ function parseQuoteItems(raw: unknown): QuoteItemWithLine[] {
 function unitPriceForLine(
   quoteItems: QuoteItemWithLine[],
   line: QuoteInviteItemLine,
-  lineIndex: number,
+  requestLines: QuoteInviteItemLine[],
 ): number | null {
-  const byId = quoteItems.find((q) => q.lineId === line.lineId);
-  if (byId != null && typeof byId.unitPrice === 'number' && !Number.isNaN(byId.unitPrice)) {
-    return byId.unitPrice;
-  }
-  const byIndex = quoteItems[lineIndex];
-  if (byIndex != null && typeof byIndex.unitPrice === 'number' && !Number.isNaN(byIndex.unitPrice)) {
-    return byIndex.unitPrice;
-  }
-  const byDesc = quoteItems.find(
-    (q) => q.description?.trim().toUpperCase() === line.description.trim().toUpperCase(),
-  );
-  if (byDesc != null && typeof byDesc.unitPrice === 'number' && !Number.isNaN(byDesc.unitPrice)) {
-    return byDesc.unitPrice;
-  }
-  return null;
+  const matches = line.requestItemId
+    ? quoteItems.filter((item) => item.requestItemId === line.requestItemId)
+    : line.productId && requestLines.filter((item) => item.productId === line.productId).length === 1
+      ? quoteItems.filter((item) => item.productId === line.productId)
+      : [];
+  const offer = matches.length === 1 ? matches[0] : null;
+  if (!offer || offer.productId !== line.productId || offer.quantity !== line.quantity ||
+      (offer.unit ?? 'un').trim().toLowerCase() !== (line.unit ?? 'un').trim().toLowerCase()) return null;
+  return Number.isFinite(offer.unitPrice) ? offer.unitPrice : null;
 }
 
 @Injectable()
@@ -314,7 +308,7 @@ export class PurchaseQuoteInviteService {
     if (!req) throw new NotFoundException('Requisição não encontrada');
 
     const lines = buildItemsSnapshotFromRequisition(req.items);
-    const comparisonLines = lines.map((line, lineIndex) => {
+    const comparisonLines = lines.map((line) => {
       const offers: Array<{
         quoteId: string;
         supplierName: string;
@@ -324,7 +318,7 @@ export class PurchaseQuoteInviteService {
 
       for (const quote of req.quotes) {
         const quoteItems = parseQuoteItems(quote.items);
-        const unitPrice = unitPriceForLine(quoteItems, line, lineIndex);
+        const unitPrice = unitPriceForLine(quoteItems, line, lines);
         if (unitPrice == null) continue;
         offers.push({
           quoteId: quote.id,
@@ -363,13 +357,13 @@ export class PurchaseQuoteInviteService {
         ? [...req.quotes].sort((a, b) => a.totalAmount - b.totalAmount)[0]!.id
         : null;
 
-    const matrixRows = lines.map((line, lineIndex) => {
+    const matrixRows = lines.map((line) => {
       const prices: Record<string, number | null> = {};
       let lowestQuoteId: string | null = null;
       let lowestPrice = Infinity;
       for (const quote of req.quotes) {
         const quoteItems = parseQuoteItems(quote.items);
-        const unitPrice = unitPriceForLine(quoteItems, line, lineIndex);
+        const unitPrice = unitPriceForLine(quoteItems, line, lines);
         prices[quote.id] = unitPrice;
         if (unitPrice != null && unitPrice < lowestPrice) {
           lowestPrice = unitPrice;
@@ -434,7 +428,7 @@ export class PurchaseQuoteInviteService {
             totalAmount: invite.purchaseQuote.totalAmount,
             deliveryDays: invite.purchaseQuote.deliveryDays,
             notes: invite.purchaseQuote.notes,
-            lines: parseQuoteItems(invite.purchaseQuote.items),
+            lines: parseQuoteItems(invite.purchaseQuote.items).map(({ lineId, description, quantity, unit, unitPrice }) => ({ lineId, description, quantity, unit, unitPrice })),
           }
         : null;
     return {
@@ -442,7 +436,7 @@ export class PurchaseQuoteInviteService {
       supplierName: invite.supplierName,
       departmentName: invite.requisition.departmentName,
       requestedAt: invite.requisition.requestedAt,
-      items,
+      items: items.map(({ lineId, description, quantity, unit }) => ({ lineId, description, quantity, unit })),
       status: invite.status,
       alreadySubmitted: invite.status === 'submitted',
       expiresAt: invite.expiresAt,
@@ -501,6 +495,8 @@ export class PurchaseQuoteInviteService {
 
     const quoteItems: QuoteItemWithLine[] = snapshot.map((line) => ({
       lineId: line.lineId,
+      ...(line.requestItemId ? { requestItemId: line.requestItemId } : {}),
+      ...(line.productId ? { productId: line.productId } : {}),
       description: line.description,
       quantity: line.quantity,
       unit: line.unit,

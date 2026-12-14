@@ -151,7 +151,7 @@ export interface PurchaseRequisitionWorkflowRow {
     signatureStatus: string;
     signerEmail: string | null;
     signedAt: string | null;
-    metadata?: { signingUrl?: string } | null;
+    metadata?: { signingUrl?: string; partial?: boolean; receivedQuantities?: Array<{ requestItemId?: string; quantity: number }> } | null;
   } | null;
   purchaseOrders?: Array<{ id: string; orderNumber: string | null; status: string }>;
 }

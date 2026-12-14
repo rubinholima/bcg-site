@@ -1,5 +1,7 @@
 "use client";
 
+import { PROVISIONAL_PURCHASE_TOTAL } from "@/lib/compras-relatorios-types";
+
 import { useEffect, useMemo, useState } from "react";
 import { Eye, FileSpreadsheet, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -391,20 +393,22 @@ export function ComprasConsolidadasRelatorioPanel() {
                             <td className="px-2 py-2">{row.categoryLabel ?? "—"}</td>
                             <td className="px-2 py-2">{row.unit}</td>
                             <td className="px-2 py-2 text-right tabular-nums">
-                              {row.quantity.toLocaleString("pt-BR", { maximumFractionDigits: 3 })}
+                              {row.quantity?.toLocaleString("pt-BR", { maximumFractionDigits: 3 }) ?? "Indisponível"}
                             </td>
                             <td className="px-2 py-2 text-right tabular-nums">{fmtAvg(row.averageUnitPrice, block.currency)}</td>
-                            <td className="px-2 py-2 text-right tabular-nums">{fmtMoney(row.totalAmount, block.currency)}</td>
+                            <td className="px-2 py-2 text-right tabular-nums">{row.totalAmount == null ? "Indisponível" : fmtMoney(row.totalAmount, block.currency)}
+                              {row.provisional ? <div className="text-xs text-amber-200">{PROVISIONAL_PURCHASE_TOTAL}</div> : null}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                       <tfoot>
                         <tr>
                           <td className="px-2 py-2 font-medium" colSpan={5}>
-                            Subtotal do departamento
+                            {department.provisional ? PROVISIONAL_PURCHASE_TOTAL : "Subtotal do departamento"}
                           </td>
                           <td className="px-2 py-2 text-right font-medium tabular-nums">
-                            {fmtMoney(department.subtotal, block.currency)}
+                            {department.subtotal == null ? "Indisponível" : fmtMoney(department.subtotal, block.currency)}
                           </td>
                         </tr>
                       </tfoot>
@@ -413,12 +417,12 @@ export function ComprasConsolidadasRelatorioPanel() {
                 </DashboardDeptSection>
               ))}
               <p className="text-sm font-medium">
-                Total geral ({block.currency}): {fmtMoney(block.grandTotal, block.currency)}
+                {block.provisional ? PROVISIONAL_PURCHASE_TOTAL : "Total geral"} ({block.currency}): {block.grandTotal == null ? "Indisponível" : fmtMoney(block.grandTotal, block.currency)}
               </p>
             </div>
           ))
         )}
-        {report.reconciliationNotices.length > 0 ? (
+        {report.reconciliationNotices?.length > 0 ? (
           <ul className="space-y-1 text-sm text-amber-200">
             {report.reconciliationNotices.map((notice) => (
               <li key={notice}>{notice}</li>

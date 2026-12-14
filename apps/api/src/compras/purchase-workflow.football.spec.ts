@@ -48,6 +48,8 @@ describe('PurchaseWorkflowService football flow', () => {
     },
     purchaseApproval: { create: jest.fn().mockResolvedValue({ id: 'a1' }) },
     purchaseOrder: { create: jest.fn().mockResolvedValue({ id: 'o1' }) },
+    procurementAuditLog: { create: jest.fn().mockResolvedValue({ id: 'audit1' }) },
+    $transaction: jest.fn((execute: (tx: unknown) => unknown) => execute(prisma)),
     purchaseQuote: { create: jest.fn(), update: jest.fn() },
     purchaseSetting: { findUnique: jest.fn() },
     user: { findUnique: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
@@ -226,6 +228,9 @@ describe('PurchaseWorkflowService football flow', () => {
     expect(prisma.purchaseOrder.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ totalAmount: 90 }) }),
     );
+    expect(prisma.procurementAuditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ entityId: 'a1', metadata: expect.objectContaining({ actualAmount: 90 }) }),
+    });
     expect(prisma.purchaseQuote.update).not.toHaveBeenCalled();
     expect(prisma.financeiroLancamento.create).not.toHaveBeenCalled();
 

@@ -17,7 +17,7 @@ import type { Tenant } from "@/types/tenant";
 import { getPublicImageUrl } from "@/lib/media-url";
 import { MediaPicker } from "@/components/dashboard/MediaPicker";
 
-type ReqItem = { description: string; quantity: number; unit?: string; productId?: string };
+type ReqItem = { requestItemId?: string; description: string; quantity: number; unit?: string; productId?: string };
 
 function computeSubtotal(lines: Array<{ quantity: number; unitPrice: string }>) {
   return lines.reduce((s, l) => {
@@ -127,6 +127,7 @@ export function QuoteEntryDialog({
   const handleSave = async () => {
     if (!supplierName.trim()) return;
     const items = lines.map((l, index) => ({
+      requestItemId: l.requestItemId,
       description: l.description,
       quantity: l.quantity,
       unit: l.unit ?? "un",

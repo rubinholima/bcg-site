@@ -1,3 +1,4 @@
+import { PROVISIONAL_PURCHASE_TOTAL } from "@/lib/compras-relatorios-types";
 import { formatDateDayMonYear } from "@/lib/format-date";
 import { printHtmlDocument } from "@/lib/futebol-relatorios-print";
 import { REPORT_PRINT_BREAK_CSS, wrapPrintRootDocument } from "@/lib/report-print-layout";
@@ -241,6 +242,7 @@ export function consolidatedFilterText(report: ConsolidatedPurchaseReport): stri
 }
 
 function consolidatedTables(report: ConsolidatedPurchaseReport): string {
+  const amountLabel = (amount: number | null, currency: string) => amount == null ? "Indisponível" : moneyLabel(amount, currency);
   const notices = report.reconciliationNotices?.length
     ? `<section class="section"><h2>Conciliação pendente</h2><ul>${report.reconciliationNotices
         .map((notice) => `<li>${esc(notice)}</li>`)
@@ -259,9 +261,9 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
                 <td>${esc(row.productName)}</td>
                 <td>${esc(row.categoryLabel ?? "—")}</td>
                 <td>${esc(row.unit)}</td>
-                <td class="num">${esc(qtyLabel(row.quantity))}</td>
+                <td class="num">${esc(row.quantity == null ? "Indisponível" : qtyLabel(row.quantity))}</td>
                 <td class="num">${esc(avgLabel(row.averageUnitPrice, block.currency))}</td>
-                <td class="num">${esc(moneyLabel(row.totalAmount, block.currency))}</td>
+                <td class="num"> ${esc(amountLabel(row.totalAmount, block.currency))}${row.provisional ? `<br>${esc(PROVISIONAL_PURCHASE_TOTAL)}` : ""}</td>
               </tr>`,
             )
             .join("");
@@ -272,8 +274,8 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
               </tr></thead>
               <tbody>${body}</tbody>
               <tfoot><tr>
-                <td colspan="5"><strong>Subtotal do departamento</strong></td>
-                <td class="num"><strong>${esc(moneyLabel(department.subtotal, block.currency))}</strong></td>
+                <td colspan="5"><strong>${department.provisional ? esc(PROVISIONAL_PURCHASE_TOTAL) : "Subtotal do departamento"}</strong></td>
+                <td class="num"><strong>${esc(amountLabel(department.subtotal, block.currency))}</strong></td>
               </tr></tfoot>
             </table>`;
         })
@@ -281,7 +283,7 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
       return `<section class="section">
         <h2>Moeda ${esc(block.currency)}</h2>
         ${departments}
-        <p class="grand"><strong>Total geral:</strong> ${esc(moneyLabel(block.grandTotal, block.currency))}</p>
+        <p class="grand"><strong>${block.provisional ? esc(PROVISIONAL_PURCHASE_TOTAL) : "Total geral"}:</strong> ${esc(amountLabel(block.grandTotal, block.currency))}</p>
       </section>`;
     })
     .join("") + notices;
