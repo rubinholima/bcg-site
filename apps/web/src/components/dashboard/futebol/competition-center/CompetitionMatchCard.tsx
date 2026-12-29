@@ -1,0 +1,106 @@
+"use client";
+
+import Link from "next/link";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import type { CalendarMatch } from "../CompetitionCalendar";
+
+const STATUS_LABEL: Record<string, string> = {
+  scheduled: "Agendado",
+  finished: "Encerrado",
+  pending_teams: "Equipes a definir",
+};
+
+type Props = {
+  match: CalendarMatch;
+  groupName?: string | null;
+  coverageLabel: string;
+  evaluatorNames: string;
+  selected: boolean;
+  onToggleSelect: (checked: boolean) => void;
+  canAssign: boolean;
+};
+
+export function CompetitionMatchCard({
+  match,
+  groupName,
+  coverageLabel,
+  evaluatorNames,
+  selected,
+  onToggleSelect,
+  canAssign,
+}: Props) {
+  const score =
+    match.homeScore != null && match.awayScore != null
+      ? `${match.homeScore} × ${match.awayScore}`
+      : null;
+
+  return (
+    <article
+      className={cn(
+        "rounded-xl border border-border/70 bg-zinc-950/30 p-3 shadow-sm transition-colors",
+        selected && "border-violet-500/50 bg-violet-500/5",
+      )}
+    >
+      <div className="flex items-start gap-2">
+        {canAssign ? (
+          <input
+            type="checkbox"
+            className="mt-1 h-5 w-5 shrink-0"
+            checked={selected}
+            onChange={(e) => onToggleSelect(e.target.checked)}
+            aria-label="Selecionar jogo para designação"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {match.matchNumber ? `#${match.matchNumber}` : null}
+            {groupName ? ` · ${groupName}` : match.phase ? ` · ${match.phase}` : null}
+            {match.round ? ` · Rodada ${match.round}` : null}
+          </p>
+          <p className="text-base font-semibold leading-snug text-foreground">
+            {match.homeLabel ?? "A definir"}
+            <span className="mx-2 text-muted-foreground font-normal">×</span>
+            {match.awayLabel ?? "A definir"}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {match.dateLabel ?? "Data a definir"} {match.timeLabel ?? ""}
+            {score ? ` · ${score}` : ""}
+            {" · "}
+            {STATUS_LABEL[match.status] ?? match.status}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {[match.venue, match.city].filter(Boolean).join(" · ") || "Local não publicado"}
+            {match.broadcaster ? ` · ${match.broadcaster}` : ""}
+          </p>
+          <p className="text-xs text-foreground/80">
+            {coverageLabel}
+            {evaluatorNames ? ` · ${evaluatorNames}` : ""}
+          </p>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {match.transmissionUrl ? (
+          <Button type="button" size="sm" variant="secondary" className="min-h-9" asChild>
+            <a href={match.transmissionUrl} target="_blank" rel="noreferrer">
+              Assistir
+            </a>
+          </Button>
+        ) : null}
+        <Button type="button" size="sm" variant="outline" className="min-h-9" asChild>
+          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Abrir partida</Link>
+        </Button>
+        <Button type="button" size="sm" className="min-h-9" asChild>
+          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Avaliar</Link>
+        </Button>
+        {match.correction ? (
+          <Button type="button" size="sm" variant="ghost" className="min-h-9" asChild>
+            <a href={match.correction} target="_blank" rel="noreferrer">
+              Alteração oficial
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </article>
+  );
+}

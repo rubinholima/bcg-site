@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "@/lib/api";
+import { todayBrazil } from "@/lib/competition-center-metrics";
+import { CompetitionMatchCard } from "./competition-center/CompetitionMatchCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -121,7 +123,6 @@ export function CopinhaSync({ id, onApplied }: { id: string; onApplied: () => vo
   );
 }
 
-const matchStatus: Record<string, string> = { scheduled: "Agendado", finished: "Encerrado", pending_teams: "Equipes a definir" };
 const coverage = { free: "Sem avaliador", assigned: "Designados", active: "Em avaliação", done: "Concluídos" };
 function statusOf(match: CalendarMatch) {
   const rows = match.assignments;
@@ -136,9 +137,10 @@ type Props = {
   groups: Array<{ id: string; name: string }>;
   coaches: Array<{ id: string; label: string }>;
   refresh: () => void;
+  enableBulkAssign?: boolean;
 };
 
-export function CompetitionCalendar({ fixtures, groups, coaches, refresh }: Props) {
+export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enableBulkAssign = true }: Props) {
   const [date, setDate] = useState("");
   const [group, setGroup] = useState("");
   const [team, setTeam] = useState("");
@@ -150,7 +152,26 @@ export function CompetitionCalendar({ fixtures, groups, coaches, refresh }: Prop
   const [deadline, setDeadline] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const today = todayBrazil();
+  const calendarDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of fixtures) if (m.dateLabel) set.add(m.dateLabel);
+    return [...set].sort();
+  }, [fixtures]);
+
+  function shiftDate(delta: number) {
+    const base = date || today;
+    const idx = calendarDates.indexOf(base);
+    if (idx >= 0) {
+      const next = calendarDates[idx + delta];
+      if (next) setDate(next);
+      return;
+    }
+    if (!base) return;
+    const d = new Date(`${base}T12:00:00`);
+    d.setDate(d.getDate() + delta);
+    setDate(d.toISOString().slice(0, 10));
+  }
   const names = new Map(coaches.map((c) => [c.id, c.label]));
   for (const m of fixtures) for (const a of m.assignments) {
     if (!names.has(a.userId)) names.set(a.userId, a.user?.name || "Avaliador vinculado");
@@ -209,45 +230,64 @@ export function CompetitionCalendar({ fixtures, groups, coaches, refresh }: Prop
           {Object.entries(coverage).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </NativeSelect></label>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="icon" className="min-h-10 min-w-10" onClick={() => shiftDate(-1)} aria-label="Dia anterior">
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
         <Button variant="outline" onClick={() => { setDate(today); setState(""); }}>Hoje ({filtered.filter((m) => m.dateLabel === today).length})</Button>
+        <Button type="button" variant="outline" size="icon" className="min-h-10 min-w-10" onClick={() => shiftDate(1)} aria-label="Próximo dia">
+          <ChevronRight className="h-4 w-4" />
+        </Button>
         <Button variant="outline" onClick={() => { setDate(""); setState("next"); }}>Próximos</Button>
         <Button variant="ghost" onClick={() => {
           setDate(""); setGroup(""); setVenue(""); setTeam(""); setEvaluator(""); setState(""); setSelected([]);
         }}>Limpar filtros</Button>
       </div>
+      {calendarDates.length > 0 ? (
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {calendarDates.map((d) => (
+            <Button
+              key={d}
+              type="button"
+              size="sm"
+              variant={date === d ? "default" : "outline"}
+              className="shrink-0 min-h-9"
+              onClick={() => { setDate(d); setState(""); }}
+            >
+              {d === today ? `Hoje · ${d.slice(5)}` : d.slice(5)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <p>{daily.length} jogos · {daily.filter((m) => !m.assignments.length).length} sem avaliador · {daily.filter((m) => m.assignments.length).length} designados · {daily.filter((m) => statusOf(m) === "active").length} em avaliação · {daily.filter((m) => statusOf(m) === "done").length} concluídos</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <NativeSelect aria-label="Designar avaliador" value={coach} onChange={(e) => setCoach(e.target.value)} className="max-w-md">
-          <option value="">Selecione o avaliador</option>
-          {coaches.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-        </NativeSelect>
-        {ids.length === 1 && <label>Prazo opcional<Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className="text-foreground" /></label>}
-        <Button disabled={busy || !coach || !ids.length} onClick={() => void assign()}>Confirmar designação ({ids.length})</Button>
-        {!!selected.length && <Button variant="ghost" onClick={() => setSelected([])}>Desmarcar jogos</Button>}
-      </div>
+      {enableBulkAssign ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <NativeSelect aria-label="Designar avaliador" value={coach} onChange={(e) => setCoach(e.target.value)} className="max-w-md">
+            <option value="">Selecione o avaliador</option>
+            {coaches.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </NativeSelect>
+          {ids.length === 1 && <label>Prazo opcional<Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} className="text-foreground" /></label>}
+          <Button disabled={busy || !coach || !ids.length} onClick={() => void assign()}>Designar treinador ({ids.length})</Button>
+          {!!selected.length && <Button variant="ghost" onClick={() => setSelected([])}>Desmarcar jogos</Button>}
+        </div>
+      ) : null}
       {message && <p role="status">{message}</p>}
       <div className="max-h-[70vh] space-y-2 overflow-y-auto">
         {!visible.length && <p>Nenhum jogo corresponde aos filtros.</p>}
         {visible.map((m) => (
-          <div key={m.id} className="space-y-1 rounded-lg border border-border p-3">
-            <label className="flex min-h-11 items-center gap-3 font-medium">
-              <input type="checkbox" className="h-5 w-5 shrink-0" checked={ids.includes(m.id)} onChange={(e) => {
-                setDeadline("");
-                setSelected(e.target.checked ? [...ids, m.id] : ids.filter((id) => id !== m.id));
-              }} />
-              {m.matchNumber && "#" + m.matchNumber + " · "}{m.homeLabel ?? "A definir"} × {m.awayLabel ?? "A definir"}
-            </label>
-            <p>{m.dateLabel ?? "Data a definir"} {m.timeLabel} · {groups.find((g) => g.id === m.groupId)?.name ?? m.phase}{m.round && " · Rodada " + m.round} · {m.city} {m.venue}</p>
-            <p>{coverage[statusOf(m)]} {m.assignments.map((a) => names.get(a.userId)).join(", ")} · {matchStatus[m.status] ?? m.status}
-              {m.homeScore != null && m.awayScore != null && ` · ${m.homeScore} × ${m.awayScore}`}</p>
-            <div className="flex flex-wrap gap-3">
-              {m.broadcaster && <span>{m.broadcaster}</span>}
-              {m.transmissionUrl && <a href={m.transmissionUrl} target="_blank" rel="noreferrer" className="underline">Assistir</a>}
-              {m.correction && <a href={m.correction} target="_blank" rel="noreferrer" className="underline">Alteração</a>}
-              <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${m.id}`} className="underline">Abrir jogo</Link>
-            </div>
-          </div>
+          <CompetitionMatchCard
+            key={m.id}
+            match={m}
+            groupName={groups.find((g) => g.id === m.groupId)?.name ?? m.phase}
+            coverageLabel={coverage[statusOf(m)]}
+            evaluatorNames={m.assignments.map((a) => names.get(a.userId)).filter(Boolean).join(", ")}
+            selected={ids.includes(m.id)}
+            canAssign={enableBulkAssign}
+            onToggleSelect={(checked) => {
+              setDeadline("");
+              setSelected(checked ? [...ids, m.id] : ids.filter((id) => id !== m.id));
+            }}
+          />
         ))}
       </div>
     </div>

@@ -125,7 +125,13 @@ export class ExternalCompetitionService {
     const fixtures = row.fixtures.map((fixture) => ({
       ...fixture, ...copinhaMetadata(row.provenance, fixture.sourceKey),
     })).sort((a, b) => (a.kickoffAt?.getTime() ?? Infinity) - (b.kickoffAt?.getTime() ?? Infinity));
-    return { ...row, fixtures, fixtureListAvailable: fixtures.length > 0, liveScoreFeed: false };
+    return {
+      ...row,
+      fixtures,
+      fixtureListAvailable: fixtures.length > 0,
+      liveScoreFeed: false,
+      features: { officialTableSync: row.sourceKey === COPINHA_KEY },
+    };
   }
 
   async syncCopinha(id: string, allowed: string[] | null, token?: string, scheduledAt?: Date, correction?: ScheduleCorrection) {

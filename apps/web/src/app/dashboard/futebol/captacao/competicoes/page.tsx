@@ -1,7 +1,7 @@
 "use client";
 
-import { CompetitionMonitor } from "@/components/dashboard/futebol/CompetitionMonitor";
+import { CompetitionHub } from "@/components/dashboard/futebol/competition-center/CompetitionHub";
 
 export default function CompetitionMonitorPage() {
-  return <CompetitionMonitor />;
+  return <CompetitionHub />;
 }
