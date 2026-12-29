@@ -96,6 +96,7 @@ export function wrapPrintRootDocument(opts: {
   bodyHtml: string;
   footerHtml: string;
   coverHtml?: string;
+  deferredWatermarkUrl?: string;
   config?: ReportPrintConfig;
 }): string {
   const legacy = legacyConfig(opts.styles);
@@ -104,6 +105,7 @@ export function wrapPrintRootDocument(opts: {
     : "";
   return ReportDocument({
     title: opts.title,
+    deferredWatermarkUrl: opts.deferredWatermarkUrl,
     config: opts.config ?? legacy.config,
     styles: legacy.styles,
     content: `${opts.coverHtml?.trim() ? ReportCover(opts.coverHtml) : ""}<table class="print-root">

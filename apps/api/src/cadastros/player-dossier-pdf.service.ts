@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { chromium, type Browser } from 'playwright';
+import { prepareDossierMedia } from '@bcg/player-dossier-print';
 
 @Injectable()
 export class PlayerDossierPdfService implements OnModuleDestroy {
@@ -22,12 +23,8 @@ export class PlayerDossierPdfService implements OnModuleDestroy {
       browser = await this.getBrowser();
       page = await browser.newPage({ viewport: { width: 1200, height: 1600 } });
       await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-      await Promise.race([
-        page
-          .evaluate(() => (window as Window & { __dossierLogoReady?: Promise<void> }).__dossierLogoReady)
-          .catch(() => undefined),
-        page.waitForTimeout(5_500),
-      ]);
+      // Use the page's document, never a DOM object serialized from the host.
+      await page.evaluate<void, undefined>(prepareDossierMedia, undefined);
       const pdf = await page.pdf({
         preferCSSPageSize: true,
         printBackground: true,

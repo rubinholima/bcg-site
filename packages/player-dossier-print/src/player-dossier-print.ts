@@ -80,33 +80,79 @@ function institutionalLogoSources(d: PlayerDossierDto): { primary: string; fallb
   return { primary: fallback, fallback: "", name };
 }
 
-function institutionalLogoMarkup(d: PlayerDossierDto, imgClass: string, textClass = ""): string {
+function institutionalLogoMarkup(d: PlayerDossierDto, imgClass = "", textClass = ""): string {
   const { primary, fallback, name } = institutionalLogoSources(d);
   if (!primary) {
     return `<span class="inst-logo-text-fallback is-visible ${textClass}">${escapeHtml(name)}</span>`;
   }
   const fb = fallback ? ` data-fallback-src="${escapeHtml(fallback)}"` : "";
   const cls = imgClass ? ` class="${imgClass}"` : "";
-  return `<span class="inst-logo-slot"><img${cls} src="${escapeHtml(primary)}" alt="" data-institutional-logo="1"${fb} /><span class="inst-logo-text-fallback ${textClass}" data-logo-text-fallback>${escapeHtml(name)}</span></span>`;
+  return `<span class="inst-logo-slot"><img${cls} data-dossier-src="${escapeHtml(primary)}" alt="" data-institutional-logo="1"${fb} /><span class="inst-logo-text-fallback ${textClass}" data-logo-text-fallback>${escapeHtml(name)}</span></span>`;
 }
 
-export const DOSSIER_LOGO_READY_TIMEOUT_MS = 5_500;
+// Playwright serializes this function for page.evaluate. Keep all dependencies local.
+// The initial document has no active image URLs, so iframe load never waits on media.
+export function prepareDossierMedia(doc: Document = document): Promise<void> {
+  const pending = new Set(doc.querySelectorAll<HTMLImageElement>("img[data-dossier-src]"));
+  if (!pending.size) return Promise.resolve();
 
-const DOSSIER_LOGO_RUNTIME = `(function(){var LIMIT=5000,deadline=Date.now()+LIMIT;function left(){return Math.max(0,deadline-Date.now());}function settled(img){return img.getAttribute("data-logo-settled")==="1";}function finalize(img,text){if(settled(img))return;img.setAttribute("data-logo-settled","1");img.onload=null;img.onerror=null;if(text){img.style.display="none";img.removeAttribute("src");var label=img.parentElement&&img.parentElement.querySelector("[data-logo-text-fallback]");if(label)label.classList.add("is-visible");}}function settle(img){return new Promise(function(resolve){if(settled(img))return resolve();var timer=null,after=function(text){if(settled(img))return resolve();if(timer)clearTimeout(timer);finalize(img,text);resolve();};var onLoad=function(){if(settled(img))return;after(false);};var onFail=function(){if(settled(img))return;var fb=img.getAttribute("data-fallback-src")||"",tried=img.getAttribute("data-fallback-tried")==="1";if(!tried&&fb&&img.getAttribute("src")!==fb){img.setAttribute("data-fallback-tried","1");img.addEventListener("load",onLoad,{once:true});img.addEventListener("error",function(){after(true);},{once:true});img.setAttribute("src",fb);timer=setTimeout(function(){after(true);},left());return;}after(true);};timer=setTimeout(function(){after(true);},left());if(img.complete){if(img.naturalWidth>0)return after(false);return onFail();}img.addEventListener("load",onLoad,{once:true});img.addEventListener("error",onFail,{once:true});});}var imgs=Array.from(document.querySelectorAll("img[data-institutional-logo]"));window.__dossierLogoReady=imgs.length?Promise.all(imgs.map(settle)):Promise.resolve();})();`;
+  return new Promise<void>((resolve) => {
+    // One budget for parallel loads, decoding and the single institutional retry.
+    const limit = 5_000;
+    const deadline = performance.now() + limit;
+    const timer = window.setTimeout(() => {
+      for (const image of pending) finish(image, false);
+    }, limit);
 
-export async function awaitDossierLogoReady(
-  target: (Window & { __dossierLogoReady?: Promise<void> }) | null | undefined,
-): Promise<void> {
-  if (!target?.__dossierLogoReady) return;
-  await Promise.race([
-    target.__dossierLogoReady.catch(() => undefined),
-    new Promise<void>((resolve) => window.setTimeout(resolve, DOSSIER_LOGO_READY_TIMEOUT_MS)),
-  ]);
-}
+    function finish(image: HTMLImageElement, available: boolean) {
+      if (!pending.delete(image)) return;
+      image.removeAttribute("data-dossier-src");
+      if (!available) {
+        image.removeAttribute("src");
+        if (image.hasAttribute("data-institutional-logo")) {
+          image.parentElement?.querySelector("[data-logo-text-fallback]")?.classList.add("is-visible");
+          image.remove();
+        } else if (image.hasAttribute("data-athlete-photo")) {
+          const placeholder = doc.createElement("div");
+          placeholder.className = "cover-photo-fallback";
+          placeholder.textContent = "Foto indisponível";
+          image.replaceWith(placeholder);
+        } else if (image.classList.contains("report-watermark")) {
+          image.remove();
+        } else {
+          image.replaceWith("Imagem indisponível");
+        }
+      }
+      if (!pending.size) {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    }
 
-function injectDossierLogoRuntime(html: string): string {
-  if (!html.includes("data-institutional-logo")) return html;
-  return html.replace("</body>", `<script>${DOSSIER_LOGO_RUNTIME}</script></body>`);
+    async function load(image: HTMLImageElement) {
+      const primary = image.dataset.dossierSrc;
+      const fallback = image.dataset.fallbackSrc;
+      for (const url of [primary, fallback]) {
+        if (!pending.has(image) || performance.now() >= deadline) break;
+        if (!url) continue;
+        try {
+          image.src = url;
+          // decode() waits for the resource to load and for its pixels to be ready.
+          await image.decode();
+          if (!pending.has(image)) return;
+          if (image.complete && image.naturalWidth > 0) {
+            finish(image, performance.now() < deadline);
+            return;
+          }
+        } catch {
+          // A failed primary may still have an institutional replacement.
+        }
+      }
+      finish(image, false);
+    }
+
+    for (const image of pending) void load(image);
+  });
 }
 
 function isoFromUnknown(value: unknown): string | null {
@@ -552,7 +598,7 @@ function renderCover(d: PlayerDossierDto): string {
         <div class="cover-photo-wrap">
           ${
             photo
-              ? `<img src="${escapeHtml(photo)}" alt="${escapeHtml(c.name)}" />`
+              ? `<img data-athlete-photo data-dossier-src="${escapeHtml(photo)}" alt="${escapeHtml(c.name)}" />`
               : `<div class="cover-photo-fallback">Sem foto cadastrada</div>`
           }
         </div>
@@ -693,7 +739,7 @@ function renderHighlights(d: PlayerDossierDto): string {
   const cards = d.highlights.map((item: DossierHighlightItem) => {
     const isImage = item.kind === "image";
     const thumb = isImage
-      ? `<img src="${escapeHtml(resolveLogoUrlForPrint(item.url))}" alt="" />`
+      ? `<img data-dossier-src="${escapeHtml(resolveLogoUrlForPrint(item.url))}" alt="" />`
       : item.kind === "video"
         ? "▶ Vídeo"
         : "Link";
@@ -1284,7 +1330,10 @@ export function buildPlayerDossierPrintHtml(
     page(renderOptionalSections(d)),
   ].join("");
 
-  return injectDossierLogoRuntime(wrapPrintRootDocument({
+  return wrapPrintRootDocument({
+    deferredWatermarkUrl: typeof window === "undefined"
+      ? resolveLogoUrlForPrint("/cup360-logo.png")
+      : new URL("/cup360-logo.png", window.location.origin).href,
     title: `Dossiê - ${d.cover.name}`,
     config,
     styles: dossierStyles(),
@@ -1293,26 +1342,23 @@ export function buildPlayerDossierPrintHtml(
     metaHtml: "",
     bodyHtml,
     footerHtml: reportFooter(d),
-  }));
+  });
 }
 
 export function printPlayerDossierDocument(html: string): void {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   frame.title = "Impressão do relatório";
+  // The parent calls print(); no script may run inside the document.
+  frame.sandbox.add("allow-same-origin", "allow-modals");
   frame.onload = async () => {
-    const win = frame.contentWindow as (Window & { __dossierLogoReady?: Promise<void> }) | null;
+    const win = frame.contentWindow;
     const doc = frame.contentDocument;
     if (!win || !doc) { frame.remove(); return; }
-    await awaitDossierLogoReady(win);
+    if (doc.URL === "about:blank") return;
+    await prepareDossierMedia(doc);
     await doc.fonts.ready;
-    await Promise.all(
-      Array.from(doc.images, (img) =>
-        img.getAttribute("data-logo-settled") === "1" && img.style.display === "none"
-          ? Promise.resolve()
-          : img.decode().catch(() => undefined),
-      ),
-    );
+    if (!frame.isConnected || frame.contentDocument !== doc) return;
     const previousTitle = document.title;
     const reportTitle = doc.title || "Relatório CUP360";
     let cleaned = false;

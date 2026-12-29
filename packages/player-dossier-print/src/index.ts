@@ -1,8 +1,7 @@
 export {
-  awaitDossierLogoReady,
+  prepareDossierMedia,
   buildPlayerDossierPrintHtml,
   printPlayerDossierDocument,
-  DOSSIER_LOGO_READY_TIMEOUT_MS,
 } from "./player-dossier-print";
 export { wrapPrintRootDocument } from "./report-print-layout";
 export type { ReportPrintConfig, ReportPaperSize, ReportOrientation } from "./report-print-engine";

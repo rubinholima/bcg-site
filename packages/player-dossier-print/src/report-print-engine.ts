@@ -191,10 +191,14 @@ export function ReportDocument(options: {
   styles?: string;
   config?: ReportPrintConfig;
   bodyAttributes?: string;
+  deferredWatermarkUrl?: string;
 }): string {
   const config = options.config ?? DEFAULT_REPORT_PRINT_CONFIG;
   const title = escapeReportHtml(options.title);
   const logo = typeof window === "undefined" ? "/cup360-logo.png" : new URL("/cup360-logo.png", window.location.origin).href;
+  const watermark = options.deferredWatermarkUrl
+    ? `data-dossier-src="${escapeReportHtml(options.deferredWatermarkUrl)}"`
+    : `src="${logo}"`;
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -204,7 +208,7 @@ export function ReportDocument(options: {
   <meta name="author" content="CUP360" />
   <style>${options.styles ?? ""}${reportPrintCss(config)}</style>
 </head>
-<body ${options.bodyAttributes ?? ""}><img class="report-watermark" src="${logo}" alt="" aria-hidden="true" /><main class="report-document">${options.content}</main></body>
+<body ${options.bodyAttributes ?? ""}><img class="report-watermark" ${watermark} alt="" aria-hidden="true" /><main class="report-document">${options.content}</main></body>
 </html>`;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,10 +20,8 @@ export interface PrintPreviewDialogProps {
   loadingLabel?: string;
   /** Documento em paisagem — abre o diálogo e o iframe mais largos. */
   landscape?: boolean;
-  /** Dossiê e outros HTML com script de prontidão de mídia (sandbox allow-scripts). */
-  enableScripts?: boolean;
-  /** Após o load do iframe — ex.: aguardar logos institucionais do dossiê. */
-  onIframeLoad?: (iframe: HTMLIFrameElement) => void | Promise<void>;
+  /** Host-side preparation for reports with deferred media. */
+  prepareDocument?: (doc: Document) => Promise<void>;
 }
 
 /** Pré-visualização de HTML para impressão/PDF — iframe srcDoc dentro de Dialog (nunca window.open). */
@@ -35,10 +33,14 @@ export function PrintPreviewDialog({
   onPrint,
   loadingLabel = "Carregando pré-visualização…",
   landscape = false,
-  enableScripts = false,
-  onIframeLoad,
+  prepareDocument,
 }: PrintPreviewDialogProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  // Closing or replacing a document invalidates any earlier completion.
+  const request = useMemo(() => ({ html, open, prepareDocument }), [html, open, prepareDocument]);
+  const [result, setResult] = useState<{ request: typeof request; failed: boolean }>();
+  const current = result?.request === request ? result : undefined;
+  const ready = !prepareDocument || (!!current && !current.failed);
 
   const fitIframe = useCallback(() => {
     const iframe = iframeRef.current;
@@ -58,10 +60,25 @@ export function PrintPreviewDialog({
   }, []);
 
   useEffect(() => {
-    if (!open || !html) return;
+    if (!open || !html || prepareDocument) return;
     const t = window.setTimeout(fitIframe, 80);
     return () => window.clearTimeout(t);
-  }, [open, html, fitIframe]);
+  }, [open, html, prepareDocument, fitIframe]);
+
+  async function handleLoad(iframe: HTMLIFrameElement) {
+    if (!prepareDocument) return fitIframe();
+    const doc = iframe.contentDocument;
+    if (!doc || doc.URL === "about:blank") return;
+    const active = () => iframeRef.current === iframe && iframe.contentDocument === doc;
+    try {
+      await prepareDocument(doc);
+      if (!active()) return;
+      fitIframe();
+      setResult({ request, failed: false });
+    } catch {
+      if (active()) setResult({ request, failed: true });
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -77,26 +94,24 @@ export function PrintPreviewDialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto bg-zinc-200 p-3 dark:bg-zinc-900">
-          {html ? (
+          {(!html || !ready) && (
+            <p role={current?.failed ? "alert" : "status"}
+              className="flex min-h-[40vh] items-center justify-center p-6 text-center text-muted-foreground">
+              {current?.failed ? "Falha ao preparar a pré-visualização. Feche e tente novamente." : loadingLabel}
+            </p>
+          )}
+          {html && (!prepareDocument || open) && (
             <iframe
               ref={iframeRef}
               title={title}
               srcDoc={html}
-              onLoad={() => {
-                const iframe = iframeRef.current;
-                if (!iframe) return;
-                void Promise.resolve(onIframeLoad?.(iframe)).finally(() => fitIframe());
-              }}
+              onLoad={(event) => void handleLoad(event.currentTarget)}
               className={`mx-auto block w-full rounded-md border border-border bg-white shadow-sm ${
                 landscape ? "max-w-[1160px]" : "max-w-[820px]"
               }`}
-              style={{ minHeight: "68vh", height: "68vh" }}
-              sandbox={enableScripts ? "allow-same-origin allow-scripts" : "allow-same-origin"}
+              style={{ minHeight: "68vh", height: "68vh", visibility: ready ? "visible" : "hidden" }}
+              sandbox="allow-same-origin"
             />
-          ) : (
-            <p className="flex min-h-[40vh] items-center justify-center p-6 text-center text-muted-foreground">
-              {loadingLabel}
-            </p>
           )}
         </div>
         <DialogFooter className="shrink-0 border-t border-border px-4 py-3 sm:justify-between">
@@ -107,6 +122,7 @@ export function PrintPreviewDialog({
             <Button
               type="button"
               className="bg-[#00205B] text-white hover:bg-[#003087]"
+              disabled={!ready}
               onClick={onPrint}
             >
               <Printer className="mr-2 h-4 w-4" />
