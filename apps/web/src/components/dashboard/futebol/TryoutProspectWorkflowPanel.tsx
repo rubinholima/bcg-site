@@ -25,10 +25,10 @@ import {
   TRYOUT_DOCUMENT_TYPE_OPTIONS,
   type TryoutCoachOption,
   type TryoutDossier,
-  labelTryoutCoachOutcome,
   labelTryoutDocumentType,
   labelTryoutStage,
 } from "@/lib/tryout-workflow-types";
+import { TryoutCoachEvaluationsHistory } from "./tryout-coach-evaluation-display";
 
 function staffRoleLabel(role: string): string {
   return STAFF_ROLES.find((r) => r.value === role)?.label ?? role;
@@ -573,30 +573,9 @@ export function TryoutProspectWorkflowPanel({
       {(dossier.weeklyEvaluations ?? []).length > 0 ? (
         <section className="space-y-2">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Histórico de avaliações
+            Histórico de avaliações do treinador
           </h3>
-          <div className="space-y-2">
-            {dossier.weeklyEvaluations.map((ev) => (
-              <div key={ev.id} className="rounded border border-border/60 bg-zinc-950/40 p-3 text-xs">
-                <div className="font-medium">
-                  Semana {ev.cycleNumber} — {labelTryoutCoachOutcome(ev.outcome)}
-                </div>
-                <div className="text-muted-foreground">
-                  Treinador: {ev.staffName ?? "—"} · {formatDateDayMonYear(new Date(ev.evaluatedAt))}
-                </div>
-                <div className="mt-1 text-muted-foreground">
-                  Notas T/F/Tá/C: {ev.technicalRating}/{ev.physicalRating}/{ev.tacticalRating}/
-                  {ev.cognitiveRating}
-                </div>
-                <p className="mt-2 whitespace-pre-wrap text-foreground/90">{ev.descriptiveObservation}</p>
-                {ev.justification ? (
-                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                    Justificativa: {ev.justification}
-                  </p>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <TryoutCoachEvaluationsHistory evaluations={dossier.weeklyEvaluations} />
         </section>
       ) : null}
 

@@ -39,6 +39,7 @@ import {
 } from "./CaptacaoEvaluationFields";
 import { CaptacaoProspectCtSchedule } from "./CaptacaoProspectCtSchedule";
 import { TryoutProspectWorkflowPanel } from "./TryoutProspectWorkflowPanel";
+import { TryoutManagerEvaluationReview } from "./TryoutManagerEvaluationReview";
 
 function InfoBlock({ label, value }: { label: string; value?: string | null }) {
   if (!value?.trim()) return null;
@@ -276,6 +277,8 @@ export function CaptacaoProspectProfile() {
           </Button>
         ) : null}
       </div>
+
+      <TryoutManagerEvaluationReview prospect={prospect} prospectId={prospect.id} />
 
       <CaptacaoManagerDecisionPanel
         prospect={prospect}
