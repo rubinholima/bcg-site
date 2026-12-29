@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { dateKeyInBrazil } from "@/lib/brazil-time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { day, Evidence, grid, money, Obligation, origins, Picker, type Choice, type Origin, type Props } from "./inventory-fields";
+import { day, Evidence, grid, money, origins, Picker, type Choice, type Origin, type Props } from "./inventory-fields";
 
 function newLine(productId = "") {
   return { key: crypto.randomUUID(), productId, quantity: "1", unitPrice: "", departmentId: "" };
@@ -28,7 +28,7 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
   const [department, setDepartment] = useState("");
   const [fromDepartment, setFromDepartment] = useState("");
   const [currency, setCurrency] = useState("BRL");
-  const [finance, setFinance] = useState("");
+  const [orderDepartment, setOrderDepartment] = useState("");
   const [evidence, setEvidence] = useState("");
   const [orderId, setOrderId] = useState("");
   const [quantities, setQuantities] = useState<Record<string,string>>({});
@@ -42,6 +42,9 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
   const byOrder = origin === "order";
   const order = options.openOrders.find((o) => o.id === orderId);
   const deps = options.departments.filter((d) => d.active);
+  const football = new Set(deps.filter((d) => d.football).map((d) => d.id));
+  const affected = lines.flatMap((l,i) => football.has(l.departmentId || department) ? [i + 1] : []);
+  const blocked = direct && (football.has(department) || affected.length > 0);
   const firstProduct = lines[0]?.productId;
   useEffect(() => {
     setMovement(""); setWithdrawals([]);
@@ -57,10 +60,10 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || blocked) return;
     const fields = new FormData(event.currentTarget);
     const field = (name: string) => String(fields.get(name) || "").trim() || undefined;
-    const items = order ? order.items.filter((i) => Number(quantities[i.key]) > 0).map((i) => ({
+    const items = byOrder && order ? order.items.filter((i) => Number(quantities[i.key]) > 0).map((i) => ({
       productId: i.productId, itemId: i.key, received: i.received, quantity: Number(quantities[i.key]),
     })) : lines.map((l) => ({
       productId: l.productId, quantity: Number(l.quantity), departmentId: direct && l.departmentId || undefined,
@@ -71,9 +74,9 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
     try {
       const { data } = await api.post<{ status: string }>(base, {
         requestKey: key, origin, receivedOn: field("receivedOn"), purchasedOn: field("purchasedOn"),
-        supplierId: direct ? supplier : undefined, departmentId: department || undefined,
-        fromDepartmentId: transfer ? fromDepartment : undefined, orderId: order?.id,
-        movementId: movement || undefined, currency: direct ? currency : undefined, financeId: direct && finance || undefined,
+        supplierId: direct ? supplier : undefined, departmentId: (byOrder ? orderDepartment : department) || undefined,
+        fromDepartmentId: transfer ? fromDepartment : undefined, orderId: byOrder ? order?.id : undefined,
+        movementId: movement || undefined, currency: direct ? currency : undefined,
         source: field("source"), reason: field("reason"), invoiceNumber: field("invoiceNumber"),
         invoiceSeries: field("invoiceSeries"), evidenceId: evidence || undefined, notes: field("notes"), items,
       });
@@ -88,15 +91,24 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
       <Picker title="Origem da entrada" required value={origin}
         rows={Object.entries(origins).map(([id,name]) => ({ id, name }))}
         change={(id) => {
+          if ((byOrder && id === "direct") || (direct && id === "order")) {
+            setOrigin(id); setError(""); return;
+          }
           setOrigin(id as Origin); setLines([newLine(productId)]); setOrderId(""); setDepartment("");
-          setEvidence(""); setFinance(""); setSupplier(""); setError(""); setCurrency("BRL");
+          setEvidence(""); setOrderDepartment(""); setSupplier(""); setError(""); setCurrency("BRL");
         }} />
-      {origin && <div key={origin} className="space-y-4">
+      {blocked && <div role="alert" className="space-y-2 rounded-md border border-amber-500 p-3">
+        <p>{options.footballMessage}</p>
+        {football.has(department) && <p>O departamento padrão é do Futebol.</p>}
+        {!!affected.length && <p>Itens destinados ao Futebol · {affected.join(", ")}</p>}
+        <Button type="button" variant="outline" onClick={() => { setOrigin("order"); setError(""); }}>{origins.order}</Button>
+      </div>}
+      {origin && <div key={direct || byOrder ? "purchase" : origin} className="space-y-4">
         {direct && <p className="text-amber-300">Registra o recebimento físico. A compra fica pendente de conciliação, sem gerar conta a pagar.</p>}
         {byOrder && <>
           <Picker title="Pedido aberto" search required value={orderId} change={(id) => {
             setOrderId(id); setQuantities({});
-            setDepartment(options.openOrders.find((o) => o.id === id)?.departmentId || "");
+            setOrderDepartment(options.openOrders.find((o) => o.id === id)?.departmentId || "");
           }} rows={options.openOrders.map((o) => ({ id: o.id, name: [o.number, o.requisition, o.supplier, o.department,
             day(o.date), ...o.items.map((i) => i.product)].filter(Boolean).join(" · ") }))} />
           {options.blocked > 0 && <p className="text-amber-300">Pedidos com itens a conciliar em Compras ({options.blocked}).</p>}
@@ -118,15 +130,14 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
         <div className={grid}>
           {direct && <>
             <Picker title="Fornecedor" required search rows={options.suppliers.filter((s) => s.status === "active")} value={supplier}
-              change={(id) => { setSupplier(id); setFinance(""); }} />
+              change={setSupplier} />
             <Picker title="Moeda" required value={currency} change={setCurrency} rows={["BRL","USD","EUR"].map((id) => ({ id, name:id }))} />
             <label>Data da compra *<Input type="date" name="purchasedOn" required max={today} defaultValue={today} /></label>
           </>}
           <label>{direct || byOrder ? "Recebimento" : "Data de referência"} *<Input name="receivedOn" type="date" required max={today} defaultValue={today} /></label>
           {transfer && <Picker title="Departamento de origem" required rows={deps} value={fromDepartment} change={setFromDepartment} />}
-          {!order?.department && <Picker title={transfer ? "Departamento de destino" : direct ? "Departamento padrão" : "Departamento"}
-            required={direct || transfer || byOrder} rows={deps} value={department} disabled={!!order?.departmentId} change={setDepartment} />}
-          {direct && options.finance && supplier && <Obligation base={base} supplierId={supplier} value={finance} change={setFinance} />}
+          {(!byOrder || !order?.department) && <Picker title={transfer ? "Departamento de destino" : direct ? "Departamento padrão" : "Departamento"}
+            required={direct || transfer || byOrder} rows={deps.filter((d) => !byOrder || !d.football)} value={byOrder ? orderDepartment : department} disabled={byOrder && !!order?.departmentId} change={byOrder ? setOrderDepartment : setDepartment} />}
           {(origin === "return" || origin === "donation") && <label>{origin === "return" ? "Origem *" : "Doador"}
             <Input name="source" required={origin === "return"} /></label>}
           {(origin === "return" || origin === "adjustment") && <label>Motivo *<Input name="reason" required /></label>}
@@ -144,6 +155,7 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
                 value={line.unitPrice} onChange={(e) => update({ unitPrice: e.target.value })} /></label>}
             {direct && <>
               <Picker title="Departamento do item" rows={deps} value={line.departmentId} change={(id) => update({ departmentId: id })} empty="Usar padrão" />
+              {affected.includes(i+1) && <p className="text-amber-400">Item {i+1} exige pedido aprovado pelo Futebol.</p>}
               <p className="py-3 font-medium">Total do item · {amount(cents(line),currency)}</p>
               {lines.length > 1 && <Button type="button" variant="outline" onClick={() => setLines(lines.filter((l) => l.key !== line.key))}>Remover item</Button>}
             </>}
@@ -159,7 +171,7 @@ export function InventoryEntryForm({ base, options, saved, productId }: Props & 
           <label>Observações<Input name="notes" /></label>
         </div>
         {error && <p role="alert" className="text-red-400">{error}</p>}
-        <Button type="submit">{saving ? "Registrando…" : "Registrar entrada"}</Button>
+        <Button type="submit" disabled={blocked}>{saving ? "Registrando…" : "Registrar entrada"}</Button>
       </div>}
     </fieldset>
   </form>;

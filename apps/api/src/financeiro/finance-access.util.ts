@@ -1,4 +1,5 @@
 export type FinanceCapability =
+  | 'finance_inventory_reconcile'
   | 'finance_view'
   | 'finance_create'
   | 'finance_edit'
@@ -35,6 +36,7 @@ export type FinanceCapability =
   | 'finance_rh_handoff_review';
 
 const CAPABILITY_MODULES: Record<FinanceCapability, string[]> = {
+  finance_inventory_reconcile: ['finance_inventory_reconcile'],
   finance_view: ['adm_financeiro', 'finance_view', 'finance_create', 'finance_edit'],
   finance_create: ['adm_financeiro', 'finance_create', 'finance_edit'],
   finance_edit: ['adm_financeiro', 'finance_edit'],
@@ -120,4 +122,4 @@ export function hasFinanceCapability(
   return needed.some((s) => moduleSlugs.includes(s));
 }
 
-export const ALL_FINANCE_CAPABILITIES: FinanceCapability[] = [...ADM_FINANCE_IMPLIES];
+export const ALL_FINANCE_CAPABILITIES: FinanceCapability[] = [...ADM_FINANCE_IMPLIES, 'finance_inventory_reconcile'];

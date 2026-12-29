@@ -5,7 +5,7 @@ async function getErrorMessage(res: Response): Promise<string> {
   const text = await res.text().catch(() => res.statusText);
   try {
     const json = JSON.parse(text) as { error?: string; message?: string | string[] };
-    const msg = json?.error ?? json?.message;
+    const msg = res.url.includes("/compras/") ? json?.message ?? json?.error : json?.error ?? json?.message;
     if (Array.isArray(msg)) return msg.join("; ");
     return (typeof msg === "string" ? msg : null) ?? (text || res.statusText);
   } catch {

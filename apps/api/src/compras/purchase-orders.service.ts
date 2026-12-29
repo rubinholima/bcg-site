@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { isFootballPurchaseDepartment } from './purchase-football-gate.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
@@ -54,6 +55,9 @@ export class PurchaseOrdersService {
     if (dto.requisitionId) {
       const req = await this.prisma.purchaseRequisition.findUnique({ where: { id: dto.requisitionId } });
       if (req?.tenantId !== dto.tenantId) throw new NotFoundException('Requisição de compra não encontrada');
+      if (isFootballPurchaseDepartment(req.departmentName)) {
+        throw new BadRequestException('O pedido do Futebol é gerado na efetivação da compra autorizada.');
+      }
     }
     return this.prisma.purchaseOrder.create({
       data: {

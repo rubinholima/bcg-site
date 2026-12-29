@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { RequisitionTenantGuard, type RequisitionRequest } from './requisition-tenant.guard';
+import { Req, Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
@@ -8,15 +9,15 @@ import { CreatePurchaseRequisitionDto } from './dto/create-purchase-requisition.
 import { UpdatePurchaseRequisitionDto } from './dto/update-purchase-requisition.dto';
 
 @Controller('compras/purchase-requisitions')
-@UseGuards(JwtAuthGuard, DashboardRolesGuard)
+@UseGuards(JwtAuthGuard, DashboardRolesGuard, RequisitionTenantGuard)
 export class PurchaseRequisitionsController {
   constructor(private readonly service: PurchaseRequisitionsService) {}
 
   @Get()
   @UseGuards(ModuleAccessGuard)
   @RequireModule('adm_compras')
-  findAll(@Query('tenantId') tenantId?: string, @Query('status') status?: string) {
-    return this.service.findAll(tenantId, status);
+  findAll(@Req() req: RequisitionRequest, @Query('tenantId') tenantId?: string, @Query('status') status?: string) {
+    return this.service.findAll(tenantId, status, req.allowedTenants);
   }
 
   @Get(':id')

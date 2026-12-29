@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { Tenant } from "@/types/tenant";
+import { PurchaseOperationalInbox } from "@/components/dashboard/futebol/PurchaseOperationalInbox";
 import { PurchaseRequisitionWorkflowPanel } from "@/app/dashboard/adm/compras/components/PurchaseRequisitionWorkflowPanel";
 import { canAccessPurchaseRequisitions } from "@/lib/purchase-requisition-access";
 
@@ -36,6 +37,7 @@ export default function RequisicoesPage() {
 
   return (
     <div className="space-y-6">
+      {canAccessModule("requisicoes") && <PurchaseOperationalInbox mode="executor" hideEmpty />}
       <PurchaseRequisitionWorkflowPanel
         mode="requester"
         tenants={tenants}

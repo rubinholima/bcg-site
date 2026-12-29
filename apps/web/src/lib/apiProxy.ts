@@ -228,6 +228,7 @@ export async function forwardRequest(
       contentType.includes("application/pdf") ||
       contentType.includes("application/octet-stream") ||
       contentType.includes("image/png") ||
+      contentType.includes("image/jpeg") ||
       contentType.includes("video/") ||
       contentType.includes("application/vnd.apple.mpegurl");
 

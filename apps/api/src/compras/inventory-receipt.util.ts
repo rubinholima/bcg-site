@@ -1,13 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma, type PurchaseOrder, type StockMovement } from '@prisma/client';
 import { dateKeyInBrazil } from '../common/brazil-time.util';
-import { hasFootballManagerApproval, isFootballPurchaseDepartment } from './purchase-football-gate.util';
+import { footballPurchasePrepared, isFootballPurchaseDepartment } from './purchase-football-gate.util';
 import { requisitionPurchaseWasExecuted, normalizePurchaseCurrency } from './procurement-consolidated-report.util';
 import { purchaseItemId } from './procurement-item-identity.util';
 import { calendar, invoiceKey, postStock, type Operator, type Tx, type EntryInput } from './inventory-entry.util';
 
 export const requestInclude = {
-  approvals: { select: { role: true, decision: true } },
+  approvals: { select: { role: true, decision: true, decidedAt: true } },
   receipt: { select: { metadata: true, receivedAt: true } },
   selectedQuote: { select: { supplierId: true, requisitionId: true, attachmentUrl: true } },
   purchaseOrders: { where: { status: { notIn: ['draft', 'cancelled'] } }, select: { id: true, tenantId: true } },
@@ -25,8 +25,9 @@ export function receivable(order: PurchaseOrder | null, req: RequestRow | null, 
   const executed = requisitionPurchaseWasExecuted(req.approvals);
   if (order && req.selectedQuoteId && order.quoteId !== req.selectedQuoteId) return false;
   if (isFootballPurchaseDepartment(req.departmentName)) {
-    return executed && hasFootballManagerApproval(req.approvals) &&
-      req.approvals.some((a) => a.decision === 'prepared' && a.role === 'compras');
+    if (order && (!req.selectedQuoteId || req.selectedQuote?.requisitionId !== req.id ||
+        req.selectedQuote.supplierId !== order.supplierId)) return false;
+    return executed && footballPurchasePrepared(req.approvals);
   }
   return executed || (!!order && req.approvals.some((a) => a.decision === 'approved' && ['compras', 'financeiro', 'diretoria'].includes(a.role)));
 }
@@ -131,6 +132,9 @@ export async function receiveInventory(tx: Tx, tenantId: string, actor: Operator
   }) : receivingDepartment ? await tx.inventoryDepartment.findFirst({
     where: { id: receivingDepartment, tenantId, active: true },
   }) : null;
+  if (entry?.items.some((line) => line.departmentId != null && line.departmentId !== department?.id)) {
+    throw new BadRequestException('O departamento do item diverge do pedido.');
+  }
   if (entry?.departmentId && department?.id !== entry.departmentId) throw new BadRequestException('O departamento diverge do pedido.');
   if (isFootballPurchaseDepartment(department?.name) && !isFootballPurchaseDepartment(req?.departmentName)) {
     throw new ForbiddenException('Futebol exige requisição aprovada e efetivada.');

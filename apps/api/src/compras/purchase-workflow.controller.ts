@@ -9,16 +9,21 @@ import {
   Post,
   Query,
   Req,
+  UploadedFile,
+  UseInterceptors,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { Request } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import { RequisitionTenantGuard, type RequisitionRequest as AuthedRequest } from './requisition-tenant.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
 import { SuperAdminGuard } from '../auth/super-admin.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule, RequireProcurement } from '../auth/require-module.decorator';
 import { ProcurementCapabilityGuard } from './procurement-capability.guard';
-import { CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { requestActor } from '../common/request-actor';
 import { PurchaseWorkflowService } from './purchase-workflow.service';
 import {
@@ -29,10 +34,9 @@ import { ProcurementAccessService } from './procurement-access.service';
 import { PurchaseQuoteInviteService } from './purchase-quote-invite.service';
 import { WorkflowNotifyService } from './workflow-notify.service';
 
-type AuthedRequest = Request & { user: CognitoJwtPayload };
 
 @Controller('compras/workflow')
-@UseGuards(JwtAuthGuard, DashboardRolesGuard, ModuleAccessGuard, ProcurementCapabilityGuard)
+@UseGuards(JwtAuthGuard, DashboardRolesGuard, ModuleAccessGuard, ProcurementCapabilityGuard, RequisitionTenantGuard)
 export class PurchaseWorkflowController {
   constructor(
     private readonly workflow: PurchaseWorkflowService,
@@ -130,20 +134,21 @@ export class PurchaseWorkflowController {
     'futebol_logistica',
     'requisicoes',
   ])
-  inboxCounts(@Query('tenantId') tenantId?: string) {
-    return this.notify.getInboxCounts(tenantId);
+  inboxCounts(@Req() req: AuthedRequest, @Query('tenantId') tenantId?: string) {
+    return this.notify.getInboxCounts(tenantId, req.allowedTenants);
   }
 
   @Get('requisitions')
   @RequireModule(['adm_compras', 'adm_financeiro', 'diretoria', 'requisicoes', 'adm_ti'])
   listRequisitions(
+    @Req() req: AuthedRequest,
     @Query('tenantId') tenantId?: string,
     @Query('status') status?: string,
     @Query('requestType') requestType?: string,
     @Query('mine') mine?: string,
-    @Req() req?: AuthedRequest,
   ) {
     return this.workflow.findAll({
+      allowed: req.allowedTenants,
       tenantId: tenantId?.trim() || undefined,
       status: status?.trim() || undefined,
       requestType: requestType?.trim() || undefined,
@@ -167,14 +172,14 @@ export class PurchaseWorkflowController {
 
   @Get('approvals/pending')
   @RequireModule(['adm_financeiro', 'diretoria', 'futebol_logistica', 'requisicoes'])
-  pendingApprovals(@Query('tenantId') tenantId?: string, @Query('role') role?: string) {
+  pendingApprovals(@Req() req: AuthedRequest, @Query('tenantId') tenantId?: string, @Query('role') role?: string) {
     const r =
       role === 'diretoria'
         ? 'diretoria'
         : role === 'gerente'
           ? 'gerente'
           : 'financeiro';
-    return this.workflow.findPendingApprovals(r, tenantId?.trim() || undefined);
+    return this.workflow.findPendingApprovals(r, tenantId?.trim() || undefined, req.allowedTenants);
   }
 
   @Post('requisitions/:id/submit')
@@ -244,8 +249,8 @@ export class PurchaseWorkflowController {
 
   @Get('quotations/inbox-counts')
   @RequireModule('adm_compras')
-  quotationInboxCounts(@Query('tenantId') tenantId?: string) {
-    return this.workflow.quotationInboxCounts(tenantId?.trim() || undefined);
+  quotationInboxCounts(@Req() req: AuthedRequest, @Query('tenantId') tenantId?: string) {
+    return this.workflow.quotationInboxCounts(tenantId?.trim() || undefined, req.allowedTenants);
   }
 
   @Post('requisitions/:id/quotes')
@@ -367,6 +372,23 @@ export class PurchaseWorkflowController {
     return this.workflow.executionInbox(req.user.sub);
   }
 
+  @Post('requisitions/:id/evidence')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadEvidence(@Param('id') id: string, @Req() req: AuthedRequest,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string }) {
+    return this.workflow.uploadExecutionEvidence(id, requestActor(req.user), file);
+  }
+
+  @Get('requisitions/:id/execution-document')
+  @RequireModule(['adm_compras', 'requisicoes'])
+  async executionDocument(@Param('id') id: string, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    const file = await this.workflow.executionDocument(id, req.user.sub);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(file.body, { type: file.contentType, disposition: 'attachment' });
+  }
+
   @Post('requisitions/:id/confirm-purchase')
   @RequireModule(['adm_compras', 'requisicoes'])
   confirmPurchase(
@@ -375,6 +397,7 @@ export class PurchaseWorkflowController {
     @Body()
     body: {
       actualAmount: number;
+      evidenceId?: string;
       purchasedAt?: string;
       supplierName?: string;
       marketplace?: string;
@@ -450,7 +473,7 @@ export class PurchaseWorkflowController {
 }
 
 @Controller('requisicoes')
-@UseGuards(JwtAuthGuard, DashboardRolesGuard, ModuleAccessGuard)
+@UseGuards(JwtAuthGuard, DashboardRolesGuard, ModuleAccessGuard, RequisitionTenantGuard)
 @RequireModule([...PURCHASE_REQUISITION_REQUESTER_MODULES])
 export class MyRequisitionsController {
   constructor(private readonly workflow: PurchaseWorkflowService) {}
@@ -462,6 +485,7 @@ export class MyRequisitionsController {
     @Query('requestType') requestType?: string,
   ) {
     return this.workflow.findAll({
+      allowed: req.allowedTenants,
       tenantId: tenantId?.trim() || undefined,
       requestedByUserId: req.user.sub,
       requestType: requestType?.trim() || undefined,

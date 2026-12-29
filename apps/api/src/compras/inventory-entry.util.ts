@@ -2,12 +2,13 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma, type Product } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { isFootballPurchaseDepartment } from './purchase-football-gate.util';
 import { dateKeyInBrazil } from '../common/brazil-time.util';
 
 export const origins = ['direct', 'order', 'opening', 'donation', 'return', 'adjustment', 'transfer'] as const;
 export type Operator = { userId: string; name: string };
 export type Tx = Prisma.TransactionClient;
-export type Access = Operator & { tenantId: string; manage: boolean; finance: boolean; executor: boolean; admin: boolean };
+export type Access = Operator & { tenantId: string; manage: boolean; finance: boolean; reconcile: boolean; admin: boolean };
 
 class EntryLine {
   @IsString() productId: string;
@@ -31,7 +32,6 @@ export class EntryInput {
   @IsOptional() @IsString() departmentId?: string;
   @IsOptional() @IsString() fromDepartmentId?: string;
   @IsOptional() @IsString() orderId?: string;
-  @IsOptional() @IsString() financeId?: string;
   @IsOptional() @IsString() evidenceId?: string;
   @IsOptional() @IsString() movementId?: string;
   @IsOptional() @IsString() @MaxLength(80) invoiceNumber?: string;
@@ -59,7 +59,23 @@ export class ClassificationInput {
 export class VerifyInput {
   @IsString() financeId: string;
   @IsString() version: string;
+}
+export class ReturnInput {
+  @IsString() version: string;
+  @IsString() @MaxLength(500) reason: string;
+}
+export class CorrectionInput extends ReturnInput {
+  @IsOptional() @IsString() @MaxLength(80) invoiceNumber?: string;
+  @IsOptional() @IsString() @MaxLength(30) invoiceSeries?: string;
   @IsOptional() @IsString() evidenceId?: string;
+}
+
+export function evidenceMime(file: { buffer: Buffer; mimetype: string }) {
+  const mime = file?.mimetype;
+  if (file?.buffer?.length && ((mime === 'application/pdf' && file.buffer.subarray(0,5).toString() === '%PDF-') ||
+      (mime === 'image/png' && file.buffer.subarray(0,8).toString('hex') === '89504e470d0a1a0a') ||
+      (mime === 'image/jpeg' && file.buffer.subarray(0,3).toString('hex') === 'ffd8ff'))) return mime;
+  throw new BadRequestException('Use PDF, PNG ou JPEG.');
 }
 
 export function calendar(value: string) {
@@ -132,8 +148,9 @@ export async function verifiedEntries(tx: Tx, tenantId: string, ids: string[]) {
     where: { tenantId, id: { in: [...new Set(ids)] }, status: 'verified', origin: 'direct',
       evidenceId: { not: null }, supplier: { tenantId }, finance: { ...approvedExpense, tenantId } },
     select: { id: true, supplierId: true, currency: true, invoiceNumber: true,
+      department: { select: { name: true, tenantId: true } },
       finance: { select: { id: true, supplierId: true, currency: true, valor: true, documentNumber: true } },
-      movements: { select: { quantity: true, unitPrice: true, product: { select: { tenantId: true } } } } },
+      movements: { select: { department: { select: { name: true, tenantId: true } }, quantity: true, unitPrice: true, product: { select: { tenantId: true } } } } },
   });
   const conflicts = await tx.financeOmieMirrorRecord.findMany({
     where: { tenantId, financeiroLancamentoId: { in: rows.flatMap((r) => r.finance ? [r.finance.id] : []) },
@@ -143,6 +160,8 @@ export async function verifiedEntries(tx: Tx, tenantId: string, ids: string[]) {
   const rejected = new Set(conflicts.map((r) => r.financeiroLancamentoId));
   for (const e of rows) {
     const f = e.finance;
+    if (e.department?.tenantId !== tenantId || isFootballPurchaseDepartment(e.department.name) ||
+        e.movements.some((m) => m.department && (m.department.tenantId !== tenantId || isFootballPurchaseDepartment(m.department.name)))) continue;
     if (!f || rejected.has(f.id) || f.supplierId !== e.supplierId || f.currency !== e.currency ||
         !e.movements.length || e.movements.some((m) => m.product.tenantId !== tenantId || !m.unitPrice || m.quantity <= 0)) continue;
     if (e.invoiceNumber && f.documentNumber && invoiceKey(e.supplierId, e.invoiceNumber) !== invoiceKey(e.supplierId, f.documentNumber)) continue;

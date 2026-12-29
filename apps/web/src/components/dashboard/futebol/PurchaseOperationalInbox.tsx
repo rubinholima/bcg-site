@@ -18,9 +18,12 @@ import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
 import {
   type PurchaseRequisitionWorkflowRow,
+  REQUISITION_STATUS_LABELS,
   isFootballPurchaseDepartment,
 } from "@/lib/purchase-workflow-types";
 
+type RecentDecision = { id: string; decidedAt: string; status: string; tenant: { name: string }; items: unknown;
+  requestedByName: string; actualAmount?: number; hasEvidence: boolean };
 type Mode = "manager" | "executor";
 
 function itemSummary(items: unknown) {
@@ -34,13 +37,15 @@ function itemSummary(items: unknown) {
     .join("; ");
 }
 
-export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
+export function PurchaseOperationalInbox({ mode, hideEmpty }: { mode: Mode; hideEmpty?: boolean }) {
   const [rows, setRows] = useState<PurchaseRequisitionWorkflowRow[]>([]);
   const [issue, setIssue] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reasonOpen, setReasonOpen] = useState<null | { id: string; kind: string }>(null);
   const [reason, setReason] = useState("");
+  const [file, setFile] = useState<File>();
+  const [recent, setRecent] = useState<RecentDecision[]>([]);
   const [actualAmount, setActualAmount] = useState("");
   const [feedback, setFeedback] = useState({ open: false, title: "", message: "" });
 
@@ -59,12 +64,14 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
           count: number;
           items: PurchaseRequisitionWorkflowRow[];
           configurationIssue?: string | null;
+          recent: RecentDecision[];
         }>("/compras/workflow/execution-inbox");
         setRows(Array.isArray(data?.items) ? data.items : []);
+        setRecent(data.recent ?? []);
         setIssue(data?.configurationIssue ?? null);
       }
     } catch {
-      setRows([]);
+      setRows([]); setRecent([]); setIssue("Não foi possível consultar as pendências.");
     } finally {
       setLoading(false);
     }
@@ -77,7 +84,15 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
   const run = async (path: string, body?: object) => {
     setBusy(true);
     try {
+      if (file && path.endsWith("/confirm-purchase")) {
+        const form = new FormData();
+        form.set("file", file);
+        const { data } = await api.postForm<{ id: string }>(path.replace(/confirm-purchase$/, "evidence"), form);
+        if (!data.id) throw new Error("Falha ao anexar o comprovante.");
+        body = { ...body, evidenceId: data.id };
+      }
       await api.post(path, body ?? {});
+      setFile(undefined);
       setReasonOpen(null);
       setReason("");
       setActualAmount("");
@@ -92,6 +107,8 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
       setBusy(false);
     }
   };
+
+  if (hideEmpty && !rows.length && !recent.length && !issue) return null;
 
   const title =
     mode === "manager"
@@ -137,15 +154,16 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
                   Necessário: {row.quoteDeadline ? formatDateDayMonYear(row.quoteDeadline) : "não informado"}
                 </p>
                 {mode === "executor" ? (
-                  <p className="text-muted-foreground">
+                  <div className="space-y-1 break-words text-muted-foreground">
+                    <p>Carrinho · {itemSummary(row.selectedQuote?.items)}</p>
                     Gerente: {managerApproval?.approverName ?? "—"} · Fornecedor:{" "}
                     {row.selectedQuote?.supplierName ?? "—"} · Estimado:{" "}
                     {(row.approvedTotal ?? row.selectedQuote?.totalAmount ?? row.totalEstimated)?.toLocaleString(
                       "pt-BR",
                       { style: "currency", currency: "BRL" },
                     ) ?? "—"}
-                    {row.selectedQuote?.notes ? ` · ${row.selectedQuote.notes}` : ""}
-                  </p>
+                    {row.selectedQuote?.notes && <p className="whitespace-pre-wrap">{row.selectedQuote.notes}</p>}
+                  </div>
                 ) : null}
                 <div className="flex flex-wrap gap-2">
                   {mode === "manager" ? (
@@ -162,7 +180,7 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
                     </>
                   ) : (
                     <>
-                      <Button type="button" disabled={busy} onClick={() => { setActualAmount(""); setReasonOpen({ id: row.id, kind: "confirm" }); }}>
+                      <Button type="button" disabled={busy} onClick={() => { setFile(undefined); setReason(""); setActualAmount(""); setReasonOpen({ id: row.id, kind: "confirm" }); }}>
                         Confirmar compra realizada
                       </Button>
                       <Button type="button" variant="outline" disabled={busy} onClick={() => void run(`/compras/workflow/requisitions/${row.id}/execution-decision`, { decision: "keep" })}>
@@ -184,6 +202,14 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
             );
           })
         )}
+        {!!recent.length && <details>
+          <summary className="cursor-pointer font-medium">Minhas últimas decisões de compra</summary>
+          {recent.map((r,index) => <div key={index} className="border-b py-2 text-sm">
+            <p>{formatDateDayMonYear(r.decidedAt)} · {r.tenant.name} · {r.requestedByName} · {REQUISITION_STATUS_LABELS[r.status] ?? r.status}</p>
+            <p>{itemSummary(r.items)} {r.actualAmount != null && " · " + r.actualAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
+            {r.hasEvidence && <a className="underline" href={"/api/compras/workflow/requisitions/" + r.id + "/execution-document"}>Abrir comprovante da compra</a>}
+          </div>)}
+        </details>}
       </CardContent>
 
       <Dialog open={reasonOpen != null} onOpenChange={(open) => !open && setReasonOpen(null)}>
@@ -202,6 +228,10 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
                 onChange={(event) => setActualAmount(event.target.value)}
                 className="text-foreground"
               />
+              <label>Comprovante operacional (PDF, PNG ou JPEG, até 5 MB)
+                <Input type="file" disabled={busy} accept="application/pdf,image/png,image/jpeg"
+                  onChange={(event) => setFile(event.target.files?.[0])} />
+              </label>
             </div>
           ) : null}
           {reasonOpen?.kind !== "confirm" ? (
@@ -224,7 +254,7 @@ export function PurchaseOperationalInbox({ mode }: { mode: Mode }) {
             </Button>
             <Button
               type="button"
-              disabled={busy || (reasonOpen?.kind !== "confirm" && !reason.trim())}
+              disabled={busy || (reasonOpen?.kind === "confirm" ? !/^\d{1,12}([.,]\d{1,2})?$/.test(actualAmount.trim()) : !reason.trim())}
               onClick={() => {
                 if (!reasonOpen) return;
                 if (reasonOpen.kind === "reject") {

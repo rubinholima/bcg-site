@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateStockMovementDto } from './dto/create-stock-movement.dto';
-import { computeEntryPricing, decimalToNumber, toDecimal } from './product-pricing.util';
 
 @Injectable()
 export class StockMovementsService {
@@ -36,15 +35,12 @@ export class StockMovementsService {
     if (!product) throw new NotFoundException('Produto não encontrado');
 
     const qty = dto.quantity;
-    if (qty === 0) throw new BadRequestException('Quantidade não pode ser zero');
-
-    const isEntry = qty > 0;
-    if (isEntry && (dto.unitPrice == null || dto.unitPrice < 0)) {
-      throw new BadRequestException('Informe o preço unitário na entrada de estoque');
+    if (!Number.isSafeInteger(qty) || qty >= 0) {
+      throw new BadRequestException('Use Nova entrada para informar a origem.');
     }
 
     let departmentId: string | null = null;
-    if (!isEntry && dto.type === 'adjustment') {
+    if (dto.type === 'adjustment') {
       const depId = dto.departmentId?.trim();
       if (!depId) {
         throw new BadRequestException('Selecione o departamento para registrar a saída.');
@@ -64,32 +60,13 @@ export class StockMovementsService {
     const newStock = product.currentStock + qty;
     if (newStock < 0) throw new BadRequestException('Estoque insuficiente para esta baixa');
 
-    const productUpdate: {
-      currentStock: number;
-      purchasePrice?: ReturnType<typeof toDecimal>;
-      currentPrice?: ReturnType<typeof toDecimal>;
-      averagePrice?: ReturnType<typeof toDecimal>;
-    } = { currentStock: newStock };
-
-    if (isEntry && dto.unitPrice != null) {
-      const pricing = computeEntryPricing(
-        product.currentStock,
-        decimalToNumber(product.averagePrice),
-        qty,
-        dto.unitPrice,
-      );
-      productUpdate.purchasePrice = toDecimal(pricing.purchasePrice);
-      productUpdate.currentPrice = toDecimal(pricing.currentPrice);
-      productUpdate.averagePrice = toDecimal(pricing.averagePrice);
-    }
-
     const [movement] = await this.prisma.$transaction([
       this.prisma.stockMovement.create({
         data: {
           productId: dto.productId,
           quantity: dto.quantity,
           type: dto.type,
-          unitPrice: isEntry && dto.unitPrice != null ? toDecimal(dto.unitPrice) : null,
+          unitPrice: null,
           referenceType: dto.referenceType ?? null,
           referenceId: dto.referenceId ?? null,
           departmentId,
@@ -112,7 +89,7 @@ export class StockMovementsService {
       }),
       this.prisma.product.update({
         where: { id: dto.productId, currentStock: product.currentStock },
-        data: productUpdate,
+        data: { currentStock: newStock },
       }),
     ]);
     return movement;

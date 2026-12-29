@@ -1128,6 +1128,8 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
         ],
       },
       { slug: "adm_financeiro", label: "Financeiro", href: "/dashboard/adm/financeiro", icon: DollarSign, moduleSlug: "adm_financeiro" },
+      { slug: "finance_inventory_reconcile", label: "Compras aguardando conciliação", href: "/dashboard/adm/financeiro/central/compras",
+        icon: CheckCircle, moduleSlug: "finance_inventory_reconcile", accessSlug: "finance_inventory_reconcile" },
       { slug: "adm_financeiro_aprovacoes", label: "Aprovações compras", href: "/dashboard/adm/financeiro/aprovacoes", icon: CheckCircle, moduleSlug: "adm_financeiro" },
       { slug: "adm_compras", label: "Compras", href: "/dashboard/adm/compras", icon: ShoppingCart, moduleSlug: "adm_compras" },
       { slug: "adm_ti", label: "TI — Atendimento", href: "/dashboard/adm/ti", icon: Monitor, moduleSlug: "adm_ti" },

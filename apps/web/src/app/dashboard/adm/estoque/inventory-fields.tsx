@@ -11,15 +11,15 @@ export const origins = {
 };
 export type Origin = keyof typeof origins;
 export const statuses: Record<string, string> = {
-  verified: "Compra confirmada", pending: "Pendente de conciliação", unclassified: "Sem classificação",
+  returned: "Devolvida para correção", verified: "Compra confirmada", pending: "Pendente de conciliação", unclassified: "Sem classificação",
   classified: "Classificada", linked: "Recebimento vinculado",
 };
 export type Choice = { id: string; name: string };
 export type Options = {
   products: (Choice & { unit: string; sku?: string })[];
   suppliers: (Choice & { status: string })[];
-  departments: (Choice & { active: boolean })[];
-  manage: boolean; finance: boolean; canVerify: boolean; blocked: number;
+  departments: (Choice & { active: boolean; football: boolean })[];
+  manage: boolean; footballMessage: string; canVerify: boolean; blocked: number;
   openOrders: {
     id: string; number: string; requisition?: string; date: string; supplier: string;
     department?: string; departmentId?: string; currency: string; documents: string[]; hasQuoteDocument: boolean;
@@ -74,23 +74,4 @@ export function Evidence({ base, change }: { base: string; change: (id: string) 
     {(busy || message) && <span role="alert" className="text-amber-300">{busy ? "Enviando…" : message}
       <input className="sr-only" required value="" onChange={() => {}} aria-label="Anexo pendente" /></span>}
   </label>;
-}
-
-export function Obligation({ base, supplierId, value, change, required }: {
-  base: string; supplierId: string; value: string; change: (id: string) => void; required?: boolean;
-}) {
-  const [rows, setRows] = useState<Choice[]>([]);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setRows([]); setError(false);
-    if (supplierId) api.get<(Choice & { descricao: string; documentNumber?: string; currency: string; valor: string; dueDate: string })[]>(
-      base + "/obligations?supplierId=" + encodeURIComponent(supplierId), { signal: controller.signal },
-    ).then(({ data }) => setRows(data.map((r) => ({ id: r.id,
-      name: [r.documentNumber, r.descricao, day(r.dueDate), money(r.valor, r.currency)].filter(Boolean).join(" · "),
-    })))).catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
-  }, [base, supplierId]);
-  return <Picker title="Obrigação aprovada" rows={rows} search required={required} value={value} change={change}
-    empty={error ? "Falha ao carregar" : rows.length ? "Selecione…" : "Nenhuma disponível"} />;
 }

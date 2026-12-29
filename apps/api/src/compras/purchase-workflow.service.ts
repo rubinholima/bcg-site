@@ -7,6 +7,9 @@ import {
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { randomUUID } from 'node:crypto';
 import { dateKeyInBrazil } from '../common/brazil-time.util';
+import { evidenceMime } from './inventory-entry.util';
+import { S3Service } from '../s3/s3.service';
+import { requisitionPurchaseWasExecuted } from './procurement-consolidated-report.util';
 import { receiveInventory } from './inventory-receipt.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { HelloSignService } from '../hello-sign/hello-sign.service';
@@ -26,6 +29,7 @@ import {
   type QuotePricingBreakdown,
 } from './procurement-quote-totals.util';
 import {
+  footballPurchasePrepared,
   FOOTBALL_MANAGER_MISSING,
   FOOTBALL_MANUAL_STATUS_BLOCKED,
   PURCHASE_EXECUTOR_MISSING,
@@ -58,6 +62,7 @@ export class PurchaseWorkflowService {
     private readonly stockMovements: StockMovementsService,
     private readonly notify: WorkflowNotifyService,
     private readonly audit: ProcurementAuditService,
+    private readonly s3: S3Service,
   ) {}
 
   async getSettings(tenantId: string) {
@@ -182,9 +187,11 @@ export class PurchaseWorkflowService {
     requestType?: string;
     requestedByUserId?: string;
     procurementInbox?: boolean;
+    allowed?: string[] | null;
   }) {
     const where: Record<string, unknown> = {};
     if (filters?.tenantId) where.tenantId = filters.tenantId;
+    else if (filters?.allowed) where.tenantId = { in: filters.allowed };
     if (filters?.status) where.status = filters.status;
     if (filters?.requestType) where.requestType = filters.requestType;
     if (filters?.requestedByUserId) where.requestedByUserId = filters.requestedByUserId;
@@ -202,7 +209,7 @@ export class PurchaseWorkflowService {
 
   async findPendingApprovals(
     role: 'gerente' | 'financeiro' | 'diretoria',
-    tenantId?: string,
+    tenantId?: string, allowed?: string[] | null,
   ) {
     const status =
       role === APPROVAL_ROLE.GERENTE
@@ -210,7 +217,7 @@ export class PurchaseWorkflowService {
         : role === APPROVAL_ROLE.FINANCEIRO
           ? REQUISITION_STATUS.AGUARDANDO_FINANCEIRO
           : REQUISITION_STATUS.AGUARDANDO_DIRETORIA;
-    return this.findAll({ tenantId, status });
+    return this.findAll({ tenantId, status, allowed });
   }
 
   async createRequisition(input: {
@@ -271,7 +278,7 @@ export class PurchaseWorkflowService {
       throw new ForbiddenException('Você não pode editar esta requisição.');
     }
     return this.prisma.purchaseRequisition.update({
-      where: { id },
+      where: { id, status: req.status, updatedAt: req.updatedAt },
       data: {
         ...(input.justification !== undefined && { justification: input.justification }),
         ...(input.items != null && {
@@ -303,7 +310,7 @@ export class PurchaseWorkflowService {
     if (userId) await this.assertActorTenant(userId, req.tenantId);
     const football = isFootballPurchaseDepartment(req.departmentName);
     const updated = await this.prisma.purchaseRequisition.update({
-      where: { id },
+      where: { id, status: req.status, updatedAt: req.updatedAt },
       data: {
         status: football ? REQUISITION_STATUS.AGUARDANDO_GERENTE : REQUISITION_STATUS.ENVIADA,
       },
@@ -398,7 +405,7 @@ export class PurchaseWorkflowService {
     }
 
     return this.prisma.purchaseRequisition.update({
-      where: { id: requisitionId },
+      where: { id: requisitionId, status: req.status, updatedAt: req.updatedAt },
       data,
       include: requisitionInclude,
     });
@@ -556,7 +563,7 @@ export class PurchaseWorkflowService {
         },
       }),
       this.prisma.purchaseRequisition.update({
-        where: { id: requisitionId },
+        where: { id: requisitionId, status: req.status, updatedAt: req.updatedAt },
         data: {
           selectedQuoteId: quoteId,
           approvedTotal: quote.totalAmount,
@@ -631,9 +638,8 @@ export class PurchaseWorkflowService {
     return req;
   }
 
-  async quotationInboxCounts(tenantId?: string) {
-    const base: { tenantId?: string } = {};
-    if (tenantId) base.tenantId = tenantId;
+  async quotationInboxCounts(tenantId?: string, allowed?: string[] | null) {
+    const base = tenantId ? { tenantId } : allowed ? { tenantId: { in: allowed } } : {};
     const [emCotacao, aguardandoAprovacao, emCompra] = await Promise.all([
       this.prisma.purchaseRequisition.count({
         where: { ...base, status: REQUISITION_STATUS.EM_COTACAO },
@@ -857,7 +863,10 @@ export class PurchaseWorkflowService {
     if (!reason?.trim()) {
       throw new BadRequestException('Informe o motivo da reprovação.');
     }
-    if (isFootballPurchaseDepartment(req.departmentName) && role === APPROVAL_ROLE.GERENTE) {
+    if (isFootballPurchaseDepartment(req.departmentName)) {
+      if (role !== APPROVAL_ROLE.GERENTE || req.status !== REQUISITION_STATUS.AGUARDANDO_GERENTE) {
+        throw new ForbiddenException('A decisão sobre esta requisição cabe à Gerência de Futebol.');
+      }
       const actor = await this.assertActorTenant(approver.userId, req.tenantId);
       this.assertFootballManagerActor(actor);
     }
@@ -969,6 +978,10 @@ export class PurchaseWorkflowService {
     const req = await this.findRequisition(requisitionId);
     await this.assertActorTenant(actor.userId, req.tenantId);
     this.assertFootballManagerApproved(req);
+    if (isFootballPurchaseDepartment(req.departmentName) &&
+        (!footballPurchasePrepared(req.approvals) || !requisitionPurchaseWasExecuted(req.approvals))) {
+      throw new ForbiddenException('Recebimento exige aprovação, preparação e efetivação da compra do Futebol.');
+    }
     if (!req.isPatrimonial) {
       const result = await this.prisma.$transaction((tx) => receiveInventory(tx, req.tenantId, actor, {
         requisitionId, receipt: input, requestKey: randomUUID(), today: dateKeyInBrazil(new Date()),
@@ -1203,7 +1216,7 @@ export class PurchaseWorkflowService {
     ) {
       throw new BadRequestException('A requisição precisa estar em análise do Compras.');
     }
-    if (!req.selectedQuote) {
+    if (!req.selectedQuote?.isWinner || req.selectedQuote.requisitionId !== req.id) {
       throw new BadRequestException('Selecione a cotação antes de enviar para efetivação.');
     }
     const estimated = Number(req.selectedQuote.totalAmount);
@@ -1211,22 +1224,16 @@ export class PurchaseWorkflowService {
       throw new BadRequestException('Informe o total estimado da compra.');
     }
     const updated = await this.prisma.purchaseRequisition.update({
-      where: { id: requisitionId },
+      where: { id: requisitionId, status: req.status, updatedAt: req.updatedAt },
       data: {
         status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO,
         approvedTotal: estimated,
+        approvals: { create: {
+          role: 'compras', approverUserId: actor.userId, approverName: cadastroUpperRequired(actor.name),
+          decision: 'prepared', notes: `Preparado para efetivação. Total estimado: ${estimated}`,
+        } },
       },
       include: requisitionInclude,
-    });
-    await this.prisma.purchaseApproval.create({
-      data: {
-        requisitionId,
-        role: 'compras',
-        approverUserId: actor.userId ?? null,
-        approverName: cadastroUpperRequired(actor.name),
-        decision: 'prepared',
-        notes: `Preparado para efetivação. Total estimado: ${estimated}`,
-      },
     });
     const executor = await this.resolvePurchaseExecutor(req.tenantId);
     await this.notify.expirePurchaseNotices(requisitionId);
@@ -1238,7 +1245,7 @@ export class PurchaseWorkflowService {
       title: 'Compra aguardando efetivação',
       message: [
         'O departamento de Compras concluiu a preparação de uma requisição que aguarda sua decisão.',
-        'Abrir: /dashboard/adm/compras',
+        'Acesse a caixa de efetivação em Requisições ou Compras.',
         this.notify.purchaseMarker(requisitionId),
       ].join('\n'),
       createdByUserId: actor.userId ?? executor.id,
@@ -1246,11 +1253,47 @@ export class PurchaseWorkflowService {
     return updated;
   }
 
+  async uploadExecutionEvidence(requisitionId: string, actor: { userId: string; name: string },
+    file: { buffer: Buffer; mimetype: string }) {
+    const req = await this.findRequisition(requisitionId);
+    await this.assertPurchaseExecutor(await this.assertActorTenant(actor.userId, req.tenantId), req.tenantId);
+    if (req.status !== REQUISITION_STATUS.AGUARDANDO_EFETIVACAO || !footballPurchasePrepared(req.approvals)) {
+      throw new BadRequestException('Compra indisponível para efetivação.');
+    }
+    const mime = evidenceMime(file);
+    const id = randomUUID();
+    const { key } = await this.s3.uploadFinancePrivateFile(file.buffer, req.tenantId, 'compra-' + id, mime);
+    await this.prisma.procurementAuditLog.create({ data: {
+      tenantId: req.tenantId, entityType: 'execution_evidence', entityId: id, action: 'uploaded',
+      actorUserId: actor.userId, actorName: actor.name, metadata: { key, requisitionId },
+    } });
+    return { id };
+  }
+
+  async executionDocument(requisitionId: string, userId: string) {
+    const req = await this.findRequisition(requisitionId);
+    await this.assertPurchaseExecutor(await this.assertActorTenant(userId, req.tenantId), req.tenantId);
+    const approval = req.approvals.find((a) => a.role === 'efetivacao' && a.decision === 'purchased');
+    if (!approval) throw new NotFoundException();
+    const snapshot = await this.prisma.procurementAuditLog.findFirst({ where: {
+      tenantId: req.tenantId, entityType: 'purchase_approval', entityId: approval.id, action: PURCHASE_EXECUTION_SNAPSHOT,
+    } });
+    const evidenceId = (snapshot?.metadata as { evidenceId?: string } | null)?.evidenceId;
+    if (!evidenceId) throw new NotFoundException();
+    const doc = await this.prisma.procurementAuditLog.findFirst({ where: {
+      tenantId: req.tenantId, entityType: 'execution_evidence', entityId: evidenceId, action: 'uploaded',
+      actorUserId: approval.approverUserId, metadata: { path: ['requisitionId'], equals: requisitionId },
+    } });
+    if (!doc) throw new NotFoundException();
+    return this.s3.getObject((doc.metadata as { key: string }).key);
+  }
+
   async confirmPurchase(
     requisitionId: string,
     actor: { userId?: string; name: string },
     input: {
       actualAmount: number;
+      evidenceId?: string;
       purchasedAt?: string;
       supplierName?: string;
       marketplace?: string;
@@ -1269,13 +1312,42 @@ export class PurchaseWorkflowService {
     }
     const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
     await this.assertPurchaseExecutor(actorUser, req.tenantId);
-    const actualAmount = Number(input.actualAmount);
+    if (!isFootballPurchaseDepartment(req.departmentName) || !footballPurchasePrepared(req.approvals) ||
+        !req.selectedQuote || req.selectedQuote.requisitionId !== req.id || !req.selectedQuote.isWinner) {
+      throw new ForbiddenException('Confira a aprovação da Gerência de Futebol e a cotação preparada por Compras.');
+    }
+    if (typeof input.actualAmount !== 'number') throw new BadRequestException('Informe o valor real da compra.');
+    const actualAmount = input.actualAmount;
     if (!Number.isFinite(actualAmount) || actualAmount < 0) {
       throw new BadRequestException('Informe o valor real da compra.');
     }
     const supplierId = req.selectedQuote?.supplierId;
     const executionItems = input.items ? linkDocumentItems(input.items, req.items) : req.selectedQuote?.items ?? req.items;
+    if (input.items) {
+      const prepared = parseRequisitionItems(req.selectedQuote.items);
+      const seen = new Set<string>();
+      for (const line of parseRequisitionItems(executionItems)) {
+        const original = prepared.find((item) => item.requestItemId === line.requestItemId);
+        if (!line.requestItemId || !original || seen.has(line.requestItemId) ||
+            !Number.isSafeInteger(line.quantity) || line.quantity <= 0 || line.quantity > original.quantity) {
+          throw new BadRequestException('Itens divergentes do carrinho. Devolva a compra para revisão.');
+        }
+        seen.add(line.requestItemId);
+      }
+      if (!seen.size || seen.size !== prepared.length) throw new BadRequestException('Confira todos os itens do carrinho.');
+    }
     const updated = await this.prisma.$transaction(async (tx) => {
+      const products = [...new Set(parseRequisitionItems(executionItems).flatMap((i) => i.productId ? [i.productId] : []))];
+      if (products.length && await tx.product.count({ where: { id: { in: products }, tenantId: req.tenantId } }) !== products.length) {
+        throw new BadRequestException('Produto indisponível nesta empresa.');
+      }
+      if (supplierId && !await tx.supplier.findFirst({ where: { id: supplierId, tenantId: req.tenantId } })) {
+        throw new BadRequestException('Fornecedor inválido para esta empresa.');
+      }
+      if (input.evidenceId != null && (typeof input.evidenceId !== 'string' || !await tx.procurementAuditLog.findFirst({
+        where: { tenantId: req.tenantId, entityType: 'execution_evidence', entityId: input.evidenceId, action: 'uploaded',
+          actorUserId: actor.userId, metadata: { path: ['requisitionId'], equals: requisitionId } },
+      }))) throw new BadRequestException('Comprovante de execução inválido.');
       const estimated = req.selectedQuote?.totalAmount ?? req.totalEstimated ?? null;
       const approval = await tx.purchaseApproval.create({
         data: {
@@ -1300,7 +1372,9 @@ export class PurchaseWorkflowService {
       await tx.procurementAuditLog.create({
         data: {
           tenantId: req.tenantId, entityType: 'purchase_approval', entityId: approval.id,
-          action: PURCHASE_EXECUTION_SNAPSHOT, metadata: { items: executionItems, actualAmount },
+          actorUserId: actor.userId, actorName: actor.name, action: PURCHASE_EXECUTION_SNAPSHOT,
+          metadata: { items: executionItems, actualAmount, requisitionId, evidenceId: input.evidenceId ?? null,
+            previousStatus: req.status, status: REQUISITION_STATUS.EM_COMPRA },
         },
       });
       if (supplierId) {
@@ -1341,19 +1415,12 @@ export class PurchaseWorkflowService {
     }
     const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
     await this.assertPurchaseExecutor(actorUser, req.tenantId);
-    await this.prisma.purchaseApproval.create({
-      data: {
-        requisitionId,
-        role: 'efetivacao',
-        approverUserId: actor.userId ?? null,
-        approverName: cadastroUpperRequired(actor.name),
-        decision: 'returned',
-        notes: note,
-      },
-    });
     const updated = await this.prisma.purchaseRequisition.update({
-      where: { id: requisitionId },
-      data: { status: REQUISITION_STATUS.EM_COTACAO },
+      where: { id: requisitionId, status: req.status, updatedAt: req.updatedAt },
+      data: { status: REQUISITION_STATUS.EM_COTACAO,
+        approvals: { create: { role: 'efetivacao', approverUserId: actor.userId,
+          approverName: cadastroUpperRequired(actor.name), decision: 'returned', notes: note } },
+      },
       include: requisitionInclude,
     });
     await this.notifyProcurementHandoff(updated, actor.userId, 'Compra devolvida para revisão', false);
@@ -1372,24 +1439,24 @@ export class PurchaseWorkflowService {
     }
     const actorUser = await this.assertActorTenant(actor.userId, req.tenantId);
     await this.assertPurchaseExecutor(actorUser, req.tenantId);
-    if (decision === 'keep') return req;
+    if (decision === 'keep') {
+      await this.prisma.procurementAuditLog.create({ data: { tenantId: req.tenantId,
+        entityType: 'purchase_requisition', entityId: requisitionId, action: 'execution_pending',
+        actorUserId: actor.userId, actorName: actor.name, metadata: { previousStatus: req.status, status: req.status },
+      } });
+      return { id: req.id, status: req.status };
+    }
+    if (decision !== 'reject' && decision !== 'cancel') throw new BadRequestException('Decisão inválida.');
     const note = reason?.trim();
     if (!note) throw new BadRequestException('Informe o motivo.');
     const next =
       decision === 'cancel' ? REQUISITION_STATUS.CANCELADA : REQUISITION_STATUS.REPROVADA;
-    await this.prisma.purchaseApproval.create({
-      data: {
-        requisitionId,
-        role: 'efetivacao',
-        approverUserId: actor.userId ?? null,
-        approverName: cadastroUpperRequired(actor.name),
-        decision,
-        notes: note,
-      },
-    });
     const updated = await this.prisma.purchaseRequisition.update({
-      where: { id: requisitionId },
-      data: { status: next, rejectionReason: note },
+      where: { id: requisitionId, status: req.status, updatedAt: req.updatedAt },
+      data: { status: next, rejectionReason: note,
+        approvals: { create: { role: 'efetivacao', approverUserId: actor.userId,
+          approverName: cadastroUpperRequired(actor.name), decision, notes: note } },
+      },
       include: requisitionInclude,
     });
     await this.notifyRequesterDecision(updated, actor.userId, 'A efetivação da compra não foi concluída.');
@@ -1402,20 +1469,51 @@ export class PurchaseWorkflowService {
       select: { id: true, role: true, userTenants: { select: { tenantId: true } } },
     });
     if (!user) return { count: 0, items: [], configurationIssue: null };
-    const rows = await this.findAll({ status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO });
-    const tenantIds = new Set(user.userTenants.map((link) => link.tenantId));
-    const items: Array<Awaited<ReturnType<PurchaseWorkflowService['findAll']>>[number]> = [];
+    const settings = await this.prisma.purchaseSetting.findMany({
+      where: { purchaseExecutorUserId: user.role === 'super_admin' ? { not: null } : user.id,
+        ...(user.role === 'super_admin' ? {} : { tenantId: { in: user.userTenants.map((link) => link.tenantId) } }) },
+      select: { tenantId: true },
+    });
+    const allowed = settings.map((s) => s.tenantId);
+    if (user.role !== 'super_admin' && !allowed.length) return { count: 0, items: [], recent: [], configurationIssue: null };
+    const rows = await this.prisma.purchaseRequisition.findMany({
+      where: { ...(user.role === 'super_admin' ? {} : { tenantId: { in: allowed } }), status: REQUISITION_STATUS.AGUARDANDO_EFETIVACAO },
+      select: { id: true, tenantId: true, tenant: { select: { name: true } }, requestedByName: true,
+        departmentName: true, requestedAt: true, quoteDeadline: true, items: true, justification: true,
+        approvedTotal: true, currency: true, status: true,
+        approvals: { select: { role: true, decision: true, approverName: true, decidedAt: true } },
+        selectedQuote: { select: { requisitionId: true, isWinner: true, supplierName: true, totalAmount: true, notes: true, items: true } } },
+      orderBy: { requestedAt: 'asc' },
+    });
+    const items: typeof rows = [];
     let configurationIssue: string | null = null;
     for (const row of rows) {
-      if (user.role !== 'super_admin' && !tenantIds.has(row.tenantId)) continue;
-      const executor = await this.resolvePurchaseExecutor(row.tenantId);
-      if (!executor) {
+      if (user.role === 'super_admin' && !await this.resolvePurchaseExecutor(row.tenantId)) {
         configurationIssue = PURCHASE_EXECUTOR_MISSING;
         continue;
       }
-      if (user.role === 'super_admin' || executor.id === user.id) items.push(row);
+      if (!footballPurchasePrepared(row.approvals) || !row.selectedQuote?.isWinner || row.selectedQuote.requisitionId !== row.id) {
+        configurationIssue = 'Há uma requisição sem aprovação ou cotação válida. Confira com Compras.';
+        continue;
+      }
+      items.push(row);
     }
-    return { count: items.length, items, configurationIssue };
+    const decisions = await this.prisma.purchaseApproval.findMany({
+      where: { role: 'efetivacao', approverUserId: userId, requisition: { tenantId: { in: allowed } } },
+      orderBy: { decidedAt: 'desc' }, take: 20,
+      select: { id: true, decision: true, decidedAt: true, requisition: { select: { id: true, status: true,
+        tenantId: true, tenant: { select: { name: true } }, requestedByName: true, items: true } } },
+    });
+    const proofs = await this.prisma.procurementAuditLog.findMany({
+      where: { actorUserId: userId, tenantId: { in: allowed }, entityType: 'purchase_approval',
+        entityId: { in: decisions.map((d) => d.id) }, action: PURCHASE_EXECUTION_SNAPSHOT },
+      select: { entityId: true, metadata: true },
+    });
+    const recent = decisions.map((d) => {
+      const proof = proofs.find((p) => p.entityId === d.id)?.metadata as { evidenceId?: string; actualAmount?: number } | undefined;
+      return { ...d.requisition, decidedAt: d.decidedAt, hasEvidence: !!proof?.evidenceId, actualAmount: proof?.actualAmount };
+    });
+    return { count: items.length, items, configurationIssue, recent };
   }
 
   private assertFootballManagerApproved(req: {
@@ -1432,6 +1530,7 @@ export class PurchaseWorkflowService {
 
   private assertFootballManualStatus(
     req: {
+      status: string;
       departmentName?: string | null;
       approvals?: Array<{ role?: string | null; decision?: string | null }>;
     },
@@ -1443,7 +1542,8 @@ export class PurchaseWorkflowService {
         'Requisição de futebol aguarda aprovação do gerente. O Compras não pode avançar antes dessa aprovação.',
       );
     }
-    if (FOOTBALL_MANUAL_STATUS_BLOCKED.has(status)) {
+    if (FOOTBALL_MANUAL_STATUS_BLOCKED.has(status) ||
+        ![REQUISITION_STATUS.ENVIADA, REQUISITION_STATUS.EM_COTACAO].some((s) => req.status === s)) {
       throw new ForbiddenException('Esta etapa da requisição de futebol não pode ser alterada manualmente.');
     }
   }

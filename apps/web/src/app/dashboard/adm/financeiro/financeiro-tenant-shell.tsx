@@ -26,6 +26,7 @@ export function useFinanceiroTenant() {
   return useContext(FinanceiroTenantContext);
 }
 
+const PURCHASE_QUEUE = "/dashboard/adm/financeiro/central/compras";
 const NAV = [
   { href: "/dashboard/adm/financeiro", label: "Visão Geral" },
   { href: "/dashboard/adm/financeiro/fluxo-caixa", label: "Fluxo de caixa" },
@@ -38,6 +39,7 @@ const NAV = [
   { href: "/dashboard/adm/financeiro/contas", label: "Contas Financeiras" },
   { href: "/dashboard/adm/financeiro/contas/fila", label: "Fila por conta" },
   { href: "/dashboard/adm/financeiro/central", label: "Central de trabalho" },
+  { href: PURCHASE_QUEUE, label: "Compras aguardando conciliação" },
   { href: "/dashboard/adm/financeiro/centros-custo", label: "Centros de custo" },
   { href: "/dashboard/adm/financeiro/centros-custo/relatorio", label: "Relatório de centros" },
   { href: "/dashboard/adm/financeiro/recorrencias", label: "Recorrências" },
@@ -58,6 +60,9 @@ export function FinanceiroTenantShell({ children }: { children: React.ReactNode 
   const searchParams = useSearchParams();
   const queryTenantId = searchParams.get("tenantId") ?? "";
   const { canAccessModule, loading: authLoading } = useAuth();
+  const finance = canAccessModule("adm_financeiro");
+  const reconcile = canAccessModule("finance_inventory_reconcile");
+  const allowed = pathname === PURCHASE_QUEUE ? reconcile : finance;
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
   const [tenantId, setTenantId] = useState("");
@@ -90,9 +95,9 @@ export function FinanceiroTenantShell({ children }: { children: React.ReactNode 
   }, [queryTenantId]);
 
   useEffect(() => {
-    if (!canAccessModule("adm_financeiro") && !authLoading) return;
+    if (!allowed || authLoading) return;
     void loadTenants();
-  }, [canAccessModule, authLoading, loadTenants]);
+  }, [allowed, authLoading, loadTenants]);
 
   useEffect(() => {
     if (tenantId && typeof window !== "undefined") {
@@ -101,14 +106,14 @@ export function FinanceiroTenantShell({ children }: { children: React.ReactNode 
   }, [tenantId]);
 
   useEffect(() => {
-    if (!authLoading && !canAccessModule("adm_financeiro")) {
+    if (!authLoading && !allowed) {
       router.replace("/403");
     }
-  }, [authLoading, canAccessModule, router]);
+  }, [authLoading, allowed, router]);
 
   const tenant = useMemo(() => tenants.find((t) => t.id === tenantId) ?? null, [tenants, tenantId]);
 
-  if (authLoading) {
+  if (authLoading || !allowed) {
     return (
       <h1 className="py-12 text-center text-muted-foreground">Carregando...</h1>
     );
@@ -118,9 +123,9 @@ export function FinanceiroTenantShell({ children }: { children: React.ReactNode 
     <FinanceiroTenantContext.Provider value={{ tenantId, tenant, tenants }}>
       <div className="space-y-4">
         <nav className="flex gap-1 overflow-x-auto pb-1">
-          {NAV.map((item) => {
+          {NAV.filter((item) => item.href === PURCHASE_QUEUE ? reconcile : finance).map((item) => {
             const active =
-              item.href === "/dashboard/adm/financeiro"
+              (item.href === "/dashboard/adm/financeiro" || item.href === "/dashboard/adm/financeiro/central")
                 ? pathname === item.href
                 : pathname?.startsWith(item.href);
             return (

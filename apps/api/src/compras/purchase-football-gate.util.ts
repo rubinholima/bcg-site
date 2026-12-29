@@ -21,6 +21,20 @@ export function hasFootballManagerApproval(
   );
 }
 
+export const FOOTBALL_DIRECT_BLOCKED =
+  'Compras destinadas ao Futebol exigem requisição e aprovação prévia da Gerência de Futebol. Utilize a opção Recebimento de pedido de compra.';
+
+export function footballPurchasePrepared(approvals: Array<{ role: string; decision: string; decidedAt: Date }>) {
+  const latest = (role: string) => approvals.filter((a) => a.role === role)
+    .sort((a,b) => b.decidedAt.getTime() - a.decidedAt.getTime())[0];
+  const manager = latest('gerente');
+  const prepared = latest('compras');
+  const execution = latest('efetivacao');
+  return !!manager && hasFootballManagerApproval([manager]) && prepared?.decision === 'prepared' &&
+    manager.decidedAt <= prepared.decidedAt && (!execution || (execution.decision === 'purchased'
+      ? execution.decidedAt >= prepared.decidedAt : execution.decidedAt <= prepared.decidedAt));
+}
+
 export const FOOTBALL_MANAGER_MISSING =
   'Nenhum gerente de futebol está vinculado a este clube. A requisição permanece aguardando aprovação e não segue para o Compras.';
 
@@ -29,6 +43,9 @@ export const PURCHASE_EXECUTOR_MISSING =
 
 /** Status que o Compras não pode gravar à mão numa requisição de futebol. */
 export const FOOTBALL_MANUAL_STATUS_BLOCKED = new Set([
+  'rascunho',
+  'aguardando_gerente',
+  'aguardando_informacao',
   'aprovada',
   'em_compra',
   'aguardando_efetivacao',

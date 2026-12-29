@@ -284,8 +284,8 @@ export class WorkflowNotifyService {
     );
   }
 
-  async getInboxCounts(tenantId?: string) {
-    const tenantFilter = tenantId?.trim() ? { tenantId: tenantId.trim() } : {};
+  async getInboxCounts(tenantId?: string, allowed?: string[] | null) {
+    const tenantFilter = tenantId?.trim() ? { tenantId: tenantId.trim() } : allowed ? { tenantId: { in: allowed } } : {};
     const [comprasEnviadas, gerentePendentes, financeiroPendentes, diretoriaPendentes, tiAbertos] =
       await Promise.all([
         this.prisma.purchaseRequisition.count({

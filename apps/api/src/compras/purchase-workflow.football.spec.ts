@@ -47,6 +47,7 @@ describe('PurchaseWorkflowService football flow', () => {
       update: jest.fn(),
     },
     purchaseApproval: { create: jest.fn().mockResolvedValue({ id: 'a1' }) },
+    supplier: { findFirst: jest.fn().mockResolvedValue({ id: 's1', tenantId: 't1' }) },
     purchaseOrder: { create: jest.fn().mockResolvedValue({ id: 'o1' }) },
     procurementAuditLog: { create: jest.fn().mockResolvedValue({ id: 'audit1' }) },
     $transaction: jest.fn((execute: (tx: unknown) => unknown) => execute(prisma)),
@@ -62,6 +63,7 @@ describe('PurchaseWorkflowService football flow', () => {
     {} as never,
     notify as never,
     { log: jest.fn() } as never,
+    {} as never,
   );
 
   beforeEach(() => {
@@ -76,7 +78,7 @@ describe('PurchaseWorkflowService football flow', () => {
       approvalThresholdBrl: 5000,
     });
     prisma.purchaseRequisition.update.mockImplementation(async ({ data }: { data: { status: string } }) =>
-      requisition({ status: data.status, ...data }),
+      requisition(data),
     );
   });
 
@@ -178,7 +180,7 @@ describe('PurchaseWorkflowService football flow', () => {
   });
 
   it('prepara a efetivação sem lançar despesa e sem executor inventado', async () => {
-    const quote = { id: 'q1', totalAmount: 80, supplierId: 's1', items: [], supplierName: 'LOJA' };
+    const quote = { id: 'q1', requisitionId: 'r1', isWinner: true, totalAmount: 80, supplierId: 's1', items: [], supplierName: 'LOJA' };
     prisma.purchaseRequisition.findUnique.mockResolvedValue(
       requisition({
         status: 'em_cotacao',
@@ -196,7 +198,7 @@ describe('PurchaseWorkflowService football flow', () => {
   });
 
   it('confirma a compra uma vez e preserva o valor estimado', async () => {
-    const quote = { id: 'q1', totalAmount: 80, supplierId: 's1', items: [{ description: 'BOLA' }] };
+    const quote = { id: 'q1', requisitionId: 'r1', isWinner: true, totalAmount: 80, supplierId: 's1', items: [{ description: 'BOLA' }] };
     prisma.purchaseSetting.findUnique.mockResolvedValue({ purchaseExecutorUserId: 'executor' });
     prisma.user.findFirst.mockResolvedValue({
       id: 'executor',
@@ -212,7 +214,10 @@ describe('PurchaseWorkflowService football flow', () => {
         status: 'aguardando_efetivacao',
         selectedQuoteId: 'q1',
         selectedQuote: quote,
-        approvals: [{ role: 'gerente', decision: 'approved' }],
+        approvals: [
+          { role: 'gerente', decision: 'approved', decidedAt: new Date(1) },
+          { role: 'compras', decision: 'prepared', decidedAt: new Date(2) },
+        ],
       }),
     );
     await expect(
