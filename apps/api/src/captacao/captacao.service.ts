@@ -607,7 +607,7 @@ export class CaptacaoService {
     return this.attachPhysioClearanceStatus(enrichProspectDisplay(prospect));
   }
 
-  private async attachPhysioClearanceStatus<T extends { id: string }>(row: T) {
+  private async attachPhysioClearanceStatus<T extends { id: string; tenantId: string }>(row: T) {
     return this.tryoutWorkflow.enrichProspectTryout(row);
   }
 
@@ -1347,12 +1347,15 @@ export class CaptacaoService {
     });
   }
 
-  async findManagerQueue(tenantId?: string) {
+  async findManagerQueue(allowed: string[] | null, tenantId?: string) {
+    const club = tenantId?.trim();
+    if (club) this.tenantAccess.assertCanAccessTenant(allowed, club);
     const where: Prisma.ScoutingProspectWhereInput = {
       tryoutWorkflowStage: 'aguardando_gerencia',
       OR: [{ managerDecision: 'pendente' }, { managerDecision: null }],
     };
-    if (tenantId?.trim()) where.tenantId = tenantId.trim();
+    if (club) where.tenantId = club;
+    else if (allowed !== null) where.tenantId = { in: allowed };
     const rows = await this.prisma.scoutingProspect.findMany({
       where,
       orderBy: { updatedAt: 'desc' },
@@ -1371,7 +1374,7 @@ export class CaptacaoService {
     actorUserId?: string,
   ) {
     const prospect = await this.findProspect(id, allowed);
-    if (prospect.tryoutWorkflowStage === 'aguardando_gerencia') {
+    if (isProspectInTryoutWorkflow(prospect)) {
       return this.tryoutWorkflow.recordTryoutManagerDecision(
         id,
         dto,
@@ -1381,6 +1384,9 @@ export class CaptacaoService {
       );
     }
     this.assertGerenteDecisor(actor.role);
+    if (dto.expectedUpdatedAt && Date.parse(dto.expectedUpdatedAt) !== prospect.updatedAt.getTime()) {
+      throw new BadRequestException('A ficha foi alterada. Atualize antes de decidir.');
+    }
     const decision = dto.decision as CaptacaoManagerDecision;
     if (!CAPTACAO_MANAGER_DECISIONS.includes(decision) || decision === 'pendente') {
       throw new BadRequestException('Decisão inválida.');
@@ -1397,7 +1403,7 @@ export class CaptacaoService {
           : prospect.stage;
 
     return this.prisma.scoutingProspect.update({
-      where: { id },
+      where: { id, tenantId: prospect.tenantId, updatedAt: prospect.updatedAt },
       data: {
         managerDecision: decision,
         managerDecisionAt: new Date(),

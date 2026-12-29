@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,9 +42,9 @@ import {
   normalizeTryoutReferralSource,
   tryoutStageBadgeClass,
 } from "@/lib/tryout-workflow-types";
-import { CaptacaoManagerDecisionPanel } from "./CaptacaoManagerDecisionPanel";
+import { TryoutManagerEvaluationReview } from "./TryoutManagerEvaluationReview";
 import { TryoutProspectWorkflowPanel } from "./TryoutProspectWorkflowPanel";
-import type { ScoutingProspect } from "@/lib/captacao-types";
+import { useTryoutRequest } from "./useTryoutRequest";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -70,12 +70,13 @@ type Props = {
   initialTenantId: string;
 };
 
-export function TryOutHub({ tenants, initialTenantId }: Props) {
+export function TryOutHub(props: Props) {
+  return <TryOutHubContent key={props.initialTenantId} {...props} />;
+}
+
+function TryOutHubContent({ tenants, initialTenantId }: Props) {
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [stageFilter, setStageFilter] = useState("");
-  const [hub, setHub] = useState<TryoutHubResponse | null>(null);
-  const [reporting, setReporting] = useState<TryoutReporting | null>(null);
-  const [loading, setLoading] = useState(true);
   const [active, setActive] = useState<TryoutHubItem | null>(null);
   const [supervisionNotes, setSupervisionNotes] = useState("");
   const [arrivalSource, setArrivalSource] = useState("");
@@ -104,7 +105,6 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
     tryoutRegFederation: "na",
     tryoutRegBid: "pendente",
   });
-  const [detailProspect, setDetailProspect] = useState<ScoutingProspect | null>(null);
   const [dialog, setDialog] = useState<
     "supervision" | "arrival" | "registration" | "manager" | "legacy" | "workflow" | null
   >(null);
@@ -117,28 +117,25 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
     variant: FeedbackVariant;
   }>({ open: false, title: "", message: "", variant: "info" });
 
-  const load = useCallback(async () => {
-    if (!tenantId) return;
-    setLoading(true);
-    try {
-      const q = stageFilter ? `&stage=${encodeURIComponent(stageFilter)}` : "";
-      const [{ data: hubData }, { data: rep }] = await Promise.all([
-        api.get<TryoutHubResponse>(`/tryout-workflow/hub?tenantId=${tenantId}${q}`),
-        api.get<TryoutReporting>(`/tryout-workflow/reporting?tenantId=${tenantId}`),
-      ]);
-      setHub(hubData);
-      setReporting(rep);
-    } catch {
-      setHub(null);
-      setReporting(null);
-    } finally {
-      setLoading(false);
+  const fetchHub = useCallback(async (signal: AbortSignal) => {
+    const tenant = encodeURIComponent(tenantId);
+    const q = stageFilter ? `&stage=${encodeURIComponent(stageFilter)}` : "";
+    const [{ data: hub }, { data: reporting }] = await Promise.all([
+      api.get<TryoutHubResponse>(`/tryout-workflow/hub?tenantId=${tenant}${q}`, { signal }),
+      api.get<TryoutReporting>(`/tryout-workflow/reporting?tenantId=${tenant}`, { signal }),
+    ]);
+    if (
+      !Array.isArray(hub?.items) || !hub.byStage || hub.total !== hub.items.length ||
+      hub.items.some((item) => !item?.id || item.tenantId !== tenantId || !item.name?.trim()) ||
+      !Number.isFinite(reporting?.total)
+    ) {
+      throw new Error("Resposta inválida do Try Out.");
     }
+    return { hub, reporting };
   }, [tenantId, stageFilter]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { data, loading, failed, reload: load } = useTryoutRequest(tenantId ? fetchHub : null);
+  const hub = data?.hub;
+  const reporting = data?.reporting;
 
   const kpis = useMemo(() => {
     const by = hub?.byStage ?? {};
@@ -151,9 +148,7 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
     ];
   }, [hub?.byStage]);
 
-  async function openManager(item: TryoutHubItem) {
-    const { data } = await api.get<ScoutingProspect>(`/captacao/prospects/${item.id}`);
-    setDetailProspect(data);
+  function openManager(item: TryoutHubItem) {
     setActive(item);
     setDialog("manager");
   }
@@ -215,7 +210,11 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
         <FilterBarField label="Clube">
           <NativeSelectField
             value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
+            onChange={(e) => {
+              setDialog(null);
+              setActive(null);
+              setTenantId(e.target.value);
+            }}
             placeholder="Selecione…"
             options={tenants.map((t) => ({ value: t.id, label: t.name }))}
           />
@@ -223,7 +222,11 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
         <FilterBarField label="Etapa">
           <NativeSelectField
             value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value)}
+            onChange={(e) => {
+              setDialog(null);
+              setActive(null);
+              setStageFilter(e.target.value);
+            }}
             placeholder="Todas"
             options={[
               { value: "", label: "Todas" },
@@ -248,11 +251,13 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
         </FilterBarField>
       </DashboardFilterBar>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {kpis.map((k) => (
-          <KpiCard key={k.label} label={k.label} value={k.value} />
-        ))}
-      </div>
+      {hub ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {kpis.map((k) => (
+            <KpiCard key={k.label} label={k.label} value={k.value} />
+          ))}
+        </div>
+      ) : null}
 
       {reporting ? (
         <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -277,7 +282,14 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
         </div>
       ) : null}
 
-      {loading ? (
+      {!tenantId ? (
+        <p className="py-6 text-center text-sm">Selecione um clube.</p>
+      ) : failed ? (
+        <div role="alert" className="space-y-2 py-6 text-center text-sm">
+          <p>Não foi possível carregar os dados do Try Out.</p>
+          <Button type="button" variant="outline" onClick={load}>Tentar novamente</Button>
+        </div>
+      ) : loading || !hub ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
@@ -296,14 +308,14 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(hub?.items ?? []).length === 0 ? (
+              {hub.items.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center text-muted-foreground">
                     Nenhum candidato no fluxo Try Out.
                   </TableCell>
                 </TableRow>
               ) : (
-                hub?.items.map((p) => (
+                hub.items.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
                       <Link
@@ -415,7 +427,7 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
                           </Button>
                         ) : null}
                         {p.tryoutEffectiveStage === "aguardando_gerencia" ? (
-                          <Button size="sm" className="h-8" onClick={() => void openManager(p)}>
+                          <Button size="sm" className="h-8" onClick={() => openManager(p)}>
                             Gerência
                           </Button>
                         ) : null}
@@ -851,20 +863,25 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={dialog === "manager"} onOpenChange={(o) => !o && setDialog(null)}>
+      <Dialog open={dialog === "manager" && !!hub} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent className="max-h-[min(92vh,920px)] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Decisão da gerência</DialogTitle>
           </DialogHeader>
-          {detailProspect ? (
-            <CaptacaoManagerDecisionPanel
-              prospect={detailProspect}
+          {dialog === "manager" && active && hub?.items.some((item) => item.id === active.id) ? (
+            <TryoutManagerEvaluationReview
+              key={active.id}
+              tenantId={tenantId}
+              prospectId={active.id}
               onUpdated={() => {
-                void load();
+                load();
                 setDialog(null);
+                setActive(null);
               }}
             />
-          ) : null}
+          ) : (
+            <p role="alert">O atleta não está mais na lista atual.</p>
+          )}
         </DialogContent>
       </Dialog>
 

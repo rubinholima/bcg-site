@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useTryoutRequest } from "./useTryoutRequest";
 import Link from "next/link";
 import { ClipboardList, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,43 +41,26 @@ export function TryoutOperationalInbox({
   mode: "coach" | "manager";
   tenantId?: string;
 }) {
-  const [data, setData] = useState<InboxResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  const path =
-    mode === "coach" ? "/tryout-workflow/coach-inbox" : "/tryout-workflow/manager-inbox";
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+  const fetchInbox = useCallback(async (signal: AbortSignal) => {
+    const path = mode === "coach" ? "/tryout-workflow/coach-inbox" : "/tryout-workflow/manager-inbox";
     const q = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : "";
-    api
-      .get<InboxResponse>(`${path}${q}`)
-      .then(({ data: body }) => {
-        if (!cancelled) {
-          setData(body);
-          setFailed(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setFailed(true);
-          setData({ count: 0, items: [] });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [path, tenantId, reloadKey]);
+    const { data } = await api.get<InboxResponse>(`${path}${q}`, { signal });
+    if (!Array.isArray(data?.items) || !Number.isInteger(data.count)) {
+      throw new Error("Resposta inválida da caixa de entrada.");
+    }
+    if (mode === "manager" && (data.count !== data.items.length || data.items.some((item) =>
+      !item?.prospectId || !item.tenantId || (tenantId && item.tenantId !== tenantId) ||
+      !item.athleteName?.trim()
+    ))) {
+      throw new Error("Pendências incompatíveis com o clube selecionado.");
+    }
+    return data;
+  }, [mode, tenantId]);
+  const { data, loading, failed, reload } = useTryoutRequest(fetchInbox);
 
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === "visible") setReloadKey((value) => value + 1);
+      if (document.visibilityState === "visible") reload();
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -84,7 +68,7 @@ export function TryoutOperationalInbox({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, []);
+  }, [reload]);
 
   if (mode === "manager" && !loading && data && data.count === 0 && !data.unresolved && !failed) {
     return null;
@@ -116,14 +100,14 @@ export function TryoutOperationalInbox({
             <Loader2 className="h-4 w-4 animate-spin" />
             Carregando tryouts…
           </p>
+        ) : failed ? (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>Não foi possível carregar as avaliações.</p>
+            <Button type="button" variant="outline" onClick={reload}>Tentar novamente</Button>
+          </div>
         ) : (
           <p className="text-sm text-foreground">{summary}</p>
         )}
-        {failed ? (
-          <p className="text-sm text-amber-600 dark:text-amber-400">
-            Não foi possível carregar as avaliações.
-          </p>
-        ) : null}
         {data?.unresolved ? (
           <p className="text-sm text-amber-600 dark:text-amber-400">{data.unresolved}</p>
         ) : null}
@@ -140,7 +124,9 @@ export function TryoutOperationalInbox({
                   <p className="text-muted-foreground">{item.statusLabel}</p>
                 </div>
                 <Button type="button" className="min-h-11 shrink-0" asChild>
-                  <Link href={item.href}>Revisar decisão</Link>
+                  <Link href={`/dashboard/futebol/captacao/prospects/${encodeURIComponent(item.prospectId)}?tenantId=${encodeURIComponent(item.tenantId)}`}>
+                    Revisar decisão
+                  </Link>
                 </Button>
               </li>
             ))}

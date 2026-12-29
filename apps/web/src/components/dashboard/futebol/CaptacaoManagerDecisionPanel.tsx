@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +15,7 @@ import { formatDateDayMonYear } from "@/lib/format-date";
 import { TryoutManagerEvaluationSections } from "./TryoutManagerEvaluationSections";
 import { useTryoutManagerCoachEvaluations } from "./useTryoutManagerCoachEvaluations";
 
-function canDecideAsGerente(role: string | null | undefined): boolean {
+export function canDecideAsGerente(role: string | null | undefined): boolean {
   if (!role) return false;
   const r = role.toLowerCase();
   return r === "gerente" || r === "gestor" || r === "super_admin" || r === "company_admin";
@@ -32,21 +32,24 @@ type Props = {
   prospect: ScoutingProspect;
   initialDecision?: "aprovado" | "reprovado" | null;
   onUpdated: () => void;
+  onReload: () => void;
 };
 
-export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpdated }: Props) {
+export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpdated, onReload }: Props) {
   const { role } = useAuth();
   const allowed = canDecideAsGerente(role);
   const decision = prospect.managerDecision ?? "pendente";
-  const tryoutStage = prospect.tryoutEffectiveStage ?? prospect.tryoutWorkflowStage;
+  const tryoutStage = prospect.tryoutWorkflowStage ?? prospect.tryoutEffectiveStage;
   const needsCoachDossier = tryoutStage === "aguardando_gerencia";
-  const { state: coachEvalState, reload: reloadCoachEvaluations, blocksDecision } =
-    useTryoutManagerCoachEvaluations(prospect.id, needsCoachDossier);
-  const showForm =
-    allowed &&
-    (tryoutStage === "aguardando_gerencia" || prospect.evaluationOutcome === "aprovado") &&
+  const directScouting = !tryoutStage && !prospect.tryoutWorkflowActivatedAt && prospect.evaluationOutcome === "aprovado";
+  const { state: coachEvalState, blocksDecision } =
+    useTryoutManagerCoachEvaluations(prospect, needsCoachDossier);
+  const showForm = allowed && (needsCoachDossier || directScouting) &&
     (decision === "pendente" || decision === "ajuste");
-  const decisionLocked = showForm && blocksDecision;
+  const [submitFailed, setSubmitFailed] = useState(false);
+  const decisionLocked = showForm && (blocksDecision || submitFailed);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
 
   const [presentationDate, setPresentationDate] = useState(prospect.presentationDate ?? "");
   const [notes, setNotes] = useState("");
@@ -64,12 +67,12 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
     }
   }, [initialDecision, prospect.id]);
 
-  const inTryoutManager =
-    tryoutStage === "aguardando_gerencia" || prospect.evaluationOutcome === "aprovado";
-  if (!inTryoutManager) return null;
+  if (!needsCoachDossier && !directScouting && (decision === "pendente" || prospect.evaluationOutcome !== "aprovado")) {
+    return null;
+  }
 
   async function submit(decision: "aprovado" | "reprovado" | "ajuste") {
-    if (decisionLocked) return;
+    if (!showForm || decisionLocked || pending.current) return;
     if (decision === "reprovado" && !notes.trim()) {
       setFeedback({
         open: true,
@@ -88,13 +91,22 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
       });
       return;
     }
+    const controller = new AbortController();
+    pending.current = controller;
     setSaving(true);
     try {
-      await api.post(`/captacao/prospects/${prospect.id}/manager-decision`, {
+      const modulePath = needsCoachDossier ? "tryout-workflow" : "captacao";
+      const { data } = await api.post<ScoutingProspect>(`/${modulePath}/prospects/${prospect.id}/manager-decision`, {
+        expectedUpdatedAt: prospect.updatedAt,
         decision,
         notes: notes.trim() || undefined,
         presentationDate: decision === "aprovado" ? presentationDate.trim() : undefined,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (data?.id !== prospect.id || data.tenantId !== prospect.tenantId || data.managerDecision !== decision) {
+        setSubmitFailed(true);
+        return;
+      }
       setFeedback({
         open: true,
         title: "Decisão registrada",
@@ -108,14 +120,11 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
       });
       onUpdated();
     } catch {
-      setFeedback({
-        open: true,
-        title: "Erro",
-        message: "Não foi possível registrar a decisão.",
-        variant: "error",
-      });
+      if (controller.signal.aborted) return;
+      setSubmitFailed(true);
     } finally {
-      setSaving(false);
+      pending.current = null;
+      if (!controller.signal.aborted) setSaving(false);
     }
   }
 
@@ -125,7 +134,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="h-4 w-4 text-violet-400" />
-            Decisão do gerente
+            Decisão do gerente · {prospect.name}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -148,14 +157,15 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
               className="space-y-6 border-t border-border/50 pt-4"
               prospect={prospect}
               coachState={coachEvalState}
-              onRetryCoachEvaluations={() => void reloadCoachEvaluations()}
+              onRetryCoachEvaluations={onReload}
             />
           ) : null}
 
-          {decisionLocked ? (
-            <p className="text-sm text-amber-200/90" role="status">
-              Aguarde o carregamento das avaliações do treinador ou corrija o erro antes de decidir.
-            </p>
+          {submitFailed ? (
+            <div role="alert" className="space-y-2 text-sm">
+              <p>Não foi possível confirmar a decisão. Atualize a ficha antes de tentar novamente.</p>
+              <Button type="button" variant="outline" onClick={onReload}>Atualizar ficha</Button>
+            </div>
           ) : null}
 
           {showForm ? (

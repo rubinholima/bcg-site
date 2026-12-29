@@ -10,6 +10,8 @@ import { MailService } from '../common/mail.service';
 import { PhysioTryoutClearanceService } from '../fisioterapia/physio-tryout-clearance.service';
 import { resolveCaptacaoManagerEmail } from '../captacao/captacao-notify.util';
 import {
+  TRYOUT_COACH_RATING_MIN,
+  TRYOUT_COACH_RATING_MAX,
   TRYOUT_REFERRAL_SOURCES,
   TRYOUT_WORKFLOW_STAGES,
   type TryoutWorkflowStage,
@@ -759,9 +761,8 @@ export class TryoutWorkflowService {
       throw new BadRequestException('Prospect não está aguardando decisão da gerência (Try Out).');
     }
 
-    const coach = await this.getLatestCoachEvaluation(prospectId);
-    if (!coach || coach.outcome !== 'aprovado') {
-      throw new BadRequestException('É necessária avaliação do treinador aprovada.');
+    if (!dto.expectedUpdatedAt || Date.parse(dto.expectedUpdatedAt) !== prospect.updatedAt.getTime()) {
+      throw new BadRequestException('A ficha foi alterada. Atualize antes de decidir.');
     }
 
     const decision = dto.decision as CaptacaoManagerDecision;
@@ -770,6 +771,26 @@ export class TryoutWorkflowService {
     }
     if (decision === 'reprovado' && !dto.notes?.trim()) {
       throw new BadRequestException('Justificativa obrigatória para não integrar o atleta ao grupo.');
+    }
+
+    const cycle = Math.max(1, prospect.tryoutCycleNumber);
+    const weeks = await this.prisma.tryoutCoachEvaluation.findMany({
+      where: { prospectId, tenantId: prospect.tenantId },
+      orderBy: { cycleNumber: 'asc' },
+    });
+    const current = weeks.at(-1);
+    if (
+      !current || weeks.length !== cycle ||
+      weeks.some((week) => week.evaluatedAt > current.evaluatedAt) ||
+      weeks.some((week, index) =>
+        week.cycleNumber !== index + 1 ||
+        week.outcome !== (week.cycleNumber === cycle ? 'aprovado' : 'mais_uma_semana') ||
+        !week.descriptiveObservation.trim() || !week.justification?.trim() ||
+        [week.technicalRating, week.physicalRating, week.tacticalRating, week.cognitiveRating]
+          .some((score) => !Number.isFinite(score) || score < TRYOUT_COACH_RATING_MIN || score > TRYOUT_COACH_RATING_MAX),
+      )
+    ) {
+      throw new BadRequestException('É necessário histórico completo com aprovação do treinador na semana atual.');
     }
 
     const actorName = actor.name?.trim() || actor.email?.trim() || 'Gerente';
@@ -788,7 +809,12 @@ export class TryoutWorkflowService {
           : 'aguardando_gerencia';
 
     const updated = await this.prisma.scoutingProspect.update({
-      where: { id: prospectId },
+      where: {
+        id: prospectId,
+        tenantId: prospect.tenantId,
+        tryoutWorkflowStage: 'aguardando_gerencia',
+        updatedAt: prospect.updatedAt,
+      },
       data: {
         managerDecision: decision,
         managerDecisionAt: new Date(),
@@ -892,10 +918,10 @@ export class TryoutWorkflowService {
     }
   }
 
-  async enrichProspectTryout<T extends { id: string }>(row: T) {
+  async enrichProspectTryout<T extends { id: string; tenantId: string }>(row: T) {
     const [physio, coach] = await Promise.all([
       this.physioTryout.getOperationalStatusForProspect(row.id),
-      this.getLatestCoachEvaluation(row.id),
+      this.getLatestCoachEvaluation(row.id, row.tenantId),
     ]);
     const prospect = row as T & {
       tryoutWorkflowStage?: string | null;
@@ -1156,11 +1182,11 @@ export class TryoutWorkflowService {
     const [physioOp, coach, documents, events, weeklyEvaluations, documentBlocking] =
       await Promise.all([
       this.physioTryout.getOperationalStatusForProspect(prospectId),
-      this.getLatestCoachEvaluation(prospectId),
+      this.getLatestCoachEvaluation(prospectId, prospect.tenantId),
       this.prospectDocuments.listActive(prospectId),
       this.workflowEvents.listForProspect(prospectId, 50),
       this.prisma.tryoutCoachEvaluation.findMany({
-        where: { prospectId },
+        where: { prospectId, tenantId: prospect.tenantId },
         orderBy: { cycleNumber: 'asc' },
       }),
       this.prospectDocuments.getBlockingStatus(prospectId, prospect.birthDate),
@@ -1237,10 +1263,10 @@ export class TryoutWorkflowService {
     return resolveTryoutSupervisionEmail();
   }
 
-  private async getLatestCoachEvaluation(prospectId: string) {
+  private async getLatestCoachEvaluation(prospectId: string, tenantId: string) {
     return this.prisma.tryoutCoachEvaluation.findFirst({
-      where: { prospectId },
-      orderBy: { evaluatedAt: 'desc' },
+      where: { prospectId, tenantId },
+      orderBy: [{ evaluatedAt: 'desc' }, { cycleNumber: 'desc' }],
     });
   }
 
@@ -1631,7 +1657,7 @@ export class TryoutWorkflowService {
       href: string;
     }> = [];
     for (const row of rows) {
-      const coach = await this.getLatestCoachEvaluation(row.id);
+      const coach = await this.getLatestCoachEvaluation(row.id, row.tenantId);
       const staff = row.responsibleCoachStaffId
         ? await this.prisma.technicalStaff.findFirst({
             where: { id: row.responsibleCoachStaffId, tenantId: row.tenantId },

@@ -312,6 +312,8 @@ export interface ScoutingProspect {
   physioClearanceStatus?: "pendente" | "aprovado" | "reprovado" | null;
   canStartCtFieldEvaluation?: boolean;
   physioClearanceEvaluatedAt?: string | null;
+  updatedAt?: string;
+  tryoutWorkflowActivatedAt?: string | null;
   tryoutWorkflowStage?: string | null;
   tryoutEffectiveStage?: string | null;
   tryoutBlockReason?: string | null;

@@ -1,33 +1,32 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { ScoutingProspect } from "@/lib/captacao-types";
-import { TryoutManagerEvaluationSections } from "./TryoutManagerEvaluationSections";
-import { useTryoutManagerCoachEvaluations } from "./useTryoutManagerCoachEvaluations";
+import { Button } from "@/components/ui/button";
+import { CaptacaoManagerDecisionPanel } from "./CaptacaoManagerDecisionPanel";
+import { useTryoutProspect } from "./useTryoutProspect";
 
 type Props = {
-  prospect: ScoutingProspect;
   prospectId: string;
+  tenantId: string;
+  onUpdated: () => void;
 };
 
-export function TryoutManagerEvaluationReview({ prospect, prospectId }: Props) {
-  const tryoutPending = prospect.tryoutWorkflowStage === "aguardando_gerencia";
-  const { state, reload } = useTryoutManagerCoachEvaluations(prospectId, tryoutPending);
-
-  if (!tryoutPending) return null;
-
+export function TryoutManagerEvaluationReview({ prospectId, tenantId, onUpdated }: Props) {
+  const { data: prospect, loading, reload } = useTryoutProspect(prospectId, tenantId);
+  if (loading) return <p role="status">Carregando ficha do atleta…</p>;
+  if (!prospect || prospect.tryoutWorkflowStage !== "aguardando_gerencia") {
+    return (
+      <div role="alert" className="space-y-2 text-sm">
+        <p>{prospect ? "O atleta não está mais aguardando decisão." : "Não foi possível carregar a ficha do atleta."}</p>
+        <Button type="button" variant="outline" onClick={reload}>Tentar novamente</Button>
+      </div>
+    );
+  }
   return (
-    <Card className="border-violet-500/30 bg-violet-500/[0.03]">
-      <CardHeader className="pb-2">
-        <CardTitle className="text-base">Avaliações para decisão do gerente</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <TryoutManagerEvaluationSections
-          prospect={prospect}
-          coachState={state}
-          onRetryCoachEvaluations={() => void reload()}
-        />
-      </CardContent>
-    </Card>
+    <CaptacaoManagerDecisionPanel
+      key={prospect.id}
+      prospect={prospect}
+      onUpdated={onUpdated}
+      onReload={reload}
+    />
   );
 }

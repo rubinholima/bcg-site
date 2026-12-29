@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useTryoutProspect } from "./useTryoutProspect";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Save, MessageCircle } from "lucide-react";
@@ -15,7 +16,6 @@ import { getPositionLabel } from "@/lib/football-positions";
 import { buildCaptacaoSchedulerWhatsAppUrl } from "@/lib/captacao-scheduler";
 import { CaptacaoManagerDecisionPanel } from "./CaptacaoManagerDecisionPanel";
 import {
-  type ScoutingProspect,
   type Scout,
   type SchedulerNotification,
   type ManagerEmailNotification,
@@ -72,9 +72,23 @@ export function CaptacaoProspectProfile() {
       ? gerenteDecisaoParam
       : null;
 
-  const [prospect, setProspect] = useState<ScoutingProspect | null>(null);
+  return (
+    <ProspectProfileContent
+      key={JSON.stringify([tenantId, prospectId])}
+      prospectId={prospectId}
+      tenantId={tenantId}
+      gerenteDecisaoInitial={gerenteDecisaoInitial}
+    />
+  );
+}
+
+function ProspectProfileContent({ prospectId, tenantId, gerenteDecisaoInitial }: {
+  prospectId: string;
+  tenantId: string;
+  gerenteDecisaoInitial: "aprovado" | "reprovado" | null;
+}) {
+  const { data: prospect, loading, reload: loadProspect } = useTryoutProspect(prospectId, tenantId);
   const [scouts, setScouts] = useState<Scout[]>([]);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [evalForm, setEvalForm] = useState<CaptacaoEvaluationFormValues>({
@@ -88,29 +102,15 @@ export function CaptacaoProspectProfile() {
     variant: FeedbackVariant;
   }>({ open: false, title: "", message: "", variant: "info" });
 
-  const loadProspect = useCallback(async () => {
-    if (!prospectId) return;
-    setLoading(true);
-    try {
-      const { data } = await api.get<ScoutingProspect>(`/captacao/prospects/${prospectId}`);
-      setProspect(data);
-      setEvalForm((prev) => ({
-        ...prev,
-        scoutId: data.scoutId ?? prev.scoutId,
-        needsLodging:
-          data.needsLodging === true ? "sim" : data.needsLodging === false ? "nao" : "",
-        presentationDate: data.presentationDate ?? "",
-      }));
-    } catch {
-      setProspect(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [prospectId]);
-
   useEffect(() => {
-    void loadProspect();
-  }, [loadProspect]);
+    if (!prospect) return;
+    setEvalForm((prev) => ({
+      ...prev,
+      scoutId: prospect.scoutId ?? prev.scoutId,
+      needsLodging: prospect.needsLodging === true ? "sim" : prospect.needsLodging === false ? "nao" : "",
+      presentationDate: prospect.presentationDate ?? "",
+    }));
+  }, [prospect]);
 
   useEffect(() => {
     const tid = prospect?.tenantId ?? tenantId;
@@ -175,7 +175,7 @@ export function CaptacaoProspectProfile() {
         scoutNotes: evalForm.scoutNotes || undefined,
       });
 
-      await loadProspect();
+      loadProspect();
       setDimensionEvals(emptyDimensionEvals());
 
       if (evalForm.evaluationOutcome === "aprovado") {
@@ -253,7 +253,12 @@ export function CaptacaoProspectProfile() {
   }
 
   if (!prospect) {
-    return <p className="text-sm text-muted-foreground">Atleta observado não encontrado.</p>;
+    return (
+      <div role="alert" className="space-y-2 text-sm">
+        <p>Não foi possível carregar a ficha do atleta neste clube.</p>
+        <Button type="button" variant="outline" onClick={loadProspect}>Tentar novamente</Button>
+      </div>
+    );
   }
 
   const lodgingLabel = formatLodging(prospect.needsLodging, prospect.presentationDate);
@@ -280,6 +285,7 @@ export function CaptacaoProspectProfile() {
       <CaptacaoManagerDecisionPanel
         prospect={prospect}
         initialDecision={gerenteDecisaoInitial}
+        onReload={loadProspect}
         onUpdated={loadProspect}
       />
 
@@ -374,7 +380,7 @@ export function CaptacaoProspectProfile() {
       </Card>
 
       {prospect.inCtQueue ? (
-        <CaptacaoProspectCtSchedule prospect={prospect} onUpdated={loadProspect} />
+        <CaptacaoProspectCtSchedule prospect={prospect} onUpdated={async () => loadProspect()} />
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

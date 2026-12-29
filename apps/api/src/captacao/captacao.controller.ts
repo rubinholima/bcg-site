@@ -163,8 +163,13 @@ export class CaptacaoController {
   @Get('prospects/:id')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
-  findProspect(@Param('id') id: string) {
-    return this.service.findProspect(id);
+  async findProspect(
+    @Param('id') id: string,
+    @Req() req: Request & { user: CognitoJwtPayload },
+  ) {
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
+    return this.service.findProspect(id, allowed);
   }
 
   @Post('prospects')
@@ -270,8 +275,13 @@ export class CaptacaoController {
   @Get('manager-queue')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
-  managerQueue(@Query('tenantId') tenantId?: string) {
-    return this.service.findManagerQueue(tenantId);
+  async managerQueue(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId?: string,
+  ) {
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
+    return this.service.findManagerQueue(allowed, tenantId);
   }
 
   @Post('prospects/:id/manager-decision')

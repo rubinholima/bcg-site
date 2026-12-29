@@ -49,6 +49,7 @@ export const TRYOUT_FEDERATION_STATUSES = [
 ] as const;
 
 export type TryoutHubItem = {
+  tenantId?: string;
   id: string;
   name: string;
   targetCategory?: string | null;
@@ -109,6 +110,8 @@ export type TryoutCoachOption = {
 };
 
 export type TryoutWeeklyEvaluationRow = {
+  prospectId?: string;
+  tenantId?: string;
   id: string;
   cycleNumber: number;
   cycleStartedAt?: string | null;
@@ -126,7 +129,9 @@ export type TryoutWeeklyEvaluationRow = {
 };
 
 export type TryoutDossier = {
+  coachEvaluation?: TryoutWeeklyEvaluationRow | null;
   prospect: {
+    updatedAt?: string;
     id: string;
     tenantId: string;
     name: string;
