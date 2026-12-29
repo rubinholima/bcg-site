@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { dateKeyInBrazil } from '../common/brazil-time.util';
 import { purchaseItemId } from './procurement-item-identity.util';
 import {
   computeQuoteGrandTotal,
@@ -48,6 +49,7 @@ export type ConsolidatedSourceLine = {
   purchasedAt: Date;
   provisional?: boolean;
   reconciliationOnly?: boolean;
+  manualEntry?: boolean;
 };
 
 export type ConsolidatedProductRow = {
@@ -95,6 +97,7 @@ function roundQty(value: number): number {
 }
 
 function asNumber(value: unknown): number | null {
+  if (typeof value === 'string' && !value.trim()) return null;
   const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
   return Number.isFinite(n) ? n : null;
 }
@@ -117,7 +120,8 @@ function parseYear(raw: string | undefined): number {
 
 function isoDate(value: string | undefined): string {
   const v = value?.trim() ?? '';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+  const date = new Date(v + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== v) {
     throw new BadRequestException('Informe o período com datas válidas.');
   }
   return v;
@@ -134,6 +138,13 @@ export function normalizeDepartmentName(raw: string | null | undefined): string 
   return name ? name : 'Sem departamento';
 }
 
+export function reportParameter(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'string') throw new BadRequestException('Parâmetro repetido ou inválido.');
+  const text = value.trim();
+  return !text || text === 'null' || text === 'undefined' ? undefined : text;
+}
+
 export function resolvePurchaseReportPeriod(input: {
   periodMode?: string;
   year?: string;
@@ -142,12 +153,23 @@ export function resolvePurchaseReportPeriod(input: {
   from?: string;
   to?: string;
 }): PurchaseReportPeriod {
-  const mode = (input.periodMode?.trim() || 'custom') as PurchaseReportPeriodMode;
+  // Explicit mode wins over stale controls. Infer only an unambiguous legacy request.
+  let selected = reportParameter(input.periodMode);
+  if (!selected) {
+    const range = reportParameter(input.from) || reportParameter(input.to);
+    const quarter = reportParameter(input.quarter);
+    const month = reportParameter(input.month);
+    if ((range && (quarter || month || reportParameter(input.year))) || (quarter && month)) {
+      throw new BadRequestException('Selecione apenas um período.');
+    }
+    selected = range ? 'custom' : quarter ? 'quarter' : month ? 'month' : 'year';
+  }
+  const mode = selected as PurchaseReportPeriodMode;
   if (!PURCHASE_REPORT_PERIOD_MODES.includes(mode)) {
     throw new BadRequestException('Tipo de período inválido.');
   }
   if (mode === 'year') {
-    const year = parseYear(input.year);
+    const year = parseYear(reportParameter(input.year));
     return {
       periodMode: mode,
       year,
@@ -159,8 +181,8 @@ export function resolvePurchaseReportPeriod(input: {
     };
   }
   if (mode === 'quarter') {
-    const year = parseYear(input.year);
-    const quarter = Number(input.quarter);
+    const year = parseYear(reportParameter(input.year));
+    const quarter = Number(reportParameter(input.quarter));
     if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
       throw new BadRequestException('Informe o trimestre (1 a 4).');
     }
@@ -177,8 +199,8 @@ export function resolvePurchaseReportPeriod(input: {
     };
   }
   if (mode === 'month') {
-    const year = parseYear(input.year);
-    const month = Number(input.month);
+    const year = parseYear(reportParameter(input.year));
+    const month = Number(reportParameter(input.month));
     if (!Number.isInteger(month) || month < 1 || month > 12) {
       throw new BadRequestException('Informe o mês.');
     }
@@ -192,8 +214,8 @@ export function resolvePurchaseReportPeriod(input: {
       periodLabel: `${MONTH_LABELS[month - 1]} de ${year}`,
     };
   }
-  const from = isoDate(input.from);
-  const to = isoDate(input.to);
+  const from = isoDate(reportParameter(input.from));
+  const to = isoDate(reportParameter(input.to));
   if (from > to) {
     throw new BadRequestException('A data inicial não pode ser posterior à data final.');
   }
@@ -210,20 +232,26 @@ export function resolvePurchaseReportPeriod(input: {
 
 export function isWithinInclusiveDate(date: Date, from: string, to: string): boolean {
   if (Number.isNaN(date.getTime())) return false;
-  const start = new Date(`${from}T00:00:00.000Z`).getTime();
-  const end = new Date(`${to}T23:59:59.999Z`).getTime();
-  const time = date.getTime();
-  return time >= start && time <= end;
+  const day = dateKeyInBrazil(date);
+  return day >= from && day <= to;
+}
+
+// The inventory form records manual inflows as adjustments. Even a priced
+// inflow is not proof of purchase. Keep this series out of purchase totals.
+export function isHistoricalStockEntry(notes: string | null): boolean {
+  const text = (notes ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return !/\b(ajuste|inventario|correcao|acerto|saldo|cadastro|devolucao|doacao|estorno|bonificacao|transferencia|entrada inicial|erro)\b/i.test(text);
 }
 
 export function orderIsCompletedPurchase(order: {
   status: string;
-  requisition?: { status?: string | null; purchaseExecuted?: boolean } | null;
+  requisition?: { status?: string | null; purchaseExecuted?: boolean; hasReceipt?: boolean } | null;
 }): boolean {
   if (order.status === 'cancelled' || order.status === 'draft') return false;
   const status = order.requisition?.status;
   if (status && EXCLUDED_REQUISITION_STATUSES.has(status)) return false;
-  if (order.status === 'received') return true;
+  if (order.status === 'received' || (order.requisition?.hasReceipt &&
+      (status === 'recebimento_parcial' || purchaseFullyReceived({ requisitionStatus: status })))) return true;
   return order.requisition?.purchaseExecuted === true;
 }
 
@@ -359,27 +387,44 @@ export function linesFromPurchaseDocument(input: {
   departmentName: string | null;
   currency: string | null;
   items: unknown;
+  requestItems?: unknown;
   orderTotal: number | null;
   pricingBreakdown: unknown;
   receiptMetadata: unknown;
   purchasedAt: Date;
   applyPartialReceipt?: boolean;
+  partialStatus?: boolean;
   recordedTotalOnly?: boolean;
   hasRequisition?: boolean;
   mutableDocument?: boolean;
   unresolvedRelationship?: boolean;
 }) {
-  const parsed = parseItems(input.items);
+  // Never infer identity from a label or a position in a mutable request.
+  const sources = [...parseItems(input.requestItems), ...stockReceiptItems(input.receiptMetadata).values()];
+  const parsed = parseItems(input.items).map((item) => {
+    const id = purchaseItemId(item.requestItemId);
+    if (!id) return item;
+    const matches = sources.filter((source) => source.requestItemId === id);
+    const products = new Set([item.productId, ...matches.map((row) => row.productId)]
+      .filter((value): value is string => typeof value === 'string' && !!value.trim()).map((value) => value.trim()));
+    if (products.size > 1) return { ...item, productId: undefined, requestItemId: undefined };
+    return { ...item, productId: [...products][0] };
+  });
   const receipt = readReceiptMetadata(input.receiptMetadata);
-  const partial = input.applyPartialReceipt !== false && receipt.partial === true;
+  const partial = input.applyPartialReceipt !== false && (receipt.partial === true || input.partialStatus === true);
   const received = new Map<string, number>();
+  const seenReceiptItems = new Set<string>();
   let validPartial = partial && Array.isArray(receipt.receivedQuantities) && receipt.receivedQuantities.length > 0;
   for (const row of partial && Array.isArray(receipt.receivedQuantities) ? receipt.receivedQuantities : []) {
     const id = purchaseItemId(row?.requestItemId);
     const quantity = asNumber(row?.quantity);
-    const documentItem = id ? parsed.find((item) => item.requestItemId === id) : undefined;
-    if (!id || quantity == null || quantity < 0 || received.has(id) || !documentItem ||
+    const matches = id ? parsed.filter((item) => item.requestItemId === id) : [];
+    const documentItem = matches.length === 1 ? matches[0] : undefined;
+    const duplicate = id && seenReceiptItems.has(id);
+    if (id) seenReceiptItems.add(id);
+    if (!id || quantity == null || quantity < 0 || duplicate || !documentItem ||
         quantity > (asNumber(documentItem.quantity) ?? 0)) {
+      if (id) received.delete(id);
       validPartial = false;
       continue;
     }
@@ -388,7 +433,7 @@ export function linesFromPurchaseDocument(input: {
 
   const ordered = (input.mutableDocument ? [] : parsed).flatMap((item, index) => {
     const quantity = asNumber(item.quantity);
-    if (quantity == null || quantity === 0) return [];
+    if (quantity == null || quantity <= 0) return [];
     return [{ item, index, quantity, price: asNumber(item.unitPrice) ?? asNumber(item.estimatedUnitPrice) }];
   });
   const orderedSubtotal = ordered.reduce((sum, row) => roundMoney(sum + row.quantity * (row.price ?? 0)), 0);
@@ -414,7 +459,8 @@ export function linesFromPurchaseDocument(input: {
     const provisional = Boolean(input.mutableDocument || input.unresolvedRelationship || duplicatedId || (partial && !validPartial) ||
       (input.hasRequisition && !id));
     unresolvedDocument ||= provisional;
-    const quantity = validPartial ? (id ? received.get(id) ?? 0 : 0) : orderedQuantity;
+    // An ambiguous partial receipt cannot justify the entire order.
+    const quantity = partial ? (id ? received.get(id) ?? 0 : 0) : orderedQuantity;
     if (quantity === 0) return [];
     if (id && productId && !provisional) representedItems.set(id, { productId, quantity, unit: receiptUnit(item.unit) });
     const amount = ordered.length === 1 && net != null
@@ -423,8 +469,8 @@ export function linesFromPurchaseDocument(input: {
     return [{
       productId,
       sourceKey: `${input.sourceId}:${index}`,
-      description: item.description?.trim() || 'Item sem descrição',
-      unit: item.unit?.trim() || '',
+      description: (typeof item.description === 'string' && item.description.trim()) || 'Item sem descrição',
+      unit: typeof item.unit === 'string' ? item.unit.trim() : '',
       quantity: roundQty(quantity),
       amount,
       currency,
@@ -439,20 +485,22 @@ export function linesFromPurchaseDocument(input: {
       unit: '', quantity: 0, amount: null, currency, departmentName, categoryLabel: null,
       purchasedAt: input.purchasedAt, provisional: true, reconciliationOnly: true });
   }
-  if (!ordered.length) {
+  if (!lines.length) {
+    unresolvedDocument = true;
     lines.push({
-      productId: null, sourceKey: input.sourceId, description: 'Documento sem itens contabilizáveis',
-      unit: '', quantity: 0, amount: net, currency, departmentName, categoryLabel: null,
-      purchasedAt: input.purchasedAt, provisional: true, reconciliationOnly: net == null,
+      productId: null, sourceKey: input.sourceId,
+      description: partial ? 'Recebimento parcial sem quantidades conciliadas' : 'Documento sem itens contabilizáveis',
+      unit: '', quantity: 0, amount: partial ? null : net, currency, departmentName, categoryLabel: null,
+      purchasedAt: input.purchasedAt, provisional: true, reconciliationOnly: partial || net == null,
     });
   }
   // Complete allocations must reproduce the recorded cents.
-  if (!validPartial && net != null && lines.length > 1 && lines.every((line) => line.amount != null)) {
+  if (!partial && net != null && lines.length > 1 && lines.every((line) => line.amount != null)) {
     const residual = roundMoney(net - lines.reduce((sum, line) => sum + line.amount!, 0));
     const largest = lines.reduce((a, b) => (b.amount ?? 0) > (a.amount ?? 0) ? b : a);
     largest.amount = roundMoney(largest.amount! + residual);
   }
-  if (ordered.length && !validPartial && net != null && lines.length > 1 && lines.every((line) => line.amount == null)) {
+  if (ordered.length && !partial && net != null && lines.length > 1 && lines.every((line) => line.amount == null)) {
     lines.push({ productId: null, sourceKey: input.sourceId, description: 'Valor registrado sem rateio por item',
       unit: '', quantity: 0, amount: net, currency, departmentName, categoryLabel: null,
       purchasedAt: input.purchasedAt, provisional: true });

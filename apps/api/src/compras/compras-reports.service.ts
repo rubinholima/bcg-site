@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { addDaysToDateKey, dayStartBrazil } from '../common/brazil-time.util';
 import { PURCHASE_EXECUTION_SNAPSHOT } from './procurement-item-identity.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber } from './product-pricing.util';
@@ -9,6 +10,7 @@ import {
   consolidatePurchaseLines,
   dedupePurchaseOrders,
   isWithinInclusiveDate,
+  isHistoricalStockEntry,
   latestPurchaseExecution,
   linesFromPurchaseDocument,
   normalizeDepartmentName,
@@ -19,6 +21,7 @@ import {
   purchaseFullyReceived,
   requisitionPurchaseWasExecuted,
   resolvePurchaseReportPeriod,
+  reportParameter,
   type ConsolidatedSourceLine,
 } from './procurement-consolidated-report.util';
 
@@ -111,7 +114,7 @@ export class ComprasReportsService {
     if (!tenant) throw new NotFoundException('Clube não encontrado');
 
     const cadastro = await this.prisma.inventoryDepartment.findMany({
-      where: { tenantId, active: true },
+      where: { tenantId, OR: [{ active: true }, { movements: { some: { quantity: { gt: 0 }, product: { tenantId } } } }] },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       select: { name: true },
     });
@@ -449,11 +452,23 @@ export class ComprasReportsService {
   async listReportProducts(tenantId: string) {
     const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } });
     if (!tenant) throw new NotFoundException('Clube não encontrado');
-    return this.prisma.product.findMany({
+    const products = await this.prisma.product.findMany({
       where: { tenantId },
       orderBy: { name: 'asc' },
       select: { id: true, name: true, unit: true, inventoryKind: true },
     });
+    const categories = await this.reportCategories(tenantId);
+    return products.map((product) => ({
+      ...product, categoryLabel: categories.get(product.inventoryKind) ?? inventoryKindLabel(product.inventoryKind),
+    }));
+  }
+
+  private async reportCategories(tenantId: string) {
+    const rows = await this.prisma.inventoryCategory.findMany({
+      where: { OR: [{ tenantId }, { isSystem: true, tenantId: null }] },
+      select: { slug: true, name: true },
+    });
+    return new Map(rows.map((row) => [row.slug, row.name]));
   }
 
   async buildConsolidatedPurchaseReport(input: {
@@ -471,9 +486,10 @@ export class ComprasReportsService {
     const tenantId = input.tenantId?.trim();
     if (!tenantId) throw new BadRequestException('Informe o clube/empresa');
     const period = resolvePurchaseReportPeriod(input);
-    const departmentFilter = input.departmentName?.trim().toLocaleUpperCase('pt-BR') || null;
-    const productFilter = input.productId?.trim() || null;
-    const categoryFilter = input.inventoryKind?.trim() || null;
+    const department = reportParameter(input.departmentName);
+    const departmentFilter = department?.toLocaleUpperCase('pt-BR');
+    const productFilter = reportParameter(input.productId) ?? null;
+    const categoryFilter = reportParameter(input.inventoryKind) ?? null;
 
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -487,6 +503,9 @@ export class ComprasReportsService {
         status: { notIn: ['cancelled', 'draft'] },
         OR: [
           { status: 'received' },
+          { requisition: { tenantId, receipt: { isNot: null }, status: { in: [
+            'recebimento_parcial', 'recebida_compras', 'aguardando_assinatura', 'concluida',
+          ] } } },
           { requisition: { tenantId, approvals: { some: { role: 'efetivacao', decision: 'purchased' } } } },
         ],
       },
@@ -500,19 +519,21 @@ export class ComprasReportsService {
             status: true,
             items: true,
             receipt: { select: { receivedAt: true, metadata: true } },
-            approvals: { select: { role: true, decision: true, decidedAt: true, notes: true } },
+            approvals: { select: { id: true, role: true, decision: true, decidedAt: true, notes: true } },
           },
         },
       },
     });
 
     const eligible = orders.filter((order) =>
+      (!order.requisitionId || order.requisition?.tenantId === tenantId) &&
       orderIsCompletedPurchase({
         status: order.status,
         requisition: order.requisition?.tenantId === tenantId
           ? {
               status: order.requisition.status,
               purchaseExecuted: requisitionPurchaseWasExecuted(order.requisition.approvals),
+              hasReceipt: !!order.requisition.receipt,
             }
           : null,
       }),
@@ -522,10 +543,12 @@ export class ComprasReportsService {
     );
     const keptOrders = dedupePurchaseOrders(eligible);
     const lines: ConsolidatedSourceLine[] = [];
-    const notices: Array<{ message: string; department: string; productId?: string | null }> = [];
+    const notices = new Set<string>();
 
     type PurchaseContext = {
       documentId: string;
+      purchasedAt: Date;
+      inPeriod: boolean;
       representedItems: ReturnType<typeof linesFromPurchaseDocument>['representedItems'];
       receiptItems: ReturnType<typeof stockReceiptItems>;
       unresolved: boolean;
@@ -539,6 +562,8 @@ export class ComprasReportsService {
       const currency = normalizePurchaseCurrency(input.currency);
       const context: PurchaseContext = {
         documentId: input.sourceId,
+        purchasedAt: input.purchasedAt,
+        inPeriod,
         representedItems: document.representedItems,
         receiptItems: input.applyPartialReceipt === false ? stockReceiptItems(input.receiptMetadata) : new Map(),
         unresolved: document.unresolvedDocument,
@@ -548,40 +573,12 @@ export class ComprasReportsService {
       for (const key of keys) contexts.set(key, context);
       if (!inPeriod) return;
       lines.push(...document.lines);
-      if (document.unresolvedDocument) {
-        notices.push({ department: departmentName, message: `Documento ${input.sourceId}: há itens ou quantidades sem vínculo comprovado.` });
-      }
-      if (document.lines.some((line) => line.amount == null && !line.reconciliationOnly)) {
-        notices.push({ department: departmentName, message: `Documento ${input.sourceId}: valor indisponível para um ou mais itens.` });
-      }
     };
 
-    for (const order of keptOrders) {
-      const request = order.requisition?.tenantId === tenantId ? order.requisition : null;
-      const execution = latestPurchaseExecution(request?.approvals);
-      const purchasedAt = execution?.decidedAt ?? request?.receipt?.receivedAt ?? order.orderedAt;
-      const fullyReceived = purchaseFullyReceived({
-        orderStatus: order.status,
-        requisitionStatus: request?.status,
-      });
-      const recordedAmount = execution?.actualAmount ?? order.totalAmount ?? null;
-      const keys = [`order:${order.id}`];
-      if (request) keys.push(`requisition:${request.id}`);
-      remember({
-        sourceId: order.id,
-        departmentName: request?.departmentName ?? null,
-        currency: request?.currency ?? null,
-        items: order.items,
-        orderTotal: recordedAmount,
-        pricingBreakdown: null,
-        receiptMetadata: request?.receipt?.metadata ?? null,
-        purchasedAt,
-        applyPartialReceipt: !fullyReceived,
-        recordedTotalOnly: true,
-        hasRequisition: Boolean(request),
-        unresolvedRelationship: Boolean(order.requisitionId && !request),
-      }, keys, isWithinInclusiveDate(purchasedAt, period.from, period.to));
-    }
+    const executedOrders = keptOrders.map((order) => ({
+      order,
+      execution: latestPurchaseExecution(order.requisition?.approvals),
+    }));
 
     const looseRequisitions = await this.prisma.purchaseRequisition.findMany({
       where: {
@@ -589,9 +586,13 @@ export class ComprasReportsService {
         ...(coveredRequisitionIds.size > 0 ? { id: { notIn: [...coveredRequisitionIds] } } : {}),
         status: { notIn: ['cancelada', 'reprovada'] },
         OR: [
+          { purchaseOrders: { none: { tenantId } } },
+          { purchaseOrders: { some: { tenantId, status: { not: 'cancelled' } } } },
+        ],
+        AND: [{ OR: [
           { status: { in: ['recebida_compras', 'aguardando_assinatura', 'concluida', 'recebimento_parcial'] } },
           { approvals: { some: { role: 'efetivacao', decision: 'purchased' } } },
-        ],
+        ] }],
       },
       select: {
         id: true,
@@ -608,7 +609,8 @@ export class ComprasReportsService {
       request,
       execution: latestPurchaseExecution(request.approvals),
     }));
-    const approvalIds = executedRequisitions.flatMap(({ execution }) => execution?.id ? [execution.id] : []);
+    const approvalIds = [...executedOrders, ...executedRequisitions]
+      .flatMap(({ execution }) => execution?.id ? [execution.id] : []);
     const snapshots = approvalIds.length ? await this.prisma.procurementAuditLog.findMany({
       where: { tenantId, entityType: 'purchase_approval', entityId: { in: approvalIds }, action: PURCHASE_EXECUTION_SNAPSHOT },
       select: { entityId: true, metadata: true },
@@ -616,17 +618,51 @@ export class ComprasReportsService {
     const snapshotsByApproval = new Map(snapshots.map((row) => [
       row.entityId, row.metadata as { items?: unknown; actualAmount?: number } | null,
     ]));
+
+    for (const { order, execution } of executedOrders) {
+      const request = order.requisition;
+      const snapshot = execution?.id ? snapshotsByApproval.get(execution.id) : null;
+      // One date per document: execution, otherwise receipt, then standalone order.
+      // Linked movements follow that date even when stock was posted later.
+      const purchasedAt = execution?.decidedAt ?? request?.receipt?.receivedAt ?? order.orderedAt;
+      const fullyReceived = purchaseFullyReceived({
+        orderStatus: order.status,
+        requisitionStatus: request?.status,
+      });
+      // The automatic quote-to-order path copies the estimate into totalAmount.
+      const recordedAmount = snapshot?.actualAmount ?? execution?.actualAmount ?? (order.quoteId ? null : order.totalAmount);
+      const keys = [`order:${order.id}`];
+      if (request) keys.push(`requisition:${request.id}`);
+      remember({
+        sourceId: order.id,
+        departmentName: request?.departmentName ?? null,
+        currency: request?.currency ?? null,
+        items: Array.isArray(snapshot?.items) && snapshot.items.length ? snapshot.items : order.items,
+        requestItems: request?.items,
+        partialStatus: request?.status === 'recebimento_parcial',
+        orderTotal: recordedAmount,
+        pricingBreakdown: null,
+        receiptMetadata: request?.receipt?.metadata ?? null,
+        purchasedAt,
+        applyPartialReceipt: !fullyReceived,
+        recordedTotalOnly: true,
+        hasRequisition: Boolean(request),
+      }, keys, isWithinInclusiveDate(purchasedAt, period.from, period.to));
+    }
+
     for (const { request, execution } of executedRequisitions) {
       const purchasedAt = execution?.decidedAt ?? request.receipt?.receivedAt ?? null;
       if (!purchasedAt) continue;
       const snapshot = execution?.id ? snapshotsByApproval.get(execution.id) : null;
       const quote = request.selectedQuote?.requisitionId === request.id ? request.selectedQuote : null;
-      const immutableItems = snapshot?.items ?? quote?.items;
+      const immutableItems = [snapshot?.items, quote?.items].find((items) => Array.isArray(items) && items.length);
       remember({
         sourceId: request.id,
         departmentName: request.departmentName,
         currency: request.currency,
         items: immutableItems ?? request.items,
+        requestItems: request.items,
+        partialStatus: request.status === 'recebimento_parcial',
         orderTotal: snapshot?.actualAmount ?? execution?.actualAmount ?? null,
         pricingBreakdown: null,
         receiptMetadata: request.receipt?.metadata ?? null,
@@ -638,27 +674,42 @@ export class ComprasReportsService {
       }, [`requisition:${request.id}`], isWithinInclusiveDate(purchasedAt, period.from, period.to));
     }
 
+    const referenceIds = [...contexts].filter(([, context]) => context.inPeriod)
+      .map(([key]) => key.slice(key.indexOf(':') + 1));
     const movements = await this.prisma.stockMovement.findMany({
       where: {
-        type: 'purchase',
-        createdAt: {
-          gte: new Date(`${period.from}T00:00:00.000Z`),
-          lte: new Date(`${period.to}T23:59:59.999Z`),
-        },
+        quantity: { gt: 0 },
         product: { tenantId },
+        OR: [
+          {
+            createdAt: {
+              // Include the historical daylight-saving hour, then check the local day.
+              gte: new Date(dayStartBrazil(period.from).getTime() - 3_600_000),
+              lt: dayStartBrazil(addDaysToDateKey(period.to, 1)),
+            },
+            OR: [
+              { type: 'purchase' },
+              { type: 'adjustment', referenceId: null, referenceType: null },
+            ],
+          },
+          { type: 'purchase', referenceType: { in: ['order', 'requisition'] }, referenceId: { in: referenceIds } },
+        ],
       },
       include: {
-        department: { select: { name: true } },
+        department: { select: { name: true, tenantId: true } },
         product: { select: { id: true, name: true, unit: true, inventoryKind: true } },
       },
     });
 
     const accountedReceiptItems = new Set<string>();
     for (const movement of movements) {
-      const isPurchaseReference = movement.referenceType === 'requisition' || movement.referenceType === 'order';
+      const manualEntry = movement.type === 'adjustment';
+      if (manualEntry && !isHistoricalStockEntry(movement.notes)) continue;
+      const isPurchaseReference = !!(movement.referenceType || movement.referenceId);
       const context = isPurchaseReference && movement.referenceId
         ? contexts.get(`${movement.referenceType}:${movement.referenceId}`)
         : undefined;
+      if (!(context?.inPeriod ?? isWithinInclusiveDate(movement.createdAt, period.from, period.to))) continue;
       const receipt = context?.receiptItems.get(movement.id);
       const outcome = reconcileInventoryReceipt({
         linkedPurchase: isPurchaseReference,
@@ -669,23 +720,17 @@ export class ComprasReportsService {
         authoritativeReceiptItem: receipt,
         unresolvedDocument: !context || context.unresolved,
       });
-      const itemId = receipt?.requestItemId;
+      const itemId = receipt && context ? `${context.documentId}:${receipt.requestItemId}` : null;
       const duplicate = Boolean(itemId && accountedReceiptItems.has(itemId));
       if (itemId && outcome !== 'unresolved') accountedReceiptItems.add(itemId);
       if (outcome === 'represented' && !duplicate) continue;
       const unresolved = outcome === 'unresolved' || duplicate;
-      const unitPrice = decimalToNumber(movement.unitPrice);
-      const departmentName = unresolved || receipt
-        ? context?.departmentName ?? normalizeDepartmentName(movement.department?.name)
-        : normalizeDepartmentName(movement.department?.name);
-      const currency = unresolved || receipt ? context?.currency ?? 'BRL' : 'BRL';
-      if (unresolved) {
-        notices.push({
-          department: departmentName,
-          productId: movement.productId,
-          message: `Movimento ${movement.id} (${movement.product.name})${context ? `, documento ${context.documentId}` : ''}: vínculo com o item de compra não comprovado. Movimento pendente de conciliação e excluído do valor contabilizado.`,
-        });
-      }
+      // Linked entries can carry the requisition's estimated price.
+      const unitPrice = isPurchaseReference ? null : decimalToNumber(movement.unitPrice);
+      const departmentName = context?.departmentName ?? normalizeDepartmentName(
+        movement.department?.tenantId === tenantId ? movement.department.name : null,
+      );
+      const currency = context?.currency ?? 'BRL';
       lines.push({
         productId: movement.productId,
         sourceKey: movement.id,
@@ -696,8 +741,9 @@ export class ComprasReportsService {
         currency,
         departmentName,
         categoryLabel: INVENTORY_KIND_LABELS[movement.product.inventoryKind] ?? movement.product.inventoryKind,
-        purchasedAt: movement.createdAt,
-        provisional: unresolved,
+        purchasedAt: context?.purchasedAt ?? movement.createdAt,
+        manualEntry,
+        provisional: manualEntry || isPurchaseReference,
         reconciliationOnly: unresolved,
       });
     }
@@ -710,39 +756,59 @@ export class ComprasReportsService {
         })
       : [];
     const productById = new Map(products.map((product) => [product.id, product]));
-    let productName: string | null = null;
+    const categories = await this.reportCategories(tenantId);
+    const label = (kind: string) => categories.get(kind) ?? inventoryKindLabel(kind);
+    if (categoryFilter && !categories.has(categoryFilter) &&
+        !await this.prisma.product.findFirst({ where: { tenantId, inventoryKind: categoryFilter }, select: { id: true } })) {
+      throw new BadRequestException('Categoria inválida para a empresa selecionada.');
+    }
     if (productFilter && !productById.has(productFilter)) {
       const selected = await this.prisma.product.findFirst({
         where: { id: productFilter, tenantId },
         select: { id: true, name: true, unit: true, inventoryKind: true },
       });
-      if (selected) productById.set(selected.id, selected);
+      if (!selected) throw new BadRequestException('Produto inválido para a empresa selecionada.');
+      productById.set(selected.id, selected);
     }
 
-    const filtered = lines.flatMap((line) => {
+    const filtered: ConsolidatedSourceLine[] = [];
+    const manualEntries: ConsolidatedSourceLine[] = [];
+    let unassignedEntries = 0;
+    for (const line of lines) {
       const product = line.productId ? productById.get(line.productId) : undefined;
-      if (departmentFilter && line.departmentName.toLocaleUpperCase('pt-BR') !== departmentFilter) return [];
-      if ((productFilter && line.productId !== productFilter) || (categoryFilter && product?.inventoryKind !== categoryFilter)) {
-        if (!line.provisional || line.productId) return [];
-        return [{ ...line, quantity: 0, amount: null, reconciliationOnly: true }];
+      const matchesProduct = (!productFilter || product?.id === productFilter) &&
+        (!categoryFilter || product?.inventoryKind === categoryFilter);
+      if (departmentFilter && line.departmentName.toLocaleUpperCase('pt-BR') !== departmentFilter) {
+        if (matchesProduct && line.manualEntry && line.departmentName === normalizeDepartmentName(null)) unassignedEntries++;
+        continue;
       }
-      return [
-        {
-          ...line,
-          description: product?.name?.trim() || line.description,
-          unit: line.unit || product?.unit?.trim() || '',
-          categoryLabel: product
-            ? (INVENTORY_KIND_LABELS[product.inventoryKind] ?? product.inventoryKind)
-            : line.categoryLabel,
-        },
-      ];
-    });
-
-    if (productFilter) productName = productById.get(productFilter)?.name ?? null;
-
-    const categoryLabel = categoryFilter
-      ? (INVENTORY_KIND_LABELS[categoryFilter] ?? categoryFilter)
-      : null;
+      if (!matchesProduct) {
+        if (!product && line.provisional) {
+          notices.add('Há itens sem vínculo comprovado com o catálogo. Eles ficaram fora do filtro de produto ou categoria.');
+        }
+        continue;
+      }
+      if (!line.manualEntry && line.provisional) {
+        notices.add(line.reconciliationOnly
+          ? 'Há itens ou movimentos sem conciliação. Quantidades e valores não comprovados ficaram fora dos totais.'
+          : 'Há documentos com vínculo ou rateio pendente. Os totais sinalizados são provisórios.');
+      }
+      if (!line.reconciliationOnly && line.amount == null) {
+        notices.add('Há itens com valor indisponível. Os totais afetados não foram calculados.');
+      }
+      const target = line.manualEntry ? manualEntries : filtered;
+      target.push({
+        ...line,
+        description: product?.name?.trim() || line.description,
+        unit: line.unit || product?.unit?.trim() || '',
+        categoryLabel: product ? label(product.inventoryKind) : line.categoryLabel,
+      });
+    }
+    if (manualEntries.length) {
+      notices.add(`Entradas manuais de estoque (${manualEntries.length}) sem confirmação de compra. Os valores de entrada são provisórios e não integram os totais de compras.`);
+    }
+    const productName = productFilter ? productById.get(productFilter)?.name ?? null : null;
+    const categoryLabel = categoryFilter ? label(categoryFilter) : null;
 
     return {
       tenant: {
@@ -758,17 +824,17 @@ export class ComprasReportsService {
         from: period.from,
         to: period.to,
         periodLabel: period.periodLabel,
-        departmentName: input.departmentName?.trim() || null,
+        departmentName: department ?? null,
         productId: productFilter,
         productName,
         inventoryKind: categoryFilter,
         categoryLabel,
       },
       currencies: consolidatePurchaseLines(filtered),
-      reconciliationNotices: notices.filter((notice) =>
-        (!departmentFilter || notice.department.toLocaleUpperCase('pt-BR') === departmentFilter) &&
-        (!productFilter || !notice.productId || notice.productId === productFilter),
-      ).map((notice) => notice.message),
+      manualEntries: consolidatePurchaseLines(manualEntries),
+      unassignedEntries,
+      hasPeriodRecords: lines.length > 0,
+      reconciliationNotices: [...notices],
     };
   }
 }

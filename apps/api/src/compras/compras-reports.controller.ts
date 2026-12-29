@@ -6,6 +6,7 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule } from '../auth/require-module.decorator';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ComprasReportsService } from './compras-reports.service';
+import { reportParameter } from './procurement-consolidated-report.util';
 
 const REPORT_MODULES = ['relatorios_adm', 'adm_compras', 'adm_estoque'] as const;
 
@@ -21,7 +22,7 @@ export class ComprasReportsController {
     req: Request & { user: CognitoJwtPayload },
     tenantIdRaw: string | undefined,
   ) {
-    const tenantId = tenantIdRaw?.trim();
+    const tenantId = reportParameter(tenantIdRaw);
     if (!tenantId) throw new BadRequestException('Informe o clube/empresa');
     const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
     const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
@@ -32,8 +33,11 @@ export class ComprasReportsController {
   @Get('departments')
   @UseGuards(ModuleAccessGuard)
   @RequireModule([...REPORT_MODULES])
-  listDepartments(@Query('tenantId') tenantId: string) {
-    return this.service.listDepartments(tenantId);
+  async listDepartments(
+    @Req() req: Request & { user: CognitoJwtPayload },
+    @Query('tenantId') tenantId: string,
+  ) {
+    return this.service.listDepartments(await this.tenantInScope(req, tenantId));
   }
 
   @Get('estoque-compras')

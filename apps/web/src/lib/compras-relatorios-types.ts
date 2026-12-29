@@ -102,6 +102,9 @@ export type ConsolidatedPurchaseReport = {
     categoryLabel: string | null;
   };
   reconciliationNotices: string[];
+  hasPeriodRecords: boolean;
+  unassignedEntries: number;
+  manualEntries: ConsolidatedPurchaseReport["currencies"];
   currencies: Array<{
     currency: string;
     grandTotal: number | null;
@@ -123,6 +126,23 @@ export type ConsolidatedPurchaseReport = {
     }>;
   }>;
 };
+
+export function consolidatedSections(report: ConsolidatedPurchaseReport) {
+  return [
+    ...report.currencies.map((block) => ({ label: "Compras", block })),
+    ...report.manualEntries.map((block) => ({ label: "Entradas manuais de estoque — compra não comprovada", block })),
+  ];
+}
+
+export function consolidatedEmptyMessage(report: ConsolidatedPurchaseReport): string {
+  if (report.reconciliationNotices.length) return "Há registros pendentes de conciliação. Confira os avisos.";
+  if (report.unassignedEntries) {
+    return `Nenhum resultado neste departamento. Entradas manuais disponíveis em “Sem departamento” (${report.unassignedEntries}).`;
+  }
+  return report.hasPeriodRecords
+    ? "Nenhuma compra ou entrada corresponde aos filtros selecionados."
+    : "Nenhuma compra ou entrada elegível no período.";
+}
 
 export function defaultReportPeriod(): { from: string; to: string } {
   const to = new Date();

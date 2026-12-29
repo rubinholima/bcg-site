@@ -61,7 +61,7 @@ export const api = {
     const browserCache: RequestInit =
       typeof window !== "undefined" ? { cache: "no-store" as RequestCache } : {};
     const res = await request(url, { ...browserCache, ...init, headers, credentials: "include" });
-    if (!res.ok) throw new Error(await getErrorMessage(res));
+    if (!res.ok) throw Object.assign(new Error(await getErrorMessage(res)), { status: res.status });
     const data = (await res.json().catch(() => ({}))) as T;
     return { data };
   },

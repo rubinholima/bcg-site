@@ -1,4 +1,4 @@
-import { PROVISIONAL_PURCHASE_TOTAL } from "@/lib/compras-relatorios-types";
+import { PROVISIONAL_PURCHASE_TOTAL, consolidatedEmptyMessage, consolidatedSections } from "@/lib/compras-relatorios-types";
 import { formatDateDayMonYear } from "@/lib/format-date";
 import { printHtmlDocument } from "@/lib/futebol-relatorios-print";
 import { REPORT_PRINT_BREAK_CSS, wrapPrintRootDocument } from "@/lib/report-print-layout";
@@ -248,11 +248,12 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
         .map((notice) => `<li>${esc(notice)}</li>`)
         .join("")}</ul></section>`
     : "";
-  if (report.currencies.length === 0) {
-    return `<p class="muted">Nenhuma compra concluída no período.</p>${notices}`;
+  const sections = consolidatedSections(report);
+  if (!sections.length) {
+    return `<p class="muted">${esc(consolidatedEmptyMessage(report))}</p>${notices}`;
   }
-  return report.currencies
-    .map((block) => {
+  return sections
+    .map(({ label, block }) => {
       const departments = block.departments
         .map((department) => {
           const body = department.products
@@ -274,14 +275,14 @@ function consolidatedTables(report: ConsolidatedPurchaseReport): string {
               </tr></thead>
               <tbody>${body}</tbody>
               <tfoot><tr>
-                <td colspan="5"><strong>${department.provisional ? esc(PROVISIONAL_PURCHASE_TOTAL) : "Subtotal do departamento"}</strong></td>
+                <td colspan="5"><strong>Subtotal do departamento${department.provisional ? " · " + esc(PROVISIONAL_PURCHASE_TOTAL) : ""}</strong></td>
                 <td class="num"><strong>${esc(amountLabel(department.subtotal, block.currency))}</strong></td>
               </tr></tfoot>
             </table>`;
         })
         .join("");
       return `<section class="section">
-        <h2>Moeda ${esc(block.currency)}</h2>
+        <h2>${esc(label)} · ${esc(block.currency)}</h2>
         ${departments}
         <p class="grand"><strong>${block.provisional ? esc(PROVISIONAL_PURCHASE_TOTAL) : "Total geral"}:</strong> ${esc(amountLabel(block.grandTotal, block.currency))}</p>
       </section>`;

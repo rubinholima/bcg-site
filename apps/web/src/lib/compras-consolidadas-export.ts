@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { PROVISIONAL_PURCHASE_TOTAL, type ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
+import { PROVISIONAL_PURCHASE_TOTAL, consolidatedEmptyMessage, consolidatedSections, type ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
 import { consolidatedFilterText } from "@/lib/compras-relatorios-print";
 
 export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseReport): void {
@@ -10,10 +10,12 @@ export function downloadConsolidatedPurchaseXlsx(report: ConsolidatedPurchaseRep
     [],
     ["Departamento", "Produto", "Categoria", "Unidade", "Quantidade", "Preço médio", "Total", "Moeda", "Conciliação"],
   ];
-  if (report.currencies.length === 0) {
-    rows.push(["Nenhuma compra concluída no período"]);
+  const sections = consolidatedSections(report);
+  if (!sections.length) {
+    rows.push([consolidatedEmptyMessage(report)]);
   }
-  for (const block of report.currencies) {
+  for (const { label, block } of sections) {
+    rows.push([label, block.currency]);
     for (const department of block.departments) {
       for (const product of department.products) {
         rows.push([

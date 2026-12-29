@@ -1,8 +1,8 @@
 "use client";
 
-import { PROVISIONAL_PURCHASE_TOTAL } from "@/lib/compras-relatorios-types";
+import { dateKeyInBrazil } from "@/lib/brazil-time";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Eye, FileSpreadsheet, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,17 +25,28 @@ import { api } from "@/lib/api";
 import { downloadConsolidatedPurchaseXlsx } from "@/lib/compras-consolidadas-export";
 import {
   buildConsolidatedPurchasePrintHtml,
+  consolidatedFilterText,
   printConsolidatedPurchaseReport,
 } from "@/lib/compras-relatorios-print";
 import {
   PURCHASE_REPORT_PERIOD_MODES,
+  PROVISIONAL_PURCHASE_TOTAL,
+  consolidatedEmptyMessage,
+  consolidatedSections,
   type ConsolidatedPurchaseReport,
   type PurchaseReportPeriodMode,
 } from "@/lib/compras-relatorios-types";
 import { useAdmRelatorioTenants } from "./adm-relatorio-shared";
-import { useInventoryCategories } from "@/hooks/useInventoryCategories";
 
-type ProductOption = { id: string; name: string; unit: string; inventoryKind: string | null };
+type ProductOption = { id: string; name: string; unit: string; inventoryKind: string; categoryLabel: string };
+
+function reportError(error: unknown, fallback: string) {
+  const status = error instanceof Error && "status" in error ? error.status : null;
+  if (status === 401) return "Sessão expirada. Entre novamente.";
+  if (status === 403) return "Você não tem permissão para consultar este relatório.";
+  if (status === 400) return "Filtros inválidos. Verifique o período, a empresa e o produto.";
+  return fallback;
+}
 
 const MONTHS = [
   "Janeiro",
@@ -67,26 +78,35 @@ function fmtAvg(value: number | null, currency: string): string {
 }
 
 export function ComprasConsolidadasRelatorioPanel() {
-  const now = useMemo(() => new Date(), []);
+  const today = useMemo(() => dateKeyInBrazil(new Date()), []);
+  const currentYear = today.slice(0, 4);
+  const currentMonth = Number(today.slice(5, 7));
   const years = useMemo(() => {
-    const current = now.getFullYear();
+    const current = Number(currentYear);
     return Array.from({ length: current - 2019 }, (_, index) => String(current - index));
-  }, [now]);
-  const { tenants, loading: tenantsLoading } = useAdmRelatorioTenants();
+  }, [currentYear]);
+  const { tenants, loading: tenantsLoading, error: tenantsError } = useAdmRelatorioTenants();
   const [tenantId, setTenantId] = useState("");
   const [periodMode, setPeriodMode] = useState<PurchaseReportPeriodMode>("month");
-  const [year, setYear] = useState(String(now.getFullYear()));
-  const [quarter, setQuarter] = useState(String(Math.floor(now.getMonth() / 3) + 1));
-  const [month, setMonth] = useState(String(now.getMonth() + 1));
-  const [from, setFrom] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`);
-  const [to, setTo] = useState(now.toISOString().slice(0, 10));
+  const [year, setYear] = useState(currentYear);
+  const [quarter, setQuarter] = useState(String(Math.ceil(currentMonth / 3)));
+  const [month, setMonth] = useState(String(currentMonth));
+  const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
+  const [to, setTo] = useState(today);
   const [departmentName, setDepartmentName] = useState("");
   const [inventoryKind, setInventoryKind] = useState("");
   const [productId, setProductId] = useState("");
   const [productSearch, setProductSearch] = useState("");
   const [departments, setDepartments] = useState<string[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
-  const { options: categoryOptions } = useInventoryCategories(tenantId || undefined);
+  const categoryOptions = useMemo(() => Array.from(
+    new Map(products.map((row) => [row.inventoryKind, row.categoryLabel])),
+    ([value, label]) => ({ value, label }),
+  ).sort((a, b) => a.label.localeCompare(b.label, "pt-BR")), [products]);
+  const [filtersError, setFiltersError] = useState("");
+  const [filtersLoading, setFiltersLoading] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ConsolidatedPurchaseReport | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -102,38 +122,57 @@ export function ComprasConsolidadasRelatorioPanel() {
     if (tenants.length === 1) setTenantId(tenants[0]!.id);
   }, [tenants]);
 
+  const clearSelection = () => {
+    setDepartmentName("");
+    setInventoryKind("");
+    setProductSearch("");
+    setProductId("");
+  };
+
+  const clearFilters = () => {
+    activeRequest.current?.abort();
+    setBusy(false);
+    clearSelection();
+    setPeriodMode("year");
+    setYear(currentYear);
+    setQuarter(String(Math.ceil(currentMonth / 3)));
+    setMonth(String(currentMonth));
+    setFrom(`${today.slice(0, 7)}-01`);
+    setTo(today);
+    setReport(null);
+  };
+
   useEffect(() => {
-    if (!tenantId) {
-      setDepartments([]);
-      setProducts([]);
-      setDepartmentName("");
-      setProductId("");
-      return;
-    }
-    let cancelled = false;
-    api
-      .get<string[]>(`/compras/reports/departments?tenantId=${encodeURIComponent(tenantId)}`)
-      .then(({ data }) => {
-        if (!cancelled) setDepartments(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) setDepartments([]);
-      });
-    api
-      .get<ProductOption[]>(`/compras/reports/products?tenantId=${encodeURIComponent(tenantId)}`)
-      .then(({ data }) => {
-        if (!cancelled) setProducts(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) setProducts([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tenantId]);
+    setDepartments([]);
+    setProducts([]);
+    setFiltersError("");
+    setFiltersLoading(!!tenantId);
+    if (!tenantId) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const query = new URLSearchParams({ tenantId });
+    Promise.all([
+      api.get<string[]>(`/compras/reports/departments?${query}`, options),
+      api.get<ProductOption[]>(`/compras/reports/products?${query}`, options),
+    ]).then(([deps, catalog]) => {
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(deps.data) || !Array.isArray(catalog.data)) throw new Error();
+      setDepartments([...new Set([...deps.data, "Sem departamento"])]);
+      setProducts(catalog.data);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setFiltersError(reportError(error, "Falha ao carregar os filtros."));
+    }).finally(() => {
+      if (!controller.signal.aborted) setFiltersLoading(false);
+    });
+    return () => controller.abort();
+  }, [tenantId, retry]);
 
   useEffect(() => {
     setReport(null);
+    setPreviewOpen(false);
+    setPreviewHtml(null);
+    setBusy(false);
+    return () => activeRequest.current?.abort();
   }, [tenantId, periodMode, year, quarter, month, from, to, departmentName, inventoryKind, productId]);
 
   const visibleProducts = useMemo(() => {
@@ -145,16 +184,17 @@ export function ComprasConsolidadasRelatorioPanel() {
     });
   }, [inventoryKind, productSearch, products]);
 
-  const fetchReport = async (): Promise<ConsolidatedPurchaseReport | null> => {
-    if (!tenantId) {
-      setFeedback({
-        open: true,
-        title: "Empresa obrigatória",
-        message: "Selecione a empresa para gerar o relatório.",
-        variant: "warning",
-      });
+  const loadReport = async (): Promise<ConsolidatedPurchaseReport | null> => {
+    if (!tenantId) return null;
+    if (periodMode === "custom" && (!from || !to || from > to)) {
+      setFeedback({ open: true, title: "Período inválido", message: "Verifique as datas inicial e final.", variant: "warning" });
       return null;
     }
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setBusy(true);
+    setReport(null);
     try {
       const params = new URLSearchParams({ tenantId, periodMode });
       if (periodMode === "custom") {
@@ -169,31 +209,27 @@ export function ComprasConsolidadasRelatorioPanel() {
       if (inventoryKind.trim()) params.set("inventoryKind", inventoryKind.trim());
       if (productId.trim()) params.set("productId", productId.trim());
       const { data } = await api.get<ConsolidatedPurchaseReport>(
-        `/compras/reports/compras-consolidadas?${params.toString()}`,
+        `/compras/reports/compras-consolidadas?${params}`, { signal: controller.signal },
       );
+      if (controller.signal.aborted) return null;
+      if (data?.tenant?.id !== tenantId || !data.filters || !Array.isArray(data.currencies) ||
+          !Array.isArray(data.manualEntries) || !Array.isArray(data.reconciliationNotices) ||
+          typeof data.hasPeriodRecords !== "boolean") throw new Error("Resposta inválida");
+      setReport(data);
       return data;
-    } catch (e: unknown) {
-      const msg =
-        e && typeof e === "object" && "response" in e
-          ? (e as { response?: { data?: { message?: string | string[] } } }).response?.data?.message
-          : null;
-      const detail = Array.isArray(msg) ? msg.join(", ") : typeof msg === "string" ? msg : null;
-      setFeedback({
-        open: true,
-        title: "Erro",
-        message: detail ? `Não foi possível carregar o relatório. ${detail}` : "Não foi possível carregar o relatório de compras.",
-        variant: "error",
-      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setFeedback({
+          open: true,
+          title: "Relatório indisponível",
+          message: reportError(error, "Não foi possível carregar o relatório de compras. Tente novamente."),
+          variant: "error",
+        });
+      }
       return null;
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
     }
-  };
-
-  const loadReport = async () => {
-    setBusy(true);
-    const data = await fetchReport();
-    if (data) setReport(data);
-    setBusy(false);
-    return data;
   };
 
   const handlePreview = async () => {
@@ -216,13 +252,23 @@ export function ComprasConsolidadasRelatorioPanel() {
   if (tenantsLoading) {
     return <p className="py-8 text-center text-sm text-muted-foreground">Carregando…</p>;
   }
+  if (tenantsError || !tenants.length) {
+    return <p role="alert" className="py-8 text-center text-sm">
+      {tenantsError ? reportError(tenantsError, "Falha ao carregar as empresas.") : "Nenhuma empresa autorizada para consulta."}
+    </p>;
+  }
+  const sections = report ? consolidatedSections(report) : [];
+  const actionsDisabled = busy || !tenantId || filtersLoading || !!filtersError;
 
   return (
     <>
       <DashboardFilterBox accent="emerald" className="sm:grid-cols-2 lg:grid-cols-3">
         <div className="space-y-2">
           <DashboardFieldLabel accent="emerald">Empresa</DashboardFieldLabel>
-          <Select value={tenantId || "none"} onValueChange={(value) => setTenantId(value === "none" ? "" : value)}>
+          <Select value={tenantId || "none"} onValueChange={(value) => {
+            clearSelection();
+            setTenantId(value === "none" ? "" : value);
+          }}>
             <SelectTrigger>
               <SelectValue placeholder="Selecione…" />
             </SelectTrigger>
@@ -314,60 +360,77 @@ export function ComprasConsolidadasRelatorioPanel() {
             onChange={(e) => {
               setInventoryKind(e.target.value);
               setProductId("");
+              setProductSearch("");
             }}
             placeholder="Todas"
-            options={categoryOptions.map((row) => ({ value: row.slug, label: row.name }))}
+            options={categoryOptions}
           />
         </div>
         <div className="space-y-2 sm:col-span-2">
           <DashboardFieldLabel accent="emerald">Produto</DashboardFieldLabel>
           <Input
             value={productSearch}
-            onChange={(e) => setProductSearch(e.target.value)}
+            onChange={(e) => {
+              setProductSearch(e.target.value);
+              setProductId("");
+            }}
             placeholder="Buscar produto"
           />
           <NativeSelectField
             value={productId}
             onChange={(e) => setProductId(e.target.value)}
             placeholder="Todos"
-            options={visibleProducts.map((product) => ({ value: product.id, label: product.name }))}
+            options={visibleProducts.map((product) => ({ value: product.id, label: `${product.name} (${product.unit})` }))}
           />
         </div>
         <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-3">
-          <Button type="button" variant="outline" className="min-h-11" disabled={busy || !tenantId} onClick={() => void loadReport()}>
+          <Button type="button" variant="outline" className="min-h-11" disabled={actionsDisabled} onClick={() => void loadReport()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             Gerar
           </Button>
-          <Button type="button" variant="outline" className="min-h-11" disabled={busy || !tenantId} onClick={() => void handlePreview()}>
+          <Button type="button" variant="outline" className="min-h-11" disabled={actionsDisabled} onClick={() => void handlePreview()}>
             <Eye className="mr-2 h-4 w-4" />
             Visualizar
           </Button>
-          <Button type="button" variant="outline" className="min-h-11" disabled={busy || !tenantId} onClick={() => void handlePrint()}>
+          <Button type="button" variant="outline" className="min-h-11" disabled={actionsDisabled} onClick={() => void handlePrint()}>
             <Printer className="mr-2 h-4 w-4" />
             Imprimir
           </Button>
-          <Button type="button" variant="outline" className="min-h-11" disabled={busy || !tenantId} onClick={() => void handlePrint()}>
+          <Button type="button" variant="outline" className="min-h-11" disabled={actionsDisabled} onClick={() => void handlePrint()}>
             PDF
           </Button>
           <Button
             type="button"
             className="min-h-11 bg-emerald-700 text-white hover:bg-emerald-600"
-            disabled={busy || !tenantId}
+            disabled={actionsDisabled}
             onClick={() => void handleExcel()}
           >
             <FileSpreadsheet className="mr-2 h-4 w-4" />
             Excel
           </Button>
+          <Button type="button" variant="outline" className="min-h-11" onClick={clearFilters}>
+            Limpar filtros
+          </Button>
         </div>
       </DashboardFilterBox>
 
+      {filtersLoading && <p role="status" className="text-sm">Carregando filtros…</p>}
+      {filtersError && (
+        <div role="alert" className="flex items-center gap-2 text-sm">
+          {filtersError}
+          <Button variant="outline" type="button" onClick={() => setRetry((value) => value + 1)}>Tentar novamente</Button>
+        </div>
+      )}
+      {busy && <p role="status" className="text-sm">Carregando compras…</p>}
       {report ? (
         <>
-        {report.currencies.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma compra concluída no período.</p>
+        <p className="text-sm text-muted-foreground">{consolidatedFilterText(report)}</p>
+        {sections.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{consolidatedEmptyMessage(report)}</p>
         ) : (
-          report.currencies.map((block) => (
-            <div key={block.currency} className="space-y-4">
+          sections.map(({ label, block }) => (
+            <div key={`${label}-${block.currency}`} className="space-y-4">
+              <h3 className="font-medium">{label} · {block.currency}</h3>
               {block.departments.map((department) => (
                 <DashboardDeptSection
                   key={`${block.currency}-${department.departmentName}`}
@@ -405,7 +468,7 @@ export function ComprasConsolidadasRelatorioPanel() {
                       <tfoot>
                         <tr>
                           <td className="px-2 py-2 font-medium" colSpan={5}>
-                            {department.provisional ? PROVISIONAL_PURCHASE_TOTAL : "Subtotal do departamento"}
+                            Subtotal do departamento{department.provisional ? ` · ${PROVISIONAL_PURCHASE_TOTAL}` : ""}
                           </td>
                           <td className="px-2 py-2 text-right font-medium tabular-nums">
                             {department.subtotal == null ? "Indisponível" : fmtMoney(department.subtotal, block.currency)}
