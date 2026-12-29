@@ -61,9 +61,10 @@ const TABS = [
 ] as const;
 
 const LINKS = [
+  { id: "inteligencia", label: "Central de Inteligência", href: (_id: string, tenantId: string) => `/dashboard/futebol/captacao/inteligencia?tenantId=${tenantId}` },
   { id: "ranking", label: "Ranking", href: (id: string, tenantId: string) => `/dashboard/futebol/captacao/competicoes/ranking?tenantId=${tenantId}&competition=${id}` },
   { id: "monitorados", label: "Monitorados", href: (_id: string, tenantId: string) => `/dashboard/futebol/captacao/monitorados?tenantId=${tenantId}` },
-  { id: "relatorios", label: "Relatórios", href: (_id: string, tenantId: string) => `/dashboard/futebol/captacao/competicoes/grupo?tenantId=${tenantId}` },
+  { id: "relatorios", label: "Relatórios", href: (_id: string, tenantId: string) => `/dashboard/futebol/captacao/inteligencia?tenantId=${tenantId}&tab=painel` },
   { id: "atletas", label: "Atletas", href: (id: string, tenantId: string) => `/dashboard/futebol/captacao/competicoes/ranking?tenantId=${tenantId}&competition=${id}` },
 ] as const;
 

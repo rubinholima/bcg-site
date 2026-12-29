@@ -150,8 +150,8 @@ export function CompetitionHub() {
             Sincronizar boletim
           </Button>
           <Button type="button" variant="outline" asChild>
-            <Link href={`/dashboard/futebol/captacao/competicoes/grupo${tenantId ? `?tenantId=${tenantId}` : ""}`}>
-              Visão grupo
+            <Link href={`/dashboard/futebol/captacao/inteligencia${tenantId ? `?tenantId=${tenantId}` : ""}`}>
+              Central de Inteligência
             </Link>
           </Button>
         </>

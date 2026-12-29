@@ -527,6 +527,11 @@ export class CompetitionRankingService {
       select: { athleteId: true, stage: true, status: true },
     });
     const monitoring = new Map(monitors.map((item) => [item.athleteId, item.status === 'archived' ? 'arquivado' : item.stage]));
+    const photos = await this.prisma.externalCompetitionAthlete.findMany({
+      where: { tenantId, id: { in: paged.rows.map((row) => row.athleteId) } },
+      select: { id: true, player: { select: { photoUrl: true } } },
+    });
+    const photoByAthlete = new Map(photos.map((item) => [item.id, item.player?.photoUrl ?? null]));
     return {
       competition: {
         id: competitions.map((item) => item.id).join(','),
@@ -540,7 +545,11 @@ export class CompetitionRankingService {
       total: paged.total,
       page: paged.page,
       pageSize: paged.pageSize,
-      rows: paged.rows.map((row) => ({ ...row, monitoring: monitoring.get(row.athleteId) ?? 'sem monitoramento' })),
+      rows: paged.rows.map((row) => ({
+        ...row,
+        monitoring: monitoring.get(row.athleteId) ?? 'sem monitoramento',
+        photoUrl: photoByAthlete.get(row.athleteId) ?? null,
+      })),
       dataset: paged.dataset,
       metrics: { ...built.metrics, above7: paged.bands.above_7, from5to7: paged.bands.from_5_to_7, below5: paged.bands.below_5, unevaluated: paged.bands.unevaluated, athletesEvaluated: paged.dataset.filter((row) => row.average != null).length },
       charts: built.charts,

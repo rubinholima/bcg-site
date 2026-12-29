@@ -871,6 +871,13 @@ const DASHBOARD_MENU_LEGACY: MenuItemConfig[] = [
             moduleSlug: "futebol_captacao",
           },
           {
+            slug: "futebol_captacao_inteligencia",
+            label: "Central de Inteligência",
+            href: "/dashboard/futebol/captacao/inteligencia",
+            icon: Trophy,
+            moduleSlug: "futebol_captacao",
+          },
+          {
             slug: "futebol_captacao_competicoes",
             label: "Monitoramento de competições",
             href: "/dashboard/futebol/captacao/competicoes",
