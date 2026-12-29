@@ -1,5 +1,7 @@
 "use client";
 
+import { broadcastLabel } from "@/lib/match-transmission";
+
 import { useEffect, useMemo, useState } from "react";
 import { Maximize, Shield, Trophy } from "lucide-react";
 import { getPublicImageUrl } from "@/lib/media-url";
@@ -105,7 +107,7 @@ function Game({ game }: { game: Fixture }) {
       <div className="text-[.63em] text-cyan-200">{game.manual ? "Manual · " + stages[game.manual.stage] : game.status === "finished" ? "Final" : game.status === "scheduled" ? "Agendado" : "A definir"}</div>
     </div>
     <Side name={game.awayLabel || "A definir"} crest={game.awayCrest} />
-    <span className="line-clamp-2 text-right text-[.76em] text-slate-300">{game.broadcaster || "—"}</span>
+    <span className="line-clamp-2 text-right text-[.76em] text-slate-300">{broadcastLabel(game)}</span>
   </div>;
 }
 

@@ -590,7 +590,7 @@ export class CaptacaoController {
   @Post('competitions/fixtures/:fixtureId/transmission')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
-  async updateTransmission(@Param('fixtureId') id: string, @Body() body: { transmissionUrl?: string; broadcaster?: string },
+  async updateTransmission(@Param('fixtureId') id: string, @Body() body: import('../federation/fixture-broadcast').BroadcastEdit,
     @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
@@ -639,7 +639,7 @@ export class CaptacaoController {
   }
 
   @Post('competitions/fixtures/:fixtureId/observations')
-  async addLiveObservation(@Param('fixtureId') fixtureId: string, @Body() body: { athleteId: string; minute: number; text: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
+  async addLiveObservation(@Param('fixtureId') fixtureId: string, @Body() body: { athleteId: string; minute: number; text: string; tenantId: string; viewerId: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
     return this.competitions.addObservation(fixtureId, body.athleteId, body, userId, allowed, coordinator);

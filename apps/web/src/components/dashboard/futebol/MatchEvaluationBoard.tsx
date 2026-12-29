@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { MatchHeader, Pitch, LivePanel, type Live, type Tab } from "./competition-center/MatchCenter";
+import { broadcastLabel, type BroadcastInfo } from "@/lib/match-transmission";
 import { MatchBroadcastPanel } from "./MatchBroadcastPanel";
 import { FpfReportReview } from "./FpfReportReview";
 import { api } from "@/lib/api";
@@ -38,7 +39,7 @@ type Evaluation = {
   observations?: Array<{ minute: number; text: string; at: string }> | null;
 };
 
-export type Workspace = {
+export type Workspace = BroadcastInfo & {
   viewerId: string;
   liveVersion: number;
   manualLive: Live | null;
@@ -61,7 +62,7 @@ export type Workspace = {
   officialReportAvailable: boolean;
   reportIndex?: string | null;
   reportUrl: string | null;
-  broadcaster?: string;
+  broadcastVersion: string;
   matchNumber?: string;
   city?: string;
   round?: number;
@@ -70,7 +71,6 @@ export type Workspace = {
   transmissionUrl: string | null;
   correction?: string | null;
   kickoffAt?: string | null;
-  liveExternalFeed: boolean;
   competition: { name: string; tenantId: string; federation: string; origin: string };
   group: { name: string; city: string | null } | null;
   homeClub: { id: string; name: string; crestUrl: string | null } | null;
@@ -83,6 +83,7 @@ export type Workspace = {
 };
 
 type Note = { minute: string; text: string };
+const pendingNote = (note?: Note) => !!(note?.text.trim() || note?.minute);
 type Draft = {
   strengths: string;
   improvements: string;
@@ -116,29 +117,19 @@ function PlayerEvalCard({
   player,
   draft,
   saved,
-  fixtureId,
   onChange,
-  onReload,
-  onRecording, recording,
-  note, setNote, history, monitored,
+  observationForm, history, monitored,
   onMonitor,
 }: {
   player: Player;
   draft: Draft;
   saved?: Evaluation;
-  fixtureId: string;
   onChange: (patch: Partial<Draft>) => void;
-  onReload: () => Promise<void>;
-  recording: boolean;
-  onRecording: (busy: boolean) => void;
-  note: Note;
-  setNote: (note: Note) => void;
+  observationForm: ReactNode;
   history: Workspace["history"];
   monitored: boolean;
   onMonitor: () => void;
 }) {
-  const { minute, text } = note;
-  const [noteFailed, setNoteFailed] = useState(false);
   const notes = Array.isArray(saved?.observations) ? saved.observations : [];
   return (
     <article className="space-y-2 rounded border border-border p-3">
@@ -165,25 +156,8 @@ function PlayerEvalCard({
       {notes.map((item, index) => (
         <p key={`${item.at}-${index}`} className="text-sm">{item.minute}′ · {new Date(item.at).toLocaleTimeString("pt-BR")} · {item.text}</p>
       ))}
-      <fieldset disabled={recording} className="flex flex-wrap gap-2">
-        <Input type="number" min={0} max={150} value={minute} onChange={(event) => setNote({ minute: event.target.value, text })} placeholder="Minuto" className="h-11 w-24 text-foreground" />
-        <Input value={text} onChange={(event) => setNote({ minute, text: event.target.value })} placeholder="Anotação ao vivo" className="h-11 min-w-0 flex-1 text-foreground" />
-        <Button type="button" variant="outline" className="min-h-11" disabled={recording || !text.trim() || !minute || !Number.isInteger(Number(minute)) || Number(minute) < 0 || Number(minute) > 150} onClick={async () => {
-          onRecording(true);
-          setNoteFailed(false);
-          try {
-            await api.post(`/captacao/competitions/fixtures/${fixtureId}/observations`, {
-              athleteId: player.athlete.id, minute: Number(minute) || 0, text,
-            });
-            setNote({ minute: "", text: "" });
-            await onReload();
-          } catch {
-            setNoteFailed(true);
-          } finally {
-            onRecording(false);
-          }
-        }}>Registrar</Button>
-        {noteFailed && <p role="alert">Confira as anotações antes de tentar novamente.</p>}
+      {observationForm}
+      <fieldset className="flex flex-wrap gap-2">
         <Button type="button" variant="ghost" className="min-h-11" onClick={() => onChange({ observation: `${draft.observation}\n${notes.map((item) => `${item.minute} min: ${item.text}`).join("\n")}`.trim() })}>Consolidar notas</Button>
         <Button type="button" variant="outline" disabled={monitored} className="min-h-11" onClick={onMonitor}>{monitored ? "Em monitoramento" : "Monitorar"}</Button>
       </fieldset>
@@ -240,6 +214,8 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   const [knownPlayer, setKnownPlayer] = useState("");
   const [savingBatch, setSavingBatch] = useState(false);
   const [notesInFlight, setNotesInFlight] = useState<Record<string, boolean>>({});
+  const sending = useRef(new Set<string>());
+  const [noteErrors, setNoteErrors] = useState<Record<string, string>>({});
   const loadVersion = useRef(0);
   const [data, setData] = useState<Workspace | null>(null);
   const [side, setSide] = useState<"home" | "away">("home");
@@ -268,7 +244,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       scope.current = key;
       try {
         const raw = sessionStorage.getItem(key);
-        if (raw && res.data.myStatus !== "completed") setRecovery(JSON.parse(raw));
+        if (raw) setRecovery(JSON.parse(raw));
       } catch { setError("Recuperação local indisponível."); }
     }
     setData(res.data);
@@ -369,8 +345,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   const coverage = side === "home" ? data?.coverage.home : data?.coverage.away;
   const dirtyCount = Object.values(drafts).filter((draft) => draft.dirty).length;
   const completed = data?.myStatus === "completed";
-  const unsent = Object.values(notes).filter(n => n.text.trim()).length;
-  const locked = finishing || !!recovery || unsent > 0 || !data?.myStatus || completed || savingBatch || Object.values(notesInFlight).some(Boolean) || adding || monitoring || dirtyCount > 0 || saveState === "error";
+  const unsent = Object.values(notes).filter(pendingNote).length;
+  const recording = Object.values(notesInFlight).some(Boolean);
+  const locked = finishing || !!recovery || unsent > 0 || !data?.myStatus || completed || savingBatch || recording || adding || monitoring || dirtyCount > 0 || saveState === "error";
   useEffect(() => {
     if (!data || tab === "Eventos" || tab === "Súmula" || savingBatch || dirtyCount || finishing ||
         adding || monitoring || recovery || error || data.status === "finished") return;
@@ -398,6 +375,60 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   if (!data) return <Cup360PageShell>{error ? <Button onClick={refresh}>{error} Tentar novamente</Button> : <p role="status">Abrindo partida…</p>}</Cup360PageShell>;
   const team = data.roster.filter(p => p.clubId === clubId);
   const active = team.find(p => p.athlete.id === selected);
+  // As duas entradas editam o mesmo rascunho. A resposta pertence ao atleta e ao texto enviados.
+  const observationForm = (quick: boolean) => {
+    if (!active) return null;
+    const athleteId = active.athlete.id;
+    const { viewerId, competition: { tenantId } } = data;
+    const note = notes[athleteId] ?? { minute: "", text: "" };
+    const minute = Number(note.minute);
+    const disabled = completed || finishing || !!recovery || !!notesInFlight[athleteId];
+    const valid = !!note.text.trim() && !!note.minute && Number.isInteger(minute) && minute >= 0 && minute <= 150;
+    const edit = (next: Note) => {
+      setNotes(current => ({ ...current, [athleteId]: next }));
+      setNoteErrors(current => ({ ...current, [athleteId]: "" }));
+    };
+    return (
+      <form key={athleteId} onSubmit={async event => {
+        event.preventDefault();
+        if (!valid || disabled || sending.current.has(athleteId)) return;
+        sending.current.add(athleteId);
+        setNotesInFlight(current => ({ ...current, [athleteId]: true }));
+        setNoteErrors(current => ({ ...current, [athleteId]: "" }));
+        try {
+          const { data: saved } = await api.post<{ fixtureId: string; athleteId: string; evaluatorUserId: string }>(
+            `/captacao/competitions/fixtures/${fixtureId}/observations`,
+            { tenantId, viewerId, athleteId, minute, text: note.text.trim() },
+          );
+          if (saved?.fixtureId !== fixtureId || saved.athleteId !== athleteId || saved.evaluatorUserId !== viewerId) {
+            throw new Error("Confirmação divergente.");
+          }
+          setNotes(current => {
+            if (current[athleteId] !== note) return current;
+            const next = { ...current };
+            delete next[athleteId];
+            return next;
+          });
+          await load().catch(() => setError("Anotação registrada. Atualize a partida para consultá-la."));
+        } catch {
+          setNoteErrors(current => ({ ...current, [athleteId]: "Confira as anotações antes de tentar novamente." }));
+        } finally {
+          sending.current.delete(athleteId);
+          setNotesInFlight(current => ({ ...current, [athleteId]: false }));
+        }
+      }}>
+        {quick && <p className="mb-2 text-xs">Observação rápida · {active.shirtNumber ?? "—"} · {active.athlete.name}</p>}
+        <fieldset disabled={disabled} className="flex min-w-0 flex-wrap gap-2">
+          <Input type="number" min={0} max={150} value={note.minute} onChange={e => edit({ ...note, minute: e.target.value })}
+            aria-label="Minuto oficial do jogo" placeholder="Minuto" className="h-11 w-24 text-foreground" />
+          <Input value={note.text} onChange={e => edit({ ...note, text: e.target.value })}
+            placeholder={quick ? "Anotação sem sair do vídeo" : "Anotação ao vivo"} className="h-11 min-w-0 flex-1 text-foreground" />
+          <Button type="submit" variant={quick ? "default" : "outline"} className="min-h-11" disabled={!valid || disabled}>Registrar</Button>
+        </fieldset>
+        {noteErrors[athleteId] && <p role="alert">{noteErrors[athleteId]}</p>}
+      </form>
+    );
+  };
   const labels = { home: data.homeLabel ?? "Mandante", away: data.awayLabel ?? "Visitante" };
   const pick = (id: string) => {
     setSelected(id);
@@ -445,7 +476,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
                 <span className="min-w-0 flex-1 break-words">{p.athlete.name}
                   <small className="block text-muted-foreground">{p.athlete.position} · {p.provisional ? "Provisório" : "Oficial"}</small>
                 </span>
-                {draft?.dirty || notes[id]?.text.trim() ? "Pendente" : draft?.score ?? (draft?.participation ? "✓" : "Avaliar")}
+                {draft?.dirty || pendingNote(notes[id]) ? "Pendente" : draft?.score ?? (draft?.participation ? "✓" : "Avaliar")}
               </button>;
             })}
           </div>;
@@ -456,19 +487,6 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
 
   const matchHref = `/dashboard/futebol/captacao/competicoes/jogos/${fixtureId}`;
   const assistirHref = `${matchHref}?view=assistir&tab=avaliar`;
-  const broadcastGame = {
-    id: data.id,
-    status: data.status,
-    dateLabel: data.dateLabel,
-    timeLabel: data.timeLabel,
-    kickoffAt: data.kickoffAt ?? null,
-    broadcaster: data.broadcaster,
-    transmissionUrl: data.transmissionUrl,
-    correction: data.correction ?? null,
-    liveExternalFeed: data.liveExternalFeed,
-    canCoordinate: data.canCoordinate,
-    sourceUrl: data.sourceUrl,
-  };
 
   return (
     <Cup360PageShell actions={
@@ -482,22 +500,18 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       <div className={assistir ? (videoExpanded ? "space-y-4" : "space-y-4 lg:grid lg:grid-cols-[minmax(260px,2fr)_minmax(0,3fr)] lg:items-start lg:gap-4") : ""}>
         {assistir ? (
           <MatchBroadcastPanel
-            game={broadcastGame}
+            game={data}
             expanded={videoExpanded}
             onToggleExpand={() => setVideoExpanded((v) => !v)}
             onTransmissionSaved={refresh}
-            quickObservation={active && selected ? {
-              athleteId: selected,
-              label: `${active.shirtNumber ?? "—"} · ${active.athlete.name}`,
-              onPosted: load,
-            } : null}
+            quickObservation={observationForm(true)}
           />
         ) : null}
         <div className={assistir ? "min-w-0" : ""}>
       {error && <div role="alert">{error} <Button variant="outline" onClick={refresh}>Atualizar</Button></div>}
       <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        {completed ? "Avaliação concluída" : savingBatch ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar." : dirtyCount ? "Alterações pendentes" : saveState === "saved" ? "Salvo" : "Sem alterações pendentes"}
-        {unsent > 0 && data.roster.filter(p => notes[p.athlete.id]?.text.trim()).map(p =>
+        {completed ? "Avaliação concluída" : savingBatch || recording ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar." : dirtyCount || unsent || recovery ? "Alterações pendentes" : saveState === "saved" ? "Salvo" : "Sem alterações pendentes"}
+        {unsent > 0 && data.roster.filter(p => pendingNote(notes[p.athlete.id])).map(p =>
           <button key={p.id} className="min-h-11 underline" onClick={() => {
             changeSide(p.clubId === data.homeClubId ? "home" : "away");
             pick(p.athlete.id);
@@ -509,7 +523,12 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       </div>
       {recovery && <div className="space-y-2 rounded-xl border border-border p-4">
         <p>Há rascunhos nesta aba. Recuperar reaplica as alterações locais à sua avaliação atual.</p>
-        <Button onClick={() => {
+        <Button disabled={completed} onClick={() => {
+          const ids = new Set(data.roster.map(p => p.athlete.id));
+          if ([...Object.keys(recovery.drafts), ...Object.keys(recovery.notes)].some(id => !ids.has(id))) {
+            setError("A escalação mudou. Os rascunhos foram mantidos. Confira os atletas antes de recuperar.");
+            return;
+          }
           for (const { athlete: { id } } of data.roster) {
             if (recovery.drafts[id]) update(id, recovery.drafts[id]);
             if (recovery.notes[id]) setNotes(current => ({ ...current, [id]: recovery.notes[id] }));
@@ -520,8 +539,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         <Button variant="outline" onClick={() => setRecovery(null)}>Descartar rascunhos locais</Button>
       </div>}
       {tab === "Resumo" && <PageSection title="Cobertura da partida">
-        <p className="text-sm">{data.round && "Rodada " + data.round + " · "}{data.venue} {data.city} · {data.broadcaster ?? "Emissora não informada"}
-          {!data.transmissionUrl && " · Sem link individual verificado"}</p>
+        <p className="text-sm">{data.round && "Rodada " + data.round + " · "}{data.venue} {data.city} · {broadcastLabel(data)}</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {(["home", "away"] as const).map(key => (
             <button key={key} className="space-y-2 rounded-xl border border-border bg-muted/20 p-4 text-left hover:bg-muted" onClick={() => { changeSide(key); setTab("Avaliar"); }}>
@@ -558,14 +576,11 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
                 <strong className="text-sm">{labels[side]}</strong>
                 <Button className="min-h-11 md:hidden" variant="outline" onClick={() => document.getElementById("buscar-atleta")?.focus()}>Trocar atleta</Button>
               </div>
-              <PlayerEvalCard key={active.id} player={active} draft={drafts[selected] ?? EMPTY} fixtureId={fixtureId}
+              <PlayerEvalCard key={active.id} player={active} draft={drafts[selected] ?? EMPTY}
                 saved={data.myEvaluations.find(row => row.athleteId === selected)}
                 history={data.history.filter(row => row.athleteId === selected)}
                 onChange={patch => update(selected, patch)}
-                onReload={load} recording={!!notesInFlight[selected]}
-                onRecording={busy => setNotesInFlight(current => ({ ...current, [selected]: busy }))}
-                note={notes[selected] ?? { minute: "", text: "" }}
-                setNote={note => setNotes(current => ({ ...current, [selected]: note }))}
+                observationForm={observationForm(false)}
                 monitored={data.monitored.includes(selected)}
                 onMonitor={() => {
                   if (monitoring) return;
@@ -642,7 +657,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
             <AlertDialogFooter>
               <AlertDialogCancel>Voltar</AlertDialogCancel>
               <AlertDialogAction disabled={locked} onClick={() => {
-                if (locked) return;
+                if (locked || sending.current.size) return;
                 setFinishing(true);
                 void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "complete" })
                   .then(() => { setData(current => current && { ...current, myStatus: "completed" }); return load(); })

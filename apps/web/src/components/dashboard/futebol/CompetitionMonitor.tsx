@@ -1,5 +1,7 @@
 "use client";
 
+import { broadcastLabel } from "@/lib/match-transmission";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
@@ -19,6 +21,7 @@ type Assignment = {
     id: string;
     matchNumber?: string | null;
     broadcaster?: string;
+    broadcastStatus?: "linked" | "unavailable" | "missing";
     transmissionUrl?: string | null;
     city?: string;
     round?: number;
@@ -105,7 +108,7 @@ export function AssignedMatches({ inboxTenant, tenantId }: { inboxTenant?: strin
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium">{item.fixture.competition.name}</p>
               <p>{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} × {item.fixture.awayLabel ?? item.fixture.awayClub?.name ?? "A definir"}</p>
-              <p>{item.fixture.round && "Rodada " + item.fixture.round + " · "}{item.fixture.city} {item.fixture.broadcaster}</p>
+              <p>{item.fixture.round && "Rodada " + item.fixture.round + " · "}{item.fixture.city} · {broadcastLabel(item.fixture)}</p>
               <Link className="underline" href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
               <p className="text-muted-foreground">
                 {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}

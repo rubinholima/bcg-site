@@ -1,61 +1,63 @@
+import { createHash } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import { metadataObject } from '../captacao/competition-metadata';
 import { copinhaMetadata } from './fpf/copinha-2027';
+import { validateTransmissionUrl } from './transmission-url';
 
-export type BroadcastOverride = {
-  transmissionUrl: string | null;
+export type BroadcastEdit = {
+  transmissionUrl?: string;
   broadcaster?: string;
-  updatedAt?: string;
-  updatedBy?: string;
+  broadcastVersion?: string;
 };
 
-export function validateTransmissionUrl(link: string): string {
-  const trimmed = link.trim();
-  if (!trimmed) return '';
-  const url = new URL(trimmed);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) {
-    throw new Error('Informe um link HTTPS individual verificado.');
-  }
-  const youtube =
-    (/^(www\.)?youtube\.com$/.test(url.hostname) &&
-      ((url.pathname === '/watch' && !!url.searchParams.get('v')) || url.pathname.startsWith('/live/') || url.pathname.startsWith('/embed/'))) ||
-    (url.hostname === 'youtu.be' && url.pathname.length > 1);
-  const other =
-    (/^(www\.)?(playplus\.com|r7\.com|record\.r7\.com)$/.test(url.hostname) && url.pathname.length > 1);
-  if (!youtube && !other) throw new Error('Fonte não autorizada para embed ou link oficial.');
-  return trimmed;
+const channels = new Map([
+  ['youtube paulistão', 'https://www.youtube.com/@paulistao'],
+  ['paulistão', 'https://www.youtube.com/@paulistao'],
+  ['cazétv · youtube', 'https://www.youtube.com/@CazeTV'],
+  ['cazétv', 'https://www.youtube.com/@CazeTV'],
+]);
+
+function playback(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try { return validateTransmissionUrl(value); } catch { return null; }
 }
 
-export function resolveFixtureBroadcast(provenance: unknown, sourceKey: string) {
+export function resolveFixtureBroadcast(provenance: Prisma.JsonValue, sourceKey: string) {
   const copinha = copinhaMetadata(provenance, sourceKey);
-  const overrides = (provenance as { broadcastLinks?: Record<string, BroadcastOverride> } | null)?.broadcastLinks?.[sourceKey];
-  if (!copinha && !overrides) {
-    return { broadcaster: undefined as string | undefined, transmissionUrl: null as string | null, correction: null as string | null, round: undefined as number | undefined, city: undefined as string | undefined };
-  }
+  const links = metadataObject(metadataObject(provenance).broadcastLinks);
+  const override = metadataObject(links[sourceKey]);
+  const broadcaster = typeof override.broadcaster === 'string' && override.broadcaster.trim()
+    ? override.broadcaster.trim() : copinha?.broadcaster;
+  // Remoção explícita não deve restaurar o mesmo link indisponível da tabela.
+  const removed = override.transmissionUrl === null && override.unavailable === true;
+  const transmissionUrl = removed ? null : playback(override.transmissionUrl) ?? playback(copinha?.transmissionUrl);
+  const unavailable = removed || (!transmissionUrl && !!(override.transmissionUrl || copinha?.transmissionUrl));
+  const officialChannelUrl = channels.get(broadcaster?.trim().toLowerCase() ?? '') ?? null;
+  const broadcastVersion = createHash('sha256').update(JSON.stringify([
+    sourceKey, override, copinha?.transmissionUrl, copinha?.broadcaster,
+  ])).digest('hex');
   return {
-    round: copinha?.round,
-    city: copinha?.city,
-    correction: copinha?.correction ?? null,
-    broadcaster: overrides?.broadcaster ?? copinha?.broadcaster,
-    transmissionUrl: overrides?.transmissionUrl ?? copinha?.transmissionUrl ?? null,
+    round: copinha?.round, city: copinha?.city, correction: copinha?.correction ?? null,
+    broadcaster, transmissionUrl, officialChannelUrl, broadcastVersion,
+    broadcastStatus: transmissionUrl ? 'linked' : unavailable ? 'unavailable' : 'missing',
   };
 }
 
 export function mergeBroadcastOverride(
-  provenance: unknown,
-  sourceKey: string,
-  input: { transmissionUrl?: string; broadcaster?: string },
-  actorId: string,
-): { provenance: Record<string, unknown>; broadcast: ReturnType<typeof resolveFixtureBroadcast> } {
-  const base = (provenance && typeof provenance === 'object' ? { ...(provenance as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  const links = { ...((base.broadcastLinks as Record<string, BroadcastOverride>) ?? {}) };
-  const current = resolveFixtureBroadcast(provenance, sourceKey);
-  const transmissionUrl =
-    input.transmissionUrl === undefined
-      ? current.transmissionUrl
-      : input.transmissionUrl.trim()
-        ? validateTransmissionUrl(input.transmissionUrl)
-        : null;
-  const broadcaster = input.broadcaster?.trim() || current.broadcaster;
-  links[sourceKey] = { transmissionUrl, broadcaster, updatedAt: new Date().toISOString(), updatedBy: actorId };
-  base.broadcastLinks = links;
-  return { provenance: base, broadcast: resolveFixtureBroadcast(base, sourceKey) };
+  provenance: Prisma.JsonValue, sourceKey: string, input: BroadcastEdit, actorId: string,
+) {
+  const base = metadataObject(provenance);
+  const links = metadataObject(base.broadcastLinks);
+  const current = metadataObject(links[sourceKey]);
+  const entry = {
+    ...current,
+    ...(input.transmissionUrl !== undefined ? {
+      transmissionUrl: input.transmissionUrl.trim() ? validateTransmissionUrl(input.transmissionUrl) : null,
+      unavailable: !input.transmissionUrl.trim(),
+    } : {}),
+    ...(input.broadcaster?.trim() ? { broadcaster: input.broadcaster.trim() } : {}),
+    updatedAt: new Date().toISOString(), updatedBy: actorId,
+  };
+  const merged = { ...base, broadcastLinks: { ...links, [sourceKey]: entry } };
+  return { provenance: merged, broadcast: resolveFixtureBroadcast(merged, sourceKey) };
 }

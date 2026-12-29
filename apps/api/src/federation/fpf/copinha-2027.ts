@@ -1,3 +1,4 @@
+import { validateTransmissionUrl } from '../transmission-url';
 import { createHash } from 'node:crypto';
 import { clubSourceKey } from './fpf-group.parser';
 import { PDF_SHA256, PDF_TABLE } from './copinha-2027-source';
@@ -64,15 +65,7 @@ function validatedCorrection(input: ScheduleCorrection): ScheduleCorrection {
   const source = new URL(input.source);
   check(source.protocol === 'https:' && !source.username && !source.password && !source.port &&
     /^(www\.)?futebolpaulista\.com\.br$/.test(source.hostname) && source.pathname !== '/', 'Fonte FPF inválida.');
-  const link = input.transmissionUrl.trim();
-  if (link) {
-    const url = new URL(link);
-    check(url.protocol === 'https:' && !url.username && !url.password && !url.port && (
-      (/^(www\.)?youtube\.com$/.test(url.hostname) && ((url.pathname === '/watch' && !!url.searchParams.get('v')) || url.pathname.startsWith('/live/'))) ||
-      (url.hostname === 'youtu.be' && url.pathname.length > 1) ||
-      (/^(www\.)?(playplus\.com|r7\.com|record\.r7\.com)$/.test(url.hostname) && url.pathname.length > 1)
-    ), 'Informe a transmissão individual verificada.');
-  }
+  const link = input.transmissionUrl.trim() ? validateTransmissionUrl(input.transmissionUrl) : '';
   check([input.city, input.venue, input.broadcaster].every((v) => v.trim().length && v.length < 200) &&
     /^2027-01-\d{2}$/.test(input.date), 'Dados da correção incompletos.');
   return { number: input.number, date: input.date, time: input.time, venue: input.venue.trim(), city: input.city.trim(),

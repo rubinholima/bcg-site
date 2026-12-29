@@ -1,73 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { Expand, ExternalLink, PictureInPicture2, Radio, Shrink } from "lucide-react";
 import { api } from "@/lib/api";
-import { classifyMatchTransmission, youtubeEmbedSrc, type TransmissionView } from "@/lib/match-transmission";
+import { classifyMatchTransmission, youtubeEmbedSrc, type BroadcastInfo } from "@/lib/match-transmission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { cn } from "@/lib/utils";
 
-type GameBroadcast = {
+type GameBroadcast = BroadcastInfo & {
   id: string;
   status: string;
-  dateLabel: string | null;
-  timeLabel: string | null;
-  kickoffAt?: string | null;
-  broadcaster?: string;
-  transmissionUrl: string | null;
-  correction?: string | null;
-  liveExternalFeed: boolean;
+  broadcastVersion: string;
   canCoordinate?: boolean;
-  sourceUrl?: string | null;
 };
-
-type QuickNoteProps = {
-  fixtureId: string;
-  athleteId: string;
-  athleteLabel: string;
-  disabled?: boolean;
-  onPosted: () => Promise<void>;
-};
-
-function MatchQuickObservation({ fixtureId, athleteId, athleteLabel, disabled, onPosted }: QuickNoteProps) {
-  const [minute, setMinute] = useState("");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  return (
-    <form
-      className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2 sm:flex-row sm:items-end"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (disabled || busy || !text.trim()) return;
-        const m = Number(minute);
-        if (!Number.isInteger(m) || m < 0 || m > 150) return;
-        setBusy(true);
-        setFailed(false);
-        try {
-          await api.post(`/captacao/competitions/fixtures/${fixtureId}/observations`, { athleteId, minute: m, text: text.trim() });
-          setText("");
-          await onPosted();
-        } catch {
-          setFailed(true);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <p className="w-full text-xs text-muted-foreground sm:w-auto sm:flex-1">
-        Observação rápida · {athleteLabel} · <span className="text-foreground">minuto do jogo</span> (não é o tempo do vídeo)
-      </p>
-      <Input type="number" min={0} max={150} value={minute} onChange={(e) => setMinute(e.target.value)} placeholder="Min." className="h-11 w-20 text-foreground" aria-label="Minuto oficial do jogo" />
-      <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Anotação sem sair do vídeo" className="h-11 min-w-0 flex-1 text-foreground" />
-      <Button type="submit" className="min-h-11 shrink-0" disabled={disabled || busy || !text.trim()}>Registrar</Button>
-      {failed ? <p className="text-xs text-amber-200 sm:basis-full">Falha ao registrar. Tente de novo.</p> : null}
-    </form>
-  );
-}
 
 export function MatchBroadcastPanel({
   game,
@@ -79,31 +26,18 @@ export function MatchBroadcastPanel({
   game: GameBroadcast;
   expanded?: boolean;
   onToggleExpand?: () => void;
-  quickObservation?: { athleteId: string; label: string; onPosted: () => Promise<void> } | null;
+  quickObservation?: ReactNode;
   onTransmissionSaved?: () => void;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [editUrl, setEditUrl] = useState(game.transmissionUrl ?? "");
-  const [editBroadcaster, setEditBroadcaster] = useState(game.broadcaster ?? "");
+  const [edit, setEdit] = useState<{ url: string; broadcaster: string; version: string } | null>(null);
+  const fields = edit ?? { url: game.transmissionUrl ?? "", broadcaster: game.broadcaster ?? "", version: game.broadcastVersion };
+  const stale = fields.version !== game.broadcastVersion;
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ open: false, title: "", message: "" });
 
-  const view: TransmissionView = useMemo(
-    () =>
-      classifyMatchTransmission({
-        transmissionUrl: game.transmissionUrl,
-        broadcaster: game.broadcaster,
-        correction: game.correction ?? null,
-        status: game.status,
-        kickoffAt: game.kickoffAt ?? null,
-        dateLabel: game.dateLabel,
-        timeLabel: game.timeLabel,
-        liveExternalFeed: game.liveExternalFeed,
-      }),
-    [game],
-  );
-
+  const view = classifyMatchTransmission(game);
   const embedSrc = view.embedYoutubeId ? youtubeEmbedSrc(view.embedYoutubeId) : null;
   const playerKey = `${game.id}:${view.embedYoutubeId ?? "none"}`;
 
@@ -127,10 +61,6 @@ export function MatchBroadcastPanel({
     }
   }, []);
 
-  useEffect(() => {
-    setEditUrl(game.transmissionUrl ?? "");
-    setEditBroadcaster(game.broadcaster ?? "");
-  }, [game.transmissionUrl, game.broadcaster]);
 
   return (
     <section className={cn("space-y-2", expanded ? "lg:col-span-1" : "")}>
@@ -164,24 +94,19 @@ export function MatchBroadcastPanel({
           <div className="flex size-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
             <p>{view.label}</p>
             {game.broadcaster ? <p className="text-foreground">{game.broadcaster}</p> : null}
-            {view.officialChannelUrl ? (
+            {view.officialChannelUrl && !view.externalUrl ? (
               <Button type="button" variant="secondary" className="min-h-11" asChild>
-                <a href={view.officialChannelUrl} target="_blank" rel="noreferrer noreferrer">
+                <a href={view.officialChannelUrl} target="_blank" rel="noreferrer">
                   <ExternalLink className="mr-2 size-4" /> Abrir canal oficial
                 </a>
               </Button>
             ) : null}
             {view.externalUrl && !embedSrc ? (
               <Button type="button" className="min-h-11" asChild>
-                <a href={view.externalUrl} target="_blank" rel="noreferrer noreferrer">
+                <a href={view.externalUrl} target="_blank" rel="noreferrer">
                   Assistir fora do CUP360
                 </a>
               </Button>
-            ) : null}
-            {game.sourceUrl ? (
-              <Link className="text-xs underline" href={game.sourceUrl} target="_blank" rel="noreferrer">
-                Fonte da partida
-              </Link>
             ) : null}
           </div>
         )}
@@ -200,10 +125,10 @@ export function MatchBroadcastPanel({
             </Button>
           </>
         ) : null}
-        {view.externalUrl ? (
+        {view.externalUrl && embedSrc ? (
           <Button type="button" variant="outline" size="sm" className="min-h-11" asChild>
-            <a href={view.externalUrl} target="_blank" rel="noreferrer noreferrer">
-              <ExternalLink className="mr-1 size-4" /> Link oficial
+            <a href={view.externalUrl} target="_blank" rel="noreferrer">
+              <ExternalLink className="mr-1 size-4" /> Assistir fora do CUP360
             </a>
           </Button>
         ) : null}
@@ -214,37 +139,36 @@ export function MatchBroadcastPanel({
         ) : null}
       </div>
 
-      {quickObservation ? (
-        <MatchQuickObservation
-          fixtureId={game.id}
-          athleteId={quickObservation.athleteId}
-          athleteLabel={quickObservation.label}
-          onPosted={quickObservation.onPosted}
-        />
-      ) : null}
+      {quickObservation}
 
       {game.canCoordinate ? (
         <details className="rounded-lg border border-border p-3 text-sm">
           <summary className="min-h-11 cursor-pointer font-medium">Link individual da transmissão</summary>
           <div className="mt-2 space-y-2">
-            <Input value={editBroadcaster} onChange={(e) => setEditBroadcaster(e.target.value)} placeholder="Emissora (texto)" className="h-11 text-foreground" />
-            <Input type="url" value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" className="h-11 text-foreground" />
+            <Input value={fields.broadcaster} disabled={saving} onChange={(e) => setEdit({ ...fields, broadcaster: e.target.value })} placeholder="Emissora (texto)" className="h-11 text-foreground" />
+            <Input type="url" value={fields.url} disabled={saving} onChange={(e) => setEdit({ ...fields, url: e.target.value })} placeholder="https://www.youtube.com/watch?v=…" className="h-11 text-foreground" />
+            {stale && <p role="alert">A transmissão mudou. <Button type="button" variant="outline" onClick={() => setEdit(null)}>Usar dados atualizados</Button></p>}
             <Button
               type="button"
               className="min-h-11"
-              disabled={saving}
+              disabled={saving || stale || !edit}
               onClick={() => {
                 setSaving(true);
                 void api
                   .post(`/captacao/competitions/fixtures/${game.id}/transmission`, {
-                    broadcaster: editBroadcaster || undefined,
-                    transmissionUrl: editUrl,
+                    broadcastVersion: fields.version,
+                    broadcaster: fields.broadcaster.trim() || undefined,
+                    transmissionUrl: fields.url.trim() === (game.transmissionUrl ?? "") ? undefined : fields.url.trim(),
                   })
                   .then(() => {
+                    setEdit(null);
                     setFeedback({ open: true, title: "Transmissão", message: "Link registrado para este jogo." });
                     onTransmissionSaved?.();
                   })
-                  .catch((reason: Error) => setFeedback({ open: true, title: "Não foi possível salvar", message: reason.message }))
+                  .catch((reason: Error) => {
+                    setFeedback({ open: true, title: "Não foi possível salvar", message: reason.message });
+                    onTransmissionSaved?.();
+                  })
                   .finally(() => setSaving(false));
               }}
             >

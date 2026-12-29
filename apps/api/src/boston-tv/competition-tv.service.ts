@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { createHash, createHmac } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CompetitionRankingService } from '../captacao/competition-ranking.service';
-import { copinhaMetadata } from '../federation/fpf/copinha-2027';
+import { resolveFixtureBroadcast } from '../federation/fixture-broadcast';
 import type { Coverage } from '../captacao/match-coverage';
 
 export const CENTER = 'competition_center';
@@ -142,6 +142,7 @@ export class CompetitionTvService {
     return {
       ...header, name: competition.name, season: competition.season, groups: competition.groups, today,
       fixtures: competition.fixtures.filter(f => mode !== 'today' || f.dateLabel === today).map(f => {
+        const broadcast = resolveFixtureBroadcast(competition.provenance, f.sourceKey);
         const home = f.homeClub?.competitionId === competitionId ? f.homeClub : null;
         const away = f.awayClub?.competitionId === competitionId ? f.awayClub : null;
         const live = f.homeScore == null && f.awayScore == null ? f.manualLive as Coverage | null : null;
@@ -152,7 +153,7 @@ export class CompetitionTvService {
           homeCrest: home?.crestUrl, awayCrest: away?.crestUrl,
           status: f.status, homeScore: f.homeScore, awayScore: f.awayScore,
           manual: live ? { home: live.home, away: live.away, stage: live.stage } : null,
-          broadcaster: copinhaMetadata(competition.provenance, f.sourceKey)?.broadcaster,
+          broadcaster: broadcast.broadcaster, broadcastStatus: broadcast.broadcastStatus,
         };
       }),
     };

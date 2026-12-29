@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 
-export type CalendarMatch = {
+export type CalendarMatch = import("@/lib/match-transmission").BroadcastInfo & {
   homeClub?: { crestUrl?: string | null } | null;
   awayClub?: { crestUrl?: string | null } | null;
   manualLive?: { home: number | null; away: number | null; stage: string } | null;
@@ -19,7 +19,7 @@ export type CalendarMatch = {
   homeClubId?: string | null; awayClubId?: string | null;
   homeLabel?: string | null; awayLabel?: string | null;
   homeScore?: number | null; awayScore?: number | null;
-  broadcaster?: string; transmissionUrl?: string | null; correction?: string | null;
+  correction?: string | null;
   assignments: Array<{ userId: string; status: string; user?: { name: string | null } }>;
 };
 type Correction = {

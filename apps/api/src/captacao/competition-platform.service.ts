@@ -1,4 +1,5 @@
-import { Prisma } from '@prisma/client';
+import { competitionVersion, metadataConflict, metadataJson, metadataObject } from './competition-metadata';
+import { Prisma, type ExternalCompetition } from '@prisma/client';
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
@@ -44,6 +45,16 @@ export class CompetitionPlatformService {
     return [...grouped.values()];
   }
 
+  // Não usar upsert aqui: uma criação concorrente não pode receber um histórico calculado sem a linha.
+  private activate(existing: ExternalCompetition | null, data: {
+    create: Prisma.ExternalCompetitionUncheckedCreateInput;
+    update: Prisma.ExternalCompetitionUncheckedUpdateInput;
+  }) {
+    return existing
+      ? this.prisma.externalCompetition.update({ where: competitionVersion(existing), data: data.update }).catch(metadataConflict)
+      : this.prisma.externalCompetition.create({ data: data.create }).catch(metadataConflict);
+  }
+
   async enableInternal(body: { tenantId: string; competition: string; season: number; category?: string | null; scope?: string | null; coordinatorUserId?: string | null }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     this.guard(coordinator);
     this.tenants.assertCanAccessTenant(allowed, body.tenantId);
@@ -58,8 +69,7 @@ export class CompetitionPlatformService {
     const categories = [...new Set(reports.map((report) => report.category).filter(Boolean))];
     const category = categories.length > 1 ? (existing?.category ?? null) : (body.category?.trim() || existing?.category || categories[0] || null);
     const history = decision.changed ? { at: new Date().toISOString(), actorId, previous: existing?.coordinatorUserId ?? null, next: decision.next } : null;
-    const competition = await this.prisma.externalCompetition.upsert({
-      where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } },
+    const competition = await this.activate(existing, {
       create: {
         tenantId: body.tenantId,
         federation: 'fmf',
@@ -71,14 +81,14 @@ export class CompetitionPlatformService {
         monitoringScope: body.scope ?? 'both',
         coordinatorUserId: decision.next,
         methodologyNote: 'Monitoramento ligado a jogos já importados da FMF. Notas operacionais não são copiadas.',
-        provenance: withCoordinatorHistory({}, history) as Prisma.InputJsonValue,
+        provenance: metadataJson(withCoordinatorHistory({}, history)),
         syncEnabled: false,
       },
       update: {
         origin: 'internal',
         ...(category ? { category } : {}),
         monitoringScope: body.scope ?? 'both',
-        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: withCoordinatorHistory(existing?.provenance, history) as Prisma.InputJsonValue } : {}),
+        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: metadataJson(withCoordinatorHistory(metadataObject(existing?.provenance), history)) } : {}),
       },
     });
     let linked = 0;
@@ -119,8 +129,7 @@ export class CompetitionPlatformService {
     const decision = decideCoordinator({ provided, value: body.coordinatorUserId, existing: existing?.coordinatorUserId ?? null, operatorId: actorId });
     if (provided && decision.next) await this.assertEligibleCoordinator(decision.next, body.tenantId, allowed);
     const history = decision.changed ? { at: new Date().toISOString(), actorId, previous: existing?.coordinatorUserId ?? null, next: decision.next } : null;
-    const competition = await this.prisma.externalCompetition.upsert({
-      where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } },
+    const competition = await this.activate(existing, {
       create: {
         tenantId: body.tenantId,
         federation: 'manual',
@@ -133,13 +142,13 @@ export class CompetitionPlatformService {
         category: body.category ?? null,
         monitoringScope: 'both',
         coordinatorUserId: decision.next,
-        provenance: withCoordinatorHistory({ manual: true, verifiedByFederation: false }, history) as Prisma.InputJsonValue,
+        provenance: metadataJson(withCoordinatorHistory({ manual: true, verifiedByFederation: false }, history)),
         syncEnabled: false,
       },
       update: {
         name: body.name,
         category: body.category ?? undefined,
-        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: withCoordinatorHistory(existing?.provenance, history) as Prisma.InputJsonValue } : {}),
+        ...(decision.changed ? { coordinatorUserId: decision.next, provenance: metadataJson(withCoordinatorHistory(metadataObject(existing?.provenance), history)) } : {}),
       },
     });
     for (const team of body.teams ?? []) {
@@ -498,12 +507,12 @@ export class CompetitionPlatformService {
     if (!decision.changed) return { competitionId, coordinatorUserId: decision.next, changed: false };
     const history = { at: new Date().toISOString(), actorId, previous: competition.coordinatorUserId, next: decision.next };
     await this.prisma.externalCompetition.update({
-      where: { id: competition.id },
+      where: competitionVersion(competition),
       data: {
         coordinatorUserId: decision.next,
-        provenance: withCoordinatorHistory(competition.provenance, history) as Prisma.InputJsonValue,
+        provenance: metadataJson(withCoordinatorHistory(metadataObject(competition.provenance), history)),
       },
-    });
+    }).catch(metadataConflict);
     return { competitionId, coordinatorUserId: decision.next, changed: true };
   }
 

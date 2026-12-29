@@ -1,5 +1,7 @@
 "use client";
 
+import { broadcastLabel } from "@/lib/match-transmission";
+
 import { ClubCrest } from "./ClubCrest";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -76,7 +78,7 @@ export function CompetitionMatchCard({
           </p>
           <p className="text-xs text-muted-foreground">
             {[match.venue, match.city].filter(Boolean).join(" · ") || "Local não publicado"}
-            {match.broadcaster ? ` · ${match.broadcaster}` : ""}
+            · {broadcastLabel(match)}
           </p>
           <p className="text-xs text-foreground/80">
             {coverageLabel}
