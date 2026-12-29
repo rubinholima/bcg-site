@@ -8,13 +8,16 @@ import { NativeSelect } from "@/components/ui/native-select";
 
 type Props = {
   fixtureId: string;
+  version: number;
+  currentHome?: number | null;
+  currentAway?: number | null;
   clubId: string;
   reportUrl: string | null;
   roster: Array<{ clubId: string; role: string; shirtNumber: number | null; athlete: { id: string; name: string } }>;
   reload: () => Promise<void>;
 };
 
-export function FpfReportReview({ fixtureId, clubId, reportUrl, roster, reload }: Props) {
+export function FpfReportReview({ fixtureId, clubId, reportUrl, roster, reload, version, currentHome, currentAway }: Props) {
   const [url, setUrl] = useState(reportUrl ?? "");
   const [home, setHome] = useState("");
   const [away, setAway] = useState("");
@@ -26,13 +29,22 @@ export function FpfReportReview({ fixtureId, clubId, reportUrl, roster, reload }
   const [message, setMessage] = useState("");
 
   async function confirm(kind: "score" | "player") {
+    const slot = roster.find(p => p.athlete.id === player);
+    const differences = [
+      reportUrl && reportUrl !== url.trim() && "O endereço da súmula mudou.",
+      kind === "score" && currentHome != null && (currentHome !== Number(home) || currentAway !== Number(away)) &&
+        `Placar atual ${currentHome} × ${currentAway}. Súmula ${home} × ${away}.`,
+      kind === "player" && slot && (slot.shirtNumber !== Number(shirt) || slot.role !== role) &&
+        "A camisa ou a participação diverge da escalação.",
+    ].filter(Boolean);
+    if (differences.length && !window.confirm(differences.join("\n") + "\nConfirmar os dados da súmula?")) return;
     setBusy(true);
     try {
       const fields = kind === "score" ? { homeScore: Number(home), awayScore: Number(away) } : {
         player: { athleteId: player, clubId, registrationId: registration.trim(), shirtNumber: Number(shirt), role },
       };
       await api.post(`/captacao/competitions/fixtures/${fixtureId}/fpf-review`, {
-        ...fields, reportUrl: url.trim(), confirm: true,
+        ...fields, reportUrl: url.trim(), confirm: true, reviewedVersion: version, resolveConflict: differences.length > 0,
       });
       setMessage("Conferência registrada.");
       setPlayer("");

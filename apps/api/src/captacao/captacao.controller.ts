@@ -556,6 +556,8 @@ export class CaptacaoController {
     observation?: string | null;
     recommendation?: string | null;
     technicalNotes?: string | null;
+    strengths?: string | null;
+    improvements?: string | null;
     videoRef?: string | null;
     matchMinute?: number | null;
     participation?: string | null;
@@ -573,6 +575,34 @@ export class CaptacaoController {
     return this.competitions.workspace(fixtureId, userId, allowed, coordinator);
   }
 
+  @Post('competitions/:id/clubs/:clubId/crest')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
+  async updateCrest(@Param('id') id: string, @Param('clubId') club: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string } | undefined, @Body('authorized') authorized: string,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.registerCrest(id, club, file, authorized, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/live')
+  async updateLive(@Param('fixtureId') id: string, @Body() body: import('./match-coverage').LiveUpdate,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.updateLive(id, body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/monitor')
+  async monitorFromMatch(@Param('fixtureId') id: string, @Body('athleteId') athleteId: string,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.monitoring.fromMatch(id, athleteId, userId, allowed, coordinator);
+  }
+
   @Post('competitions/fixtures/:fixtureId/fpf-review')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
@@ -588,7 +618,6 @@ export class CaptacaoController {
   async addRoster(@Param('fixtureId') fixtureId: string, @Body() body: {
     athleteId?: string;
     clubId: string;
-    sourceAthleteId: string;
     name: string;
     shirtNumber?: number | null;
     role: 'starter' | 'substitute';

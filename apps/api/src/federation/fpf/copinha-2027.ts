@@ -31,8 +31,17 @@ type Existing = { sourceKey: string; phase: string } & { [K in keyof ScheduleFie
 type Info = { round: number; city: string; broadcaster: string; transmissionUrl: string | null; correction: string | null };
 type Match = { sourceKey: string; fields: ScheduleFields; info: Info };
 
+// Canal verificado Paulistão. Chave da tabela 33717, edição, rodada e emissora
+// conferidas em 29/12/2026. Uma retificação revisada tem precedência.
+const broadcasts = new Map([
+  ['fpf:2027:jogo:28', 'https://www.youtube.com/watch?v=dYWGJ3obqtM'],
+  ['fpf:2027:jogo:37', 'https://www.youtube.com/watch?v=s46QfKzaFRE'],
+]);
+
 export function copinhaMetadata(provenance: unknown, key: string): Info | undefined {
-  return (provenance as { copinha?: { matches?: Record<string, Info> } } | null)?.copinha?.matches?.[key];
+  const stored = (provenance as { copinha?: { matches?: Record<string, Info> } } | null)?.copinha?.matches?.[key];
+  if (!stored || stored.transmissionUrl || stored.correction || stored.broadcaster !== channels.get('P') || stored.round !== 1) return stored;
+  return { ...stored, transmissionUrl: broadcasts.get(key) ?? null };
 }
 
 function check(condition: unknown, message: string): asserts condition {
@@ -142,7 +151,8 @@ export function planCopinha(input: {
         fields: { matchNumber: number, groupId: group.id, kickoffAt, dateLabel, timeLabel, venue: location, homeClubId, awayClubId,
           homeLabel: home, awayLabel: away, sourceUrl: TABLE_URL },
         info: { round, city: revision?.city ?? city, broadcaster: revision?.broadcaster ?? broadcaster,
-          transmissionUrl: revision?.transmissionUrl || null, correction: source },
+          transmissionUrl: revision ? revision.transmissionUrl || null :
+            code === 'P' && !source ? broadcasts.get('fpf:2027:jogo:' + number) ?? null : null, correction: source },
       });
     }
     check(pairs.size === 6 && appearances.size === 12, 'Confrontos ou rodadas inconsistentes no grupo ' + index);

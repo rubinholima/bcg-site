@@ -1,5 +1,6 @@
 "use client";
 
+import { ClubCrest } from "./ClubCrest";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,8 @@ const STATUS_LABEL: Record<string, string> = {
   finished: "Encerrado",
   pending_teams: "Equipes a definir",
 };
+
+export const LIVE: Record<string, string> = { first: "1º tempo", interval: "Intervalo", second: "2º tempo", finished: "Encerrado" };
 
 type Props = {
   match: CalendarMatch;
@@ -30,10 +33,11 @@ export function CompetitionMatchCard({
   onToggleSelect,
   canAssign,
 }: Props) {
+  const manual = match.homeScore == null ? match.manualLive : null;
   const score =
     match.homeScore != null && match.awayScore != null
       ? `${match.homeScore} × ${match.awayScore}`
-      : null;
+      : manual && manual.home != null ? `${manual.home} × ${manual.away}` : null;
 
   return (
     <article
@@ -58,16 +62,17 @@ export function CompetitionMatchCard({
             {groupName ? ` · ${groupName}` : match.phase ? ` · ${match.phase}` : null}
             {match.round ? ` · Rodada ${match.round}` : null}
           </p>
-          <p className="text-base font-semibold leading-snug text-foreground">
+          <p className="flex flex-wrap items-center gap-1 text-base font-semibold leading-snug text-foreground">
+            <ClubCrest url={match.homeClub?.crestUrl} />
             {match.homeLabel ?? "A definir"}
             <span className="mx-2 text-muted-foreground font-normal">×</span>
-            {match.awayLabel ?? "A definir"}
+            <ClubCrest url={match.awayClub?.crestUrl} /> {match.awayLabel ?? "A definir"}
           </p>
           <p className="text-sm text-muted-foreground">
             {match.dateLabel ?? "Data a definir"} {match.timeLabel ?? ""}
             {score ? ` · ${score}` : ""}
             {" · "}
-            {STATUS_LABEL[match.status] ?? match.status}
+            {manual ? "Manual · " + (LIVE[manual.stage] ?? "Atualizado") : STATUS_LABEL[match.status] ?? match.status}
           </p>
           <p className="text-xs text-muted-foreground">
             {[match.venue, match.city].filter(Boolean).join(" · ") || "Local não publicado"}
@@ -91,7 +96,7 @@ export function CompetitionMatchCard({
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Abrir partida</Link>
         </Button>
         <Button type="button" size="sm" className="min-h-9" asChild>
-          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Avaliar</Link>
+          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}?tab=avaliar`}>Avaliar</Link>
         </Button>
         {match.correction ? (
           <Button type="button" size="sm" variant="ghost" className="min-h-9" asChild>

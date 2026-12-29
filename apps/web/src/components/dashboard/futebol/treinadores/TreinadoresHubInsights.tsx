@@ -34,6 +34,7 @@ import type { CartoesSuspensaoReportDto } from "@/lib/futebol-relatorios.types";
 import type { CoachContextResponse } from "@/lib/treinadores-types";
 import { HubStatCard } from "@/components/dashboard/hub/HubStatCard";
 import { TREINADORES_BASE } from "./treinadores-nav";
+import { AssignedMatches } from "../CompetitionMonitor";
 import { TryoutOperationalInbox } from "@/components/dashboard/futebol/TryoutOperationalInbox";
 
 type DisciplinePlayer = {
@@ -259,6 +260,7 @@ export function TreinadoresHubInsights({
   if (contextLoading || disciplineLoading) {
     return (
       <div className="space-y-6">
+        <AssignedMatches inboxTenant={tenantId} />
         <TryoutOperationalInbox mode="coach" />
         <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-dashed border-border">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -270,6 +272,7 @@ export function TreinadoresHubInsights({
   if (!context) {
     return (
       <div className="space-y-6">
+        <AssignedMatches inboxTenant={tenantId} />
         <TryoutOperationalInbox mode="coach" />
         <Card className="border-border/60">
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
@@ -282,6 +285,7 @@ export function TreinadoresHubInsights({
 
   return (
     <div className="space-y-6">
+      <AssignedMatches inboxTenant={tenantId} />
       <TryoutOperationalInbox mode="coach" />
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <HubStatCard

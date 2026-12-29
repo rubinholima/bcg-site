@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AssignedMatches, MonitoringActivation } from "../CompetitionMonitor";
 import Link from "next/link";
 import { Loader2, Star, Trophy } from "lucide-react";
 import { api } from "@/lib/api";
@@ -65,8 +66,11 @@ export function CompetitionHub() {
     setFavorites(readCompetitionFavorites());
   }, []);
 
+  const currentTenant = useRef("");
+  const request = useRef(0);
   const load = useCallback(async () => {
-    if (!tenantId) return;
+    if (!tenantId || tenantId !== currentTenant.current) return;
+    const version = ++request.current;
     setLoading(true);
     setError("");
     try {
@@ -74,13 +78,15 @@ export function CompetitionHub() {
         api.get<CompetitionRow[]>(`/captacao/competitions?tenantId=${tenantId}`),
         api.get<{ readiness?: Readiness[] }>(`/captacao/competitions/intelligence?tenantId=${tenantId}`).catch(() => ({ data: { readiness: [] } })),
       ]);
+      if (version !== request.current) return;
       setRows(list ?? []);
       setReadiness(intel.data?.readiness ?? []);
     } catch {
+      if (version !== request.current) return;
       setError("Não foi possível carregar as competições.");
       setRows([]);
     } finally {
-      setLoading(false);
+      if (version === request.current) setLoading(false);
     }
   }, [tenantId]);
 
@@ -88,13 +94,16 @@ export function CompetitionHub() {
     void api.get<Array<{ id: string; name: string }>>("/tenants?clubsOnly=1").then((res) => {
       const list = res.data ?? [];
       setTenants(list);
-      if (list[0]) setTenantId(list[0].id);
+      const selected = new URLSearchParams(window.location.search).get("tenantId");
+      if (list[0]) setTenantId(list.find(t => t.id === selected)?.id ?? list[0].id);
     }).catch(() => setTenants([]));
   }, []);
 
   useEffect(() => {
+    currentTenant.current = tenantId;
     void load();
-  }, [load]);
+    return () => { request.current++; currentTenant.current = ""; };
+  }, [load, tenantId]);
 
   const readinessById = useMemo(() => new Map(readiness.map((r) => [r.id, r])), [readiness]);
 
@@ -131,7 +140,7 @@ export function CompetitionHub() {
     <Cup360PageShell
       actions={
         <>
-          <NativeSelect aria-label="Clube" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+          <NativeSelect aria-label="Clube" disabled={syncing} value={tenantId} onChange={(e) => { setRows([]); setReadiness([]); setTenantId(e.target.value); }}>
             {tenants.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>
             ))}
@@ -148,6 +157,8 @@ export function CompetitionHub() {
         </>
       }
     >
+      <AssignedMatches key={tenantId} tenantId={tenantId} />
+      {tenantId && <MonitoringActivation key={tenantId} tenantId={tenantId} refresh={load} />}
       <PageSection title="Centro de competições e eventos">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <Input
@@ -170,7 +181,7 @@ export function CompetitionHub() {
         ) : null}
       </PageSection>
 
-      {!loading && visible.length === 0 ? (
+      {!loading && !error && visible.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nenhuma competição neste filtro.</p>
       ) : null}
 

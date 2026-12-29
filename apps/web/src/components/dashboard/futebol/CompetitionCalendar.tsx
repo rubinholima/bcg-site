@@ -10,6 +10,9 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 
 export type CalendarMatch = {
+  homeClub?: { crestUrl?: string | null } | null;
+  awayClub?: { crestUrl?: string | null } | null;
+  manualLive?: { home: number | null; away: number | null; stage: string } | null;
   id: string; phase: string; status: string; matchNumber?: string | null;
   groupId?: string | null; round?: number; city?: string; venue?: string | null;
   dateLabel?: string | null; timeLabel?: string | null; kickoffAt?: string | null;

@@ -9622,6 +9622,8 @@ model ExternalCompetitionClub {
   name          String
   state         String?
   roster        ExternalCompetitionRosterEntry[]
+  crestUrl      String?
+  crestVerifiedBy String?
   homeFixtures  ExternalCompetitionFixture[] @relation("ExternalFixtureHome")
   awayFixtures  ExternalCompetitionFixture[] @relation("ExternalFixtureAway")
 
@@ -9651,6 +9653,8 @@ model ExternalCompetitionFixture {
   awayScore     Int?
   status        String   @default("scheduled")
   sourceUrl     String?
+  manualLive    Json?
+  liveVersion   Int      @default(0)
   fmfMatchReportId String? @unique
   roster        ExternalCompetitionRosterEntry[]
   assignments   ExternalMatchAssignment[]
@@ -9735,6 +9739,8 @@ model ExternalMatchEvaluation {
   position     String?
   observation  String?  @db.Text
   recommendation String?
+  strengths    String? @db.Text
+  improvements String? @db.Text
   technicalNotes String? @db.Text
   videoRef     String?
   matchMinute  Int?

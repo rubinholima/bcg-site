@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { NativeSelect } from "@/components/ui/native-select";
+import { CrestRegistration, type Club } from "./ClubCrest";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Trophy } from "lucide-react";
@@ -35,7 +37,9 @@ type Detail = {
   lastSyncError?: string | null;
   fixtureListAvailable: boolean;
   features?: { officialTableSync?: boolean };
-  groups: Array<{ id: string; name: string; city: string | null; clubs: Array<{ id: string; name: string; state: string | null }> }>;
+  coordinatorUserId?: string | null;
+  clubs: Club[];
+  groups: Array<{ id: string; name: string; city: string | null; clubs: Club[] }>;
   fixtures: CalendarMatch[];
 };
 
@@ -84,6 +88,8 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [reopen, setReopen] = useState<{ fixtureId: string; userId: string; name: string } | null>(null);
+  const [coordinator, setCoordinator] = useState("");
+  const [notice, setNotice] = useState("");
   const [planDate, setPlanDate] = useState("");
   const [plan, setPlan] = useState<Array<{ id: string; competition: string; home: string | null; away: string | null; time: string | null; venue: string | null; evaluators: number; unassigned: boolean }>>([]);
 
@@ -100,6 +106,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
     ])
       .then(([d, s, c]) => {
         if (cancelled) return;
+        setCoordinator(d.data.coordinatorUserId ?? "");
         setDetail(d.data);
         setSummary(s.data ?? []);
         setCoaches(c.data?.coaches ?? []);
@@ -134,12 +141,12 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
             <Trophy className="h-7 w-7" aria-hidden />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold tracking-tight md:text-2xl">{detail.name}</h1>
+            <h2 className="text-xl font-bold tracking-tight md:text-2xl">{detail.name}</h2>
             <p className="text-sm text-muted-foreground">
               Temporada {detail.season} · {detail.startsOn?.slice(0, 10)} — {detail.endsOn?.slice(0, 10)}
             </p>
             <p className="text-xs text-muted-foreground">
-              {detail.groups.length} grupos · {detail.groups.reduce((n, g) => n + g.clubs.length, 0)} clubes · {detail.fixtures.length} jogos
+              {detail.groups.length} grupos · {detail.clubs.length} clubes · {detail.fixtures.length} jogos
             </p>
             {detail.sourceUrl ? (
               <a className="text-xs text-primary underline" href={detail.sourceUrl} target="_blank" rel="noreferrer">
@@ -207,6 +214,17 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
 
       {tab === "overview" ? (
         <PageSection title="Painel executivo">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <NativeSelect className="max-w-sm" aria-label="Coordenador responsável" value={coordinator} onChange={e => setCoordinator(e.target.value)}>
+              <option value="">Sem coordenador</option>
+              {coaches.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </NativeSelect>
+            <Button variant="outline" onClick={() => void api.patch(`/captacao/competitions/${detail.id}/coordinator`, { coordinatorUserId: coordinator || null })
+              .then(() => { setNotice("Coordenador atualizado."); refresh(); }).catch(() => setNotice("Falha ao atualizar. Confira o responsável e tente novamente."))}>Salvar coordenador</Button>
+            <Button variant="outline" onClick={() => void api.post(`/captacao/competitions/${detail.id}/fixtures/knockout`, { label: "Fase eliminatória" })
+              .then(() => { setNotice("Vaga reservada."); refresh(); }).catch(() => setNotice("Falha ao reservar a vaga. Tente novamente."))}>Reservar mata-mata</Button>
+            {notice && <p role="status">{notice}</p>}
+          </div>
           <CompetitionOverviewPanel
             competitionId={competitionId}
             tenantId={tenantId}
@@ -242,12 +260,13 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
       {tab === "clubes" ? (
         <PageSection title="Clubes por grupo">
           <div className="grid gap-3 md:grid-cols-2">
-            {detail.groups.map((group) => (
+            {[...detail.groups, { id: "none", name: "Sem grupo", city: null, clubs: detail.clubs.filter(c => !c.groupId) }]
+              .filter(g => g.clubs.length).map((group) => (
               <div key={group.id} className="rounded-lg border border-border/60 p-3">
                 <p className="font-medium">{group.name}{group.city ? ` · ${group.city}` : ""}</p>
                 <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
                   {group.clubs.map((club) => (
-                    <li key={club.id}>{club.name}{club.state ? ` (${club.state})` : ""}</li>
+                    <CrestRegistration key={club.id} club={club} competitionId={detail.id} refresh={refresh} />
                   ))}
                 </ul>
               </div>

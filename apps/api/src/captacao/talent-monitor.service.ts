@@ -72,6 +72,31 @@ export class TalentMonitorService {
     };
   }
 
+  async fromMatch(fixtureId: string, athleteId: string, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    const match = await this.competitions.workspace(fixtureId, actorId, allowed, coordinator);
+    if (match.myStatus === 'completed' || !match.roster.some(slot =>
+      slot.athleteId === athleteId && slot.athlete.tenantId === match.competition.tenantId)) {
+      throw new BadRequestException('Atleta indisponível para monitoramento neste jogo.');
+    }
+    if (coordinator) {
+      await this.start(athleteId, actorId, allowed, coordinator);
+    } else {
+      // O avaliador pode iniciar o acompanhamento, mas não reabrir ou assumir a coordenação.
+      const tenantId = match.competition.tenantId;
+      const existing = await this.prisma.talentMonitor.findUnique({ where: { tenantId_athleteId: { tenantId, athleteId } } });
+      if (existing) throw new BadRequestException('Monitoramento já registrado. Consulte a coordenação.');
+      const competition = await this.prisma.externalCompetition.findUniqueOrThrow({ where: { id: match.competition.id } });
+      const { prospectId } = await this.competitions.promote(athleteId, [tenantId]);
+      await this.prisma.talentMonitor.create({
+        data: {
+          tenantId, athleteId, prospectId, coordinatorUserId: competition.coordinatorUserId, evaluatorUserId: actorId,
+          history: [{ at: new Date().toISOString(), actorId, fixtureId, action: 'create' }],
+        },
+      });
+    }
+    return { active: true };
+  }
+
   async start(athleteId: string, actorId: string, allowed: string[] | null, coordinator: boolean) {
     this.guard(coordinator);
     const athlete = await this.athlete(athleteId, allowed);
@@ -218,7 +243,8 @@ export class TalentMonitorService {
           deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
           status: 'pending',
           history,
-          notice: deliverScoutingNotice({ recipientUserId: body.userId, kind: 'second-evaluation', subjectId: body.fixtureId, alreadySent: [], inApp: true, email: false, transport: 'mock' }) as Prisma.InputJsonValue,
+          notice: { ...deliverScoutingNotice({ recipientUserId: body.userId, kind: 'second-evaluation', subjectId: body.fixtureId, alreadySent: [], inApp: true, email: false, transport: 'mock' }),
+            href: '/dashboard/futebol/captacao/competicoes/jogos/' + body.fixtureId },
         },
       });
     await this.prisma.talentMonitor.update({
