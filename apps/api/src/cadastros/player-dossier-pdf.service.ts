@@ -21,7 +21,11 @@ export class PlayerDossierPdfService implements OnModuleDestroy {
     try {
       browser = await this.getBrowser();
       page = await browser.newPage({ viewport: { width: 1200, height: 1600 } });
-      await page.setContent(html, { waitUntil: 'networkidle', timeout: 60_000 });
+      await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      await page
+        .evaluate(() => (window as Window & { __dossierLogoReady?: Promise<void> }).__dossierLogoReady)
+        .catch(() => undefined);
+      await page.waitForLoadState('networkidle').catch(() => undefined);
       const pdf = await page.pdf({
         preferCSSPageSize: true,
         printBackground: true,

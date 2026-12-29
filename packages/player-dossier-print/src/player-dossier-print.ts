@@ -1,7 +1,7 @@
 import { reportTrend, reportRadar } from "./report-charts";
 import { formatDateDayMonYear } from "./format-date";
 import { getCategoryLabel, getPositionLabel } from "./print-label-maps";
-import { reportLogoUrlForPrint, resolveLogoUrlForPrint } from "./print-media";
+import { institutionalFallbackLogoUrl, reportLogoUrlForPrint, resolveLogoUrlForPrint } from "./print-media";
 import { PLAYER_DOSSIER_OPTIONAL_LABELS } from "./print-labels";
 import type {
   DossierAnalysisMaterialBlock,
@@ -17,7 +17,7 @@ import {
   REPORT_PRINT_BREAK_CSS,
   wrapPrintRootDocument,
 } from "./report-print-layout";
-import { ReportPage, ReportSection, ReportHeader, printReportDocument, type ReportPrintConfig } from "./report-print-engine";
+import { ReportPage, ReportSection, ReportHeader, type ReportPrintConfig } from "./report-print-engine";
 
 const BCG = {
   red: "#C8102E",
@@ -68,13 +68,33 @@ function clubDisplayName(d: PlayerDossierDto): string {
   return d.club?.name?.trim() || "Boston City FC";
 }
 
-function clubLogo(d: PlayerDossierDto): string {
+function institutionalLogoSources(d: PlayerDossierDto): { primary: string; fallback: string; name: string } {
+  const name = clubDisplayName(d);
+  const fallback = institutionalFallbackLogoUrl();
   const tenantLogo = d.club?.logoUrl?.trim();
   if (tenantLogo) {
-    const resolved = resolveLogoUrlForPrint(reportLogoUrlForPrint(tenantLogo, false));
-    if (resolved) return resolved;
+    const primary = resolveLogoUrlForPrint(reportLogoUrlForPrint(tenantLogo, false));
+    if (primary && primary !== fallback) return { primary, fallback, name };
+    if (primary) return { primary, fallback: "", name };
   }
-  return resolveLogoUrlForPrint("/bcg-logo.png");
+  return { primary: fallback, fallback: "", name };
+}
+
+function institutionalLogoMarkup(d: PlayerDossierDto, imgClass: string, textClass = ""): string {
+  const { primary, fallback, name } = institutionalLogoSources(d);
+  if (!primary) {
+    return `<span class="inst-logo-text-fallback is-visible ${textClass}">${escapeHtml(name)}</span>`;
+  }
+  const fb = fallback ? ` data-fallback-src="${escapeHtml(fallback)}"` : "";
+  const cls = imgClass ? ` class="${imgClass}"` : "";
+  return `<span class="inst-logo-slot"><img${cls} src="${escapeHtml(primary)}" alt="" data-institutional-logo="1"${fb} /><span class="inst-logo-text-fallback ${textClass}" data-logo-text-fallback>${escapeHtml(name)}</span></span>`;
+}
+
+const DOSSIER_LOGO_RUNTIME = `(function(){function settle(img){return new Promise(function(resolve){var fb=img.getAttribute("data-fallback-src")||"",tried=img.getAttribute("data-fallback-tried")==="1";function showText(){img.style.display="none";var label=img.parentElement&&img.parentElement.querySelector("[data-logo-text-fallback]");if(label)label.classList.add("is-visible");resolve();}function onFail(){if(!tried&&fb&&img.getAttribute("src")!==fb){img.setAttribute("data-fallback-tried","1");img.addEventListener("load",function(){resolve();},{once:true});img.addEventListener("error",showText,{once:true});img.setAttribute("src",fb);return;}showText();}if(img.complete){if(img.naturalWidth>0)return resolve();return onFail();}img.addEventListener("load",function(){resolve();},{once:true});img.addEventListener("error",onFail,{once:true});});}window.__dossierLogoReady=Promise.all(Array.from(document.querySelectorAll("img[data-institutional-logo]")).map(settle));})();`;
+
+function injectDossierLogoRuntime(html: string): string {
+  if (!html.includes("data-institutional-logo")) return html;
+  return html.replace("</body>", `<script>${DOSSIER_LOGO_RUNTIME}</script></body>`);
 }
 
 function isoFromUnknown(value: unknown): string | null {
@@ -132,6 +152,15 @@ function dossierStyles(): string {
     .cover-logo {
       width: 52px; height: 52px; object-fit: contain;
       background: #fff; border-radius: 8px; padding: 5px;
+    }
+    .inst-logo-slot { display: inline-flex; align-items: center; flex-shrink: 0; }
+    .inst-logo-text-fallback { display: none; font-weight: 700; line-height: 1.15; }
+    .inst-logo-text-fallback.is-visible { display: block; }
+    .cover-brand .inst-logo-text-fallback.is-visible {
+      color: #fff; font-size: 10px; max-width: 56px; text-align: left;
+    }
+    .report-hdr .inst-logo-text-fallback.is-visible {
+      color: ${BCG.blue}; font-size: 8.5px; max-width: 72px;
     }
     .cover-club-tag {
       font-size: 8px; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.75;
@@ -466,7 +495,6 @@ function renderKpiStrip(kpi: DossierKpiStrip): string {
 
 function renderCover(d: PlayerDossierDto): string {
   const c = d.cover;
-  const logo = clubLogo(d);
   const photo = c.photoUrl ? resolveLogoUrlForPrint(c.photoUrl) : "";
   const position = c.position ? getPositionLabel(c.position) : "Atleta";
   const category = c.category ? getCategoryLabel(c.category, "pt") : "";
@@ -491,7 +519,7 @@ function renderCover(d: PlayerDossierDto): string {
     <div class="cover-hero">
       <div class="cover-hero-top">
         <div class="cover-brand">
-          ${logo ? `<img class="cover-logo" src="${escapeHtml(logo)}" alt="" />` : ""}
+          ${institutionalLogoMarkup(d, "cover-logo")}
           <div>
             <div class="cover-club-tag">Departamento de Futebol · Apresentação externa</div>
             <h1 class="cover-club-name">${escapeHtml(clubDisplayName(d))}</h1>
@@ -1205,9 +1233,8 @@ function renderOptionalSections(d: PlayerDossierDto): string {
 }
 
 function reportHeader(d: PlayerDossierDto): string {
-  const logo = clubLogo(d);
   return `<div class="report-hdr">
-    ${logo ? `<img src="${escapeHtml(logo)}" alt="" />` : ""}
+    ${institutionalLogoMarkup(d, undefined, "report-hdr-logo-text")}
     <div>
       <div class="report-hdr-title">Dossiê do Atleta</div>
       <div class="report-hdr-sub">${escapeHtml(d.cover.name)} · ${escapeHtml(clubDisplayName(d))}</div>
@@ -1245,7 +1272,7 @@ export function buildPlayerDossierPrintHtml(
     page(renderOptionalSections(d)),
   ].join("");
 
-  return wrapPrintRootDocument({
+  return injectDossierLogoRuntime(wrapPrintRootDocument({
     title: `Dossiê - ${d.cover.name}`,
     config,
     styles: dossierStyles(),
@@ -1254,9 +1281,34 @@ export function buildPlayerDossierPrintHtml(
     metaHtml: "",
     bodyHtml,
     footerHtml: reportFooter(d),
-  });
+  }));
 }
 
 export function printPlayerDossierDocument(html: string): void {
-  printReportDocument(html);
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  frame.title = "Impressão do relatório";
+  frame.onload = async () => {
+    const win = frame.contentWindow as (Window & { __dossierLogoReady?: Promise<void> }) | null;
+    const doc = frame.contentDocument;
+    if (!win || !doc) { frame.remove(); return; }
+    if (win.__dossierLogoReady) await win.__dossierLogoReady.catch(() => undefined);
+    await doc.fonts.ready;
+    await Promise.all(Array.from(doc.images, (img) => img.decode().catch(() => undefined)));
+    const previousTitle = document.title;
+    const reportTitle = doc.title || "Relatório CUP360";
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (document.title === reportTitle) document.title = previousTitle;
+      frame.remove();
+    };
+    win.addEventListener("afterprint", cleanup, { once: true });
+    document.title = reportTitle;
+    try { win.focus(); win.print(); } catch (error) { cleanup(); throw error; }
+    window.setTimeout(cleanup, 300_000);
+  };
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
 }

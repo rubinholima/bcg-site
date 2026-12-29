@@ -106,3 +106,8 @@ export function resolveLogoUrlForPrint(
 
   return "";
 }
+
+/** Logo institucional padrão (mesma origem absoluta usada quando o clube não tem URL). */
+export function institutionalFallbackLogoUrl(origin = DEFAULT_ORIGIN): string {
+  return resolveLogoUrlForPrint(BCG_GROUP_LOGO_PATH, origin);
+}
