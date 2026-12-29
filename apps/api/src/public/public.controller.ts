@@ -639,17 +639,27 @@ export class PublicController {
   getBostonTvPlayer(
     @Param('token') token: string,
     @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Query('client') client?: string,
   ) {
+    res.setHeader('Cache-Control', 'private, no-store');
     const preferNativeNdi =
       client?.trim().toLowerCase() === 'native' ||
       this.bostonTvService.isBcgTvNativeClient(
         req.headers['user-agent'],
-        typeof req.headers['x-bcg-tv-client'] === 'string'
-          ? req.headers['x-bcg-tv-client']
-          : undefined,
+        typeof req.headers['x-bcgtv-client'] === 'string' ? req.headers['x-bcgtv-client']
+          : typeof req.headers['x-bcg-tv-client'] === 'string' ? req.headers['x-bcg-tv-client'] : undefined,
       );
-    return this.bostonTvService.getPublicPlayerPayload(token, { preferNativeNdi });
+    const nativeAndroid = client !== 'web' && req.headers['x-bcgtv-client'] === 'native' &&
+      req.headers['user-agent'] === 'BcgTvPlayer/1.6.1 (Android)';
+    return this.bostonTvService.getPublicPlayerPayload(token, { preferNativeNdi: client !== 'web' && preferNativeNdi, nativeAndroid });
+  }
+
+  @Post('boston-tv/play/:token/competition/:itemId')
+  competitionDisplay(@Param('token') token: string, @Param('itemId') itemId: string,
+    @Body('device') device: unknown, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    return this.bostonTvService.competitionDisplay(token, itemId, device);
   }
 
   @Post('boston-tv/play/:token/ping')

@@ -17,6 +17,7 @@ export function normalizePlaybackMode(mode: string | null | undefined): BostonTv
 
 export function baseContentDurationMs(item: PlaybackItem): number {
   switch (item.contentType) {
+    case "competition_center":
     case "image_url":
       return Math.max(5, item.durationSeconds ?? 10) * 1000;
     case "youtube_video":

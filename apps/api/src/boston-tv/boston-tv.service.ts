@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { CENTER, CompetitionTvService } from './competition-tv.service';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { isPlayableIptvStreamUrl, isPrivateNetworkStreamUrl, isVmixLiveLanPageUrl } from './m3u-parser';
@@ -31,7 +32,7 @@ import {
 } from './boston-tv-apk-playback.util';
 import { normalizeBostonTvDisplayOrientation } from './boston-tv-orientation.constants';
 
-const ITEM_TYPES = ['image_url', 'video_url', 'youtube_video', 'iptv_stream', 'vmix_stream', 'ndi_stream'] as const;
+const ITEM_TYPES = [CENTER, 'image_url', 'video_url', 'youtube_video', 'iptv_stream', 'vmix_stream', 'ndi_stream'] as const;
 
 function toHallSyncItem(it: {
   contentType: string;
@@ -97,7 +98,7 @@ function bostonTvScreenSortNum(name: string): number {
 
 @Injectable()
 export class BostonTvService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly center: CompetitionTvService) {}
 
   private newPlayerToken(): string {
     return randomBytes(24).toString('hex');
@@ -202,9 +203,16 @@ export class BostonTvService {
   /** Payload público do player na TV — sem auth. */
   async getPublicPlayerPayload(
     playerToken: string,
-    options?: { preferNativeNdi?: boolean },
+    options?: { preferNativeNdi?: boolean; nativeAndroid?: boolean },
   ) {
     const ctx = await this.buildPlayerContext(playerToken);
+    // NativePlayerActivity usa este discriminador para abrir PlayerActivity na
+    // mesma tela. Não lê a URL nem inicia vídeo. Somente o cliente OkHttp do
+    // APK recebe a transição. A WebView pede a programação real via client=web.
+    if (options?.nativeAndroid && ctx.items.some(i => i.contentType === CENTER) &&
+        !ctx.items.some(i => i.contentType === 'ndi_stream')) {
+      return { ...ctx.meta, items: [{ id: 'web-' + ctx.meta.screenId, contentType: 'youtube_video', url: '', durationSeconds: null, sortOrder: 0 }] };
+    }
     // App nativo (BCG TV) recebe ndi_stream cru → reproduz via NDI (baixa latência,
     // direto do output do vMix). Navegador recebe HLS/LiveLAN quando há URL de stream.
     const mappedItems = options?.preferNativeNdi
@@ -310,6 +318,7 @@ export class BostonTvService {
     playerToken: string,
     index: number,
   ): string {
+    if (item.contentType === CENTER) return '';
     if (item.contentType === 'image_url' || item.contentType === 'video_url') {
       return resolvePublicMediaUrl(item.url) || item.url;
     }
@@ -325,6 +334,18 @@ export class BostonTvService {
       return `/api/public/boston-tv/play/${encodeURIComponent(playerToken)}/stream?i=${index}`;
     }
     return item.url;
+  }
+
+  async competitionDisplay(token: string, itemId: string, device: unknown) {
+    const ctx = await this.buildPlayerContext(token);
+    const item = ctx.items.find(i => i.id === itemId && i.contentType === CENTER);
+    if (!item || !ctx.meta.playlistId) throw new NotFoundException('Item indisponível.');
+    const current = await this.prisma.bostonTvPlaylistItem.findFirst({
+      where: { id: item.id, playlistId: ctx.meta.playlistId, playlist: { tenantId: ctx.tenantId }, contentType: CENTER, url: item.url },
+      select: { id: true },
+    });
+    if (!current) throw new NotFoundException('Item indisponível.');
+    return this.center.display(ctx.tenantId, ctx.meta.screenId, token, itemId, item.url, device);
   }
 
   async resolveIptvStreamUpstream(playerToken: string, itemIndex: number): Promise<string> {
@@ -700,6 +721,7 @@ export class BostonTvService {
     tenantIds: string[] | null,
     tenantFilter: string | undefined,
   ) {
+    if (tenantFilter) this.assertTenant(tenantIds, tenantFilter);
     const where =
       tenantFilter && tenantFilter.length > 0
         ? { tenantId: tenantFilter }
@@ -717,6 +739,7 @@ export class BostonTvService {
     tenantIds: string[] | null,
     tenantFilter: string | undefined,
   ) {
+    if (tenantFilter) this.assertTenant(tenantIds, tenantFilter);
     const where =
       tenantFilter && tenantFilter.length > 0
         ? { tenantId: tenantFilter }
@@ -808,8 +831,9 @@ export class BostonTvService {
     },
     allowedTenantIds: string[] | null,
   ) {
-    await this.ensurePlaylistScope(playlistId, allowedTenantIds);
+    const playlist = await this.ensurePlaylistScope(playlistId, allowedTenantIds);
     this.validateItemType(dto.contentType.trim());
+    if (dto.contentType.trim() === CENTER) await this.center.validate(playlist.tenantId, dto.url.trim(), dto.durationSeconds);
     this.validateItemDuration(
       dto.contentType.trim(),
       dto.durationSeconds,
@@ -881,6 +905,10 @@ export class BostonTvService {
     this.validateItemDuration(nextType, nextDur);
 
     const nextUrl = dto.url !== undefined ? dto.url.trim() : item.url;
+    if (nextType === CENTER) {
+      const playlist = await this.ensurePlaylistScope(playlistId, allowedTenantIds);
+      await this.center.validate(playlist.tenantId, nextUrl, nextDur);
+    }
     if (NDI_ITEM_TYPES.has(nextType)) {
       if (!nextUrl) {
         throw new BadRequestException('Informe o nome da fonte NDI.');
@@ -905,6 +933,8 @@ export class BostonTvService {
     return this.prisma.bostonTvPlaylistItem.update({
       where: { id: itemId },
       data: {
+        ...(item.contentType === CENTER && (nextType !== CENTER || nextUrl !== item.url)
+          ? { competitionGrants: { deleteMany: {} } } : {}),
         ...(dto.contentType != null ? { contentType: nextType } : {}),
         ...(dto.url != null ? { url: dto.url.trim() } : {}),
         ...(dto.durationSeconds !== undefined ? { durationSeconds: dto.durationSeconds } : {}),
@@ -1141,7 +1171,7 @@ export class BostonTvService {
     await this.ensureScreenScope(id, allowedTenantIds);
     return this.prisma.bostonTvScreen.update({
       where: { id },
-      data: { playerToken: this.newPlayerToken() },
+      data: { playerToken: this.newPlayerToken(), competitionGrants: { deleteMany: {} } },
     });
   }
 
@@ -1436,6 +1466,7 @@ export class BostonTvService {
       playlistVersion: channel.playlistVersion,
       itemIndex,
       offsetMs: Number.isFinite(offsetMs) ? offsetMs : 0,
+      loopIndex: repeatPlaylist && Number.isFinite(loopDuration) && loopDuration > 0 ? Math.floor(elapsed / loopDuration) : 0,
       itemDurationMs: Number.isFinite(itemDuration) ? itemDuration : 0,
       loopDurationMs: Number.isFinite(loopDuration) ? loopDuration : 0,
     };

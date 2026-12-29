@@ -5843,11 +5843,12 @@ model BostonTvHallChannel {
 }
 
 model BostonTvPlaylistItem {
+  competitionGrants BostonTvCompetitionGrant[]
   id              String   @id @default(cuid())
   playlistId      String
   playlist        BostonTvPlaylist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
   sortOrder       Int      @default(0)
-  /** image_url | video_url | youtube_video | iptv_stream | vmix_stream */
+  /** image_url | video_url | youtube_video | iptv_stream | vmix_stream | ndi_stream | competition_center */
   contentType     String
   url             String   @db.Text
   /** Imagem/slide: obrigatório (segundos na tela). Vídeo: opcional. */
@@ -5921,7 +5922,21 @@ model BostonTvVmixChannel {
   @@index([tenantId])
 }
 
+model BostonTvCompetitionGrant {
+  itemId     String
+  screenId   String
+  item       BostonTvPlaylistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  screen     BostonTvScreen @relation(fields: [screenId], references: [id], onDelete: Cascade)
+  digest     String
+  approvedBy String
+  updatedAt  DateTime @updatedAt
+
+  @@id([itemId, screenId])
+  @@index([screenId])
+}
+
 model BostonTvScreen {
+  competitionGrants BostonTvCompetitionGrant[]
   id               String   @id @default(cuid())
   tenantId         String
   tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)

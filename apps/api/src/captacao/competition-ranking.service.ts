@@ -150,6 +150,7 @@ export class CompetitionRankingService {
           athleteId: slot.athleteId,
           name: slot.athlete.name,
           clubName: slot.club.name,
+          crestUrl: slot.club.competitionId === competition.id ? slot.club.crestUrl : null,
           position: slot.athlete.position,
           birthDate: slot.athlete.birthDate,
           fixtureId: fixture.id,
@@ -186,6 +187,9 @@ export class CompetitionRankingService {
           updatedAtMs: evaluation.updatedAt.getTime(),
           observation: evaluation.observation,
           technicalNotes: evaluation.technicalNotes,
+          strengths: evaluation.strengths,
+          improvements: evaluation.improvements,
+          recommendation: evaluation.recommendation,
           observations: notes(evaluation.observations),
           videoNote: publicVideoNote(evaluation.videoRef),
         });
@@ -249,6 +253,9 @@ export class CompetitionRankingService {
       toMs: input.to ? new Date(`${input.to}T23:59:59`).getTime() : null,
       minMatches: numberOrNull(input.minMatches),
       minEvaluations: numberOrNull(input.minEvaluations),
+      execBand: input.execBand || null,
+      athleteKind: input.athleteKind,
+      minCompetitions: numberOrNull(input.minCompetitions),
       band: (input.band as RankingQuery['band']) || null,
       customMin: numberOrNull(input.customMin),
       customMax: numberOrNull(input.customMax),
@@ -343,6 +350,8 @@ export class CompetitionRankingService {
       total: report.total,
       page: report.page,
       pageSize: report.pageSize,
+      reviews: report.dataset.filter(a => a.review).map(({ athleteId, name, displayAverage, highest, lowest }) =>
+        ({ athleteId, name, displayAverage, highest, lowest })),
       rows: (report.rows as Array<AthleteRanking & { positionRank: number; competitionAverages?: Array<{ name: string; season: string | null; category: string | null; displayAverage: string | null }> }>).map(({ matchRatings: _matches, competitionAverages, ...row }) => ({
         ...row,
         competitionAverages,
@@ -362,7 +371,8 @@ export class CompetitionRankingService {
       throw new ForbiddenException('Avaliação consolidada restrita à coordenação.');
     }
     this.tenants.assertCanAccessTenant(allowed, tenantId);
-    const ids = (input.competitions ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+    if (!tenantId) throw new BadRequestException('Informe a empresa.');
+    const ids = (input.competitions || input.competition || '').split(',').map((item) => item.trim()).filter(Boolean);
     const seasons = (input.seasons ?? input.season ?? '').split(',').map((item) => item.trim()).filter(Boolean);
     const competitions = await this.prisma.externalCompetition.findMany({
       where: {
@@ -379,8 +389,8 @@ export class CompetitionRankingService {
             homeClub: true,
             awayClub: true,
             assignments: { include: { user: { select: { id: true, name: true } } } },
-            roster: { include: { athlete: true, club: true } },
-            evaluations: { include: { evaluator: { select: { id: true, name: true } }, athlete: true } },
+            roster: { where: { athlete: { tenantId }, club: { competition: { tenantId } } }, include: { athlete: true, club: true } },
+            evaluations: { where: { athlete: { tenantId } }, include: { evaluator: { select: { id: true, name: true } }, athlete: true } },
           },
         },
       },
@@ -407,7 +417,7 @@ export class CompetitionRankingService {
       for (const fixture of competition.fixtures) {
         const home = fixture.homeClub?.name ?? fixture.homeLabel ?? 'A definir';
         const away = fixture.awayClub?.name ?? fixture.awayLabel ?? 'A definir';
-        const matchKey = fixture.fmfMatchReportId ? `fmf:${fixture.fmfMatchReportId}` : fixture.sourceKey;
+        const matchKey = fixture.fmfMatchReportId ? `fmf:${fixture.fmfMatchReportId}` : fixture.id;
         for (const slot of fixture.roster) {
           if (input.athleteKind === 'internal' && !slot.athlete.playerId) continue;
           if (input.athleteKind === 'external' && slot.athlete.playerId) continue;
@@ -415,6 +425,7 @@ export class CompetitionRankingService {
             athleteId: slot.athleteId,
             name: slot.athlete.name,
             clubName: slot.club.name,
+            crestUrl: slot.club.competitionId === competition.id ? slot.club.crestUrl : null,
             position: slot.athlete.position,
             birthDate: slot.athlete.birthDate,
             fixtureId: matchKey,
@@ -458,6 +469,9 @@ export class CompetitionRankingService {
             updatedAtMs: evaluation.updatedAt.getTime(),
             observation: evaluation.observation,
             technicalNotes: evaluation.technicalNotes,
+            strengths: evaluation.strengths,
+            improvements: evaluation.improvements,
+            recommendation: evaluation.recommendation,
             observations: notes(evaluation.observations),
             videoNote: publicVideoNote(evaluation.videoRef),
           });
@@ -520,17 +534,40 @@ export class CompetitionRankingService {
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : 'Filtro inválido.');
     }
-    const contextual = competitionContext(built.dataset, collapsed, input.mode === 'preliminary' ? 'preliminary' : 'finalized', numberOrNull(input.minCompetitions));
+    const selectedMarks = new Set(built.dataset.flatMap(a => a.matchRatings.flatMap(m =>
+      m.scores.map(score => [a.athleteId, m.fixtureId, score.evaluatorUserId].join(':')))));
+    const scoped = collapsed.filter(m => selectedMarks.has([m.athleteId, m.fixtureId, m.evaluatorUserId].join(':')));
+    const contextual = competitionContext(built.dataset, scoped, input.mode === 'preliminary' ? 'preliminary' : 'finalized', numberOrNull(input.minCompetitions));
     const paged = pageContext(contextual, numberOrNull(input.page) ?? 1, numberOrNull(input.pageSize) ?? 25);
     const monitors = await this.prisma.talentMonitor.findMany({
       where: { tenantId, athleteId: { in: paged.dataset.map((row) => row.athleteId) } },
-      select: { athleteId: true, stage: true, status: true },
+      select: {
+        athleteId: true, stage: true, status: true, interests: { select: { kind: true } },
+        tasks: { select: { status: true, deadlineAt: true } },
+      },
     });
     const monitoring = new Map(monitors.map((item) => [item.athleteId, item.status === 'archived' ? 'arquivado' : item.stage]));
     const photos = await this.prisma.externalCompetitionAthlete.findMany({
       where: { tenantId, id: { in: paged.rows.map((row) => row.athleteId) } },
       select: { id: true, player: { select: { photoUrl: true } } },
     });
+    const active = monitors.filter(m => m.status === 'active');
+    const keys = new Set(built.coverage.map(row => row.fixtureId));
+    const selected = new Set(paged.dataset.map(a => a.athleteId));
+    const second = new Set<string>();
+    const actualFixtureIds = new Map<string, string>();
+    const participating = new Set<string>();
+    for (const competition of competitions) {
+      for (const f of competition.fixtures) {
+        if (!keys.has(f.fmfMatchReportId ? 'fmf:' + f.fmfMatchReportId : f.id)) continue;
+        actualFixtureIds.set(f.fmfMatchReportId ? 'fmf:' + f.fmfMatchReportId : f.id, f.id);
+        participating.add(competition.id);
+        for (const a of f.assignments) {
+          if (a.targetAthleteId && selected.has(a.targetAthleteId) && a.status !== 'completed' &&
+              (!input.evaluatorId || a.userId === input.evaluatorId)) second.add(a.targetAthleteId);
+        }
+      }
+    }
     const photoByAthlete = new Map(photos.map((item) => [item.id, item.player?.photoUrl ?? null]));
     return {
       competition: {
@@ -551,9 +588,18 @@ export class CompetitionRankingService {
         photoUrl: photoByAthlete.get(row.athleteId) ?? null,
       })),
       dataset: paged.dataset,
-      metrics: { ...built.metrics, above7: paged.bands.above_7, from5to7: paged.bands.from_5_to_7, below5: paged.bands.below_5, unevaluated: paged.bands.unevaluated, athletesEvaluated: paged.dataset.filter((row) => row.average != null).length },
+      metrics: {
+        ...built.metrics, competitions: participating.size, matches: keys.size,
+        evaluatedMatches: new Set(scoped.map(mark => mark.fixtureId)).size,
+        monitored: active.length, pendingSecond: second.size,
+        recruitmentInterests: active.filter(m => m.interests.some(i => i.kind === 'captacao_bcg')).length,
+        representationInterests: active.filter(m => m.interests.some(i => i.kind === 'agenciamento')).length,
+        overdueTasks: active.flatMap(m => m.tasks).filter(t => t.status !== 'concluida' && t.deadlineAt && t.deadlineAt.getTime() < Date.now()).length,
+      },
       charts: built.charts,
-      coverage: built.coverage,
+      coverage: built.coverage.map(row => ({
+        ...row, fixtureId: actualFixtureIds.get(row.fixtureId) ?? row.fixtureId,
+      })),
       highlights: {
         position: this.top(paged.dataset, (row) => row.position ?? 'Posição não informada'),
         club: this.top(paged.dataset, (row) => row.clubName ?? 'Clube não informado'),

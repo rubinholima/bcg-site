@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Delete,
@@ -17,6 +18,8 @@ import { DashboardRolesGuard } from '../auth/roles.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule } from '../auth/require-module.decorator';
 import { TenantAccessService } from '../auth/tenant-access.service';
+import { ModulesService } from '../modules/modules.service';
+import { CompetitionTvService } from './competition-tv.service';
 import { BostonTvService } from './boston-tv.service';
 import { BostonTvIptvService } from './boston-tv-iptv.service';
 import { BostonTvVmixService } from './boston-tv-vmix.service';
@@ -35,6 +38,8 @@ import { UpsertBostonTvVmixChannelDto } from './dto/upsert-boston-tv-vmix-channe
 export class BostonTvController {
   constructor(
     private readonly bostonTv: BostonTvService,
+    private readonly center: CompetitionTvService,
+    private readonly modules: ModulesService,
     private readonly bostonTvIptv: BostonTvIptvService,
     private readonly bostonTvVmix: BostonTvVmixService,
     private readonly tenantAccess: TenantAccessService,
@@ -43,6 +48,30 @@ export class BostonTvController {
   private async allowedIds(req: Request & { user: CognitoJwtPayload }) {
     const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
     return this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
+  }
+
+  @Get('competitions')
+  async competitionOptions(@Req() req: Request & { user: CognitoJwtPayload }, @Query('tenantId') tenantId: string) {
+    return this.center.options(tenantId, await this.allowedIds(req));
+  }
+
+  private async grantScope(req: Request & { user: CognitoJwtPayload }) {
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? 'user';
+    if (role !== 'super_admin' && !(await this.modules.getSlugsForActor(req.user.sub, role)).includes('futebol_captacao')) {
+      throw new ForbiddenException('Autorização privada exige acesso à captação e ao BCG TV.');
+    }
+    return this.allowedIds(req);
+  }
+
+  @Get('competition-items/:itemId/devices')
+  async devices(@Req() req: Request & { user: CognitoJwtPayload }, @Param('itemId') itemId: string) {
+    return this.center.devices(itemId, await this.grantScope(req));
+  }
+
+  @Post('competition-items/:itemId/devices/:screenId')
+  async grant(@Req() req: Request & { user: CognitoJwtPayload }, @Param('itemId') itemId: string,
+    @Param('screenId') screenId: string, @Body('code') code: unknown) {
+    return this.center.authorize(itemId, screenId, code, req.user.sub, await this.grantScope(req));
   }
 
   @Get('playlists')

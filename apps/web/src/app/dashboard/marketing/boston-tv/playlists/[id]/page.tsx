@@ -36,6 +36,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
+import { CompetitionItem, CompetitionSettings, useTvCompetitions } from "@/components/boston-tv/CompetitionControls";
 import { useAuth } from "@/context/AuthContext";
 import {
   BostonTvEnabledChannelSelect,
@@ -100,6 +101,7 @@ function playbackPayload(mode: string, count: string, duration: string) {
 }
 
 const TYPE_LABEL: Record<string, string> = {
+  competition_center: "Central de Competições",
   image_url: "Imagem",
   video_url: "Vídeo (arquivo)",
   youtube_video: "YouTube (URL)",
@@ -109,6 +111,7 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 const TYPE_OPTIONS = [
+  { value: "competition_center", label: TYPE_LABEL.competition_center },
   { value: "image_url", label: TYPE_LABEL.image_url },
   { value: "video_url", label: TYPE_LABEL.video_url },
   { value: "youtube_video", label: TYPE_LABEL.youtube_video },
@@ -163,6 +166,7 @@ export default function EditBostonTvPlaylistPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
+  const competitionList = useTvCompetitions(playlist?.tenantId);
   const [ty, setTy] = useState<string>("image_url");
   const [urlIn, setUrlIn] = useState("");
   const [durIn, setDurIn] = useState("15");
@@ -301,7 +305,10 @@ export default function EditBostonTvPlaylistPage() {
     let url = urlIn.trim();
     let durationSeconds: number | undefined;
 
-    if (ty === "iptv_stream") {
+    if (ty === "competition_center") {
+      if (!url.split("|")[0]) return showFeedback("Selecione a competição.");
+      durationSeconds = Number(durIn);
+    } else if (ty === "iptv_stream") {
       if (!iptvChannelId) return;
       const { data: list } = await api.get<{ items: { id: string; streamUrl: string }[] }>(
         `/boston-tv/iptv/channels?tenantId=${encodeURIComponent(playlist.tenantId)}&enabledOnly=1&limit=200`,
@@ -421,7 +428,10 @@ export default function EditBostonTvPlaylistPage() {
       let url = editUrlIn.trim();
       let durationSeconds: number | null | undefined;
 
-      if (editTy === "iptv_stream") {
+      if (editTy === "competition_center") {
+        if (!url.split("|")[0]) return showFeedback("Selecione a competição.");
+        durationSeconds = Number(editDurIn);
+      } else if (editTy === "iptv_stream") {
         if (!editIptvChannelId) return;
         const { data: list } = await api.get<{ items: { id: string; streamUrl: string }[] }>(
           `/boston-tv/iptv/channels?tenantId=${encodeURIComponent(playlist.tenantId)}&enabledOnly=1&limit=200`,
@@ -598,6 +608,7 @@ export default function EditBostonTvPlaylistPage() {
               value={ty}
               onChange={(v) => {
                 setTy(v);
+                if (v === "competition_center") { setDurIn("120"); setPlayMode("once"); }
                 setUrlIn("");
                 if (v === "iptv_stream" || isVmixPlaylistType(v)) setDurIn("3600");
                 if (v === "image_url") setDurIn("15");
@@ -659,7 +670,9 @@ export default function EditBostonTvPlaylistPage() {
               />
             </div>
           ) : null}
-          {ty === "iptv_stream" ? (
+          {ty === "competition_center" ? (
+            <CompetitionSettings value={urlIn} change={setUrlIn} duration={durIn} setDuration={setDurIn} list={competitionList} />
+          ) : ty === "iptv_stream" ? (
             <div className="w-full sm:flex-1 min-w-[240px]">
               <BostonTvEnabledChannelSelect
                 tenantId={playlist.tenantId}
@@ -694,7 +707,7 @@ export default function EditBostonTvPlaylistPage() {
             />
           </div>
           )}
-          <Button type="button" onClick={() => void addItem()} className="shrink-0 w-full sm:w-auto">
+          <Button type="button" onClick={() => void addItem().catch(e => showFeedback(e.message || "Confira os dados e tente novamente."))} className="shrink-0 w-full sm:w-auto">
             <Plus className="mr-2 h-4 w-4" />
             Incluir
           </Button>
@@ -752,7 +765,9 @@ export default function EditBostonTvPlaylistPage() {
                     </TableCell>
                     <TableCell className="text-sm">{TYPE_LABEL[it.contentType] ?? it.contentType}</TableCell>
                     <TableCell className="max-w-[360px] truncate text-sm text-foreground">
-                      {formatItemContent(it, liveByStream, mediaNames)}
+                      {it.contentType === "competition_center"
+                        ? <CompetitionItem key={it.url} value={it.url} itemId={it.id} options={competitionList.options} />
+                        : formatItemContent(it, liveByStream, mediaNames)}
                     </TableCell>
                     <TableCell className="text-sm">
                       {it.durationSeconds != null ? `${it.durationSeconds}s` : "—"}
@@ -820,6 +835,8 @@ export default function EditBostonTvPlaylistPage() {
                 value={editTy}
                 onChange={(v) => {
                   setEditTy(v);
+                  if (v !== editTy) setEditUrlIn("");
+                  if (v === "competition_center") { setEditDurIn("120"); setEditPlayMode("once"); }
                   if (v === "iptv_stream" || isVmixPlaylistType(v)) setEditDurIn("3600");
                   if (v === "image_url") setEditDurIn("15");
                 }}
@@ -880,7 +897,9 @@ export default function EditBostonTvPlaylistPage() {
                 />
               </div>
             ) : null}
-            {editTy === "iptv_stream" ? (
+            {editTy === "competition_center" ? (
+              <CompetitionSettings value={editUrlIn} change={setEditUrlIn} duration={editDurIn} setDuration={setEditDurIn} list={competitionList} />
+            ) : editTy === "iptv_stream" ? (
               <BostonTvEnabledChannelSelect
                 tenantId={playlist.tenantId}
                 value={editIptvChannelId}
@@ -911,7 +930,7 @@ export default function EditBostonTvPlaylistPage() {
             <Button variant="outline" onClick={() => setEditItem(null)} disabled={savingEdit}>
               Cancelar
             </Button>
-            <Button onClick={() => void saveEditItem()} disabled={savingEdit}>
+            <Button onClick={() => void saveEditItem().catch(e => showFeedback(e.message || "Confira os dados e tente novamente."))} disabled={savingEdit}>
               Salvar
             </Button>
           </DialogFooter>

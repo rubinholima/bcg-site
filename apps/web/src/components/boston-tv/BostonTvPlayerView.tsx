@@ -21,6 +21,7 @@ import {
   bostonTvMediaObjectClass,
   normalizeBostonTvDisplayOrientation,
 } from "@/lib/boston-tv-display-orientation";
+import { CompetitionDisplay } from "./CompetitionDisplay";
 import { BostonTvPlayerShell } from "@/components/boston-tv/BostonTvPlayerShell";
 
 export type BostonTvPlayerItem = {
@@ -43,6 +44,7 @@ export type BostonTvHallSync = {
   offsetMs: number;
   itemDurationMs: number;
   loopDurationMs: number;
+  loopIndex?: number;
 };
 
 export type BostonTvPlayerPayload = {
@@ -162,7 +164,7 @@ export function BostonTvPlayerView({ token }: { token: string }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/public/boston-tv/play/${encodeURIComponent(token)}`, {
+      const res = await fetch(`/api/public/boston-tv/play/${encodeURIComponent(token)}?client=web`, {
         cache: "no-store",
       });
       if (!res.ok) {
@@ -362,6 +364,16 @@ export function BostonTvPlayerView({ token }: { token: string }) {
 
   const displayOrientation = normalizeBostonTvDisplayOrientation(payload.displayOrientation);
   const mediaClass = bostonTvMediaObjectClass(displayOrientation);
+
+  if (current.contentType === "competition_center") {
+    return (
+      <BostonTvPlayerShell displayOrientation={displayOrientation} pauseOverlay={pauseOverlay}>
+        <CompetitionDisplay key={mediaKey} token={token} itemId={current.id}
+          offset={synced ? syncOffsetMs : undefined} loop={synced ? hallSync?.loopIndex ?? 0 : cycle}
+          slot={itemPlaybackSlotMs(current)} />
+      </BostonTvPlayerShell>
+    );
+  }
 
   if (current.contentType === "image_url") {
     const src = getPublicImageUrl(current.url) || current.url;

@@ -98,7 +98,7 @@ function applyBostonTvProxyHeaders(
   backendPath: string,
   headers: Record<string, string>,
 ): void {
-  const clientType = request.headers.get("x-bcg-tv-client")?.trim();
+  const clientType = (request.headers.get("x-bcgtv-client") ?? request.headers.get("x-bcg-tv-client"))?.trim();
   if (clientType && !headers[BCG_TV_CLIENT_HEADER]) {
     headers[BCG_TV_CLIENT_HEADER] = clientType;
   }

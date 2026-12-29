@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -27,10 +27,7 @@ import {
 } from "@/lib/executive-rating-bands";
 import { cn } from "@/lib/utils";
 
-type GroupBoard = {
-  indicators: Record<string, number>;
-  links: Record<string, string>;
-};
+import { ClubCrest } from "../competition-center/ClubCrest";
 
 type HighlightGroup = { name: string; athletes: Array<{ athleteId: string; name: string; displayAverage: string | null; matches: number }> };
 
@@ -49,6 +46,7 @@ type RankingRow = {
   displayAverage: string | null;
   average?: number | null;
   stars: number | null;
+  crestUrl?: string | null;
   photoUrl?: string | null;
   competitions?: number;
   competitionAverages?: Array<{ name: string; season: string | null; category: string | null; displayAverage: string | null }>;
@@ -76,7 +74,8 @@ type RankingResponse = {
     coverage: Array<{ key: string; label: string; value: number }>;
   };
   coverage: Array<{ fixtureId: string; label: string; assigned: number; completed: number; state: string }>;
-  evaluators: Array<{ id: string; name: string | null }>;
+  reviews: Pick<RankingRow, "athleteId" | "name" | "displayAverage" | "highest" | "lowest">[];
+  evaluators: Array<{ id: string; name: string | null; assigned: number; completed: number; pending: number; athletes: number; percentage: number }>;
   highlights: { position: HighlightGroup[]; club: HighlightGroup[]; age: HighlightGroup[] };
 };
 
@@ -158,7 +157,6 @@ export function ExecutiveIntelligenceCenter() {
   const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
   const [tenantId, setTenantId] = useState(params.get("tenantId") ?? "");
   const [competitions, setCompetitions] = useState<Array<{ id: string; name: string; season: string }>>([]);
-  const [group, setGroup] = useState<GroupBoard | null>(null);
   const [ranking, setRanking] = useState<RankingResponse | null>(null);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState({ open: false, title: "", message: "" });
@@ -179,45 +177,52 @@ export function ExecutiveIntelligenceCenter() {
 
   useEffect(() => {
     if (!tenantId) return;
-    void api.get<Array<{ id: string; name: string; season: string }>>(`/captacao/competitions?tenantId=${tenantId}`).then((res) => {
-      setCompetitions(res.data ?? []);
-    }).catch(() => setCompetitions([]));
+    const controller = new AbortController();
+    setCompetitions([]);
+    void api.get<Array<{ id: string; name: string; season: string }>>(`/captacao/competitions?tenantId=${tenantId}`, { signal: controller.signal }).then((res) => {
+      if (!controller.signal.aborted) setCompetitions(res.data ?? []);
+    }).catch(() => { if (!controller.signal.aborted) setCompetitions([]); });
+    return () => controller.abort();
   }, [tenantId]);
 
-  useEffect(() => {
-    if (!tenantId) return;
-    void api.get<GroupBoard>(`/captacao/competitions/group?tenantId=${tenantId}`).then((res) => setGroup(res.data)).catch(() => setGroup(null));
-  }, [tenantId]);
 
   useEffect(() => {
     if (!tenantId) return;
     const search = new URLSearchParams(params.toString());
     search.set("tenantId", tenantId);
+    const controller = new AbortController();
+    setRanking(null);
     if (tab === "descoberta" && !search.get("pageSize")) search.set("pageSize", "24");
     if (tab === "descoberta" && !search.get("sort")) search.set("sort", "average");
     const selected = params.get("competitions") || params.get("competition") || "";
     if (selected) search.set("competitions", selected);
-    void api.get<RankingResponse>(`/captacao/competitions/ranking?${search.toString()}`).then((res) => {
+    void api.get<RankingResponse>(`/captacao/competitions/ranking?${search.toString()}`, { signal: controller.signal }).then((res) => {
+      if (controller.signal.aborted) return;
       setRanking(res.data);
       setError("");
-    }).catch((reason: Error) => setError(reason.message));
+    }).catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
   }, [query, tenantId, tab]);
 
   useEffect(() => {
+    setCompareProfiles({});
+    const controller = new AbortController();
     if (tab !== "comparar" || !tenantId || compareIds.length === 0) return;
     for (const athleteId of compareIds) {
-      if (compareProfiles[athleteId]) continue;
+      if (!athleteId) continue;
       setCompareProfiles((current) => ({ ...current, [athleteId]: "loading" }));
       const filters = new URLSearchParams(params.toString());
       filters.set("tenantId", tenantId);
-      void api.get<DossierProfile>(`/captacao/competitions/athletes/${athleteId}/dossier?${filters.toString()}`)
-        .then((res) => setCompareProfiles((current) => ({ ...current, [athleteId]: res.data })))
-        .catch(() => setCompareProfiles((current) => ({ ...current, [athleteId]: "error" })));
+      void api.get<DossierProfile>(`/captacao/competitions/athletes/${athleteId}/dossier?${filters.toString()}`, { signal: controller.signal })
+        .then((res) => !controller.signal.aborted && setCompareProfiles((current) => ({ ...current, [athleteId]: res.data })))
+        .catch(() => !controller.signal.aborted && setCompareProfiles((current) => ({ ...current, [athleteId]: "error" })));
     }
+    return () => controller.abort();
   }, [tab, tenantId, compareIds.join(","), query]);
 
   function patch(nextPatch: Record<string, string | null>) {
     const next = new URLSearchParams(params.toString());
+    next.set("tenantId", tenantId);
     for (const [key, value] of Object.entries(nextPatch)) {
       if (!value) next.delete(key);
       else next.set(key, value);
@@ -237,20 +242,9 @@ export function ExecutiveIntelligenceCenter() {
     patch({ compare: set.size ? [...set].join(",") : null, tab: set.size ? "comparar" : tab });
   }
 
-  const execBand = params.get("execBand") as ExecutiveVisualBandId | "";
-  const discoveryRows = useMemo(() => {
-    const rows = ranking?.rows ?? [];
-    if (!execBand) return rows;
-    return rows.filter((row) => {
-      const avg = row.average ?? parseDisplayAverage(row.displayAverage);
-      return executiveVisualBand(avg) === execBand;
-    });
-  }, [ranking?.rows, execBand]);
-
-  const reviewRows = useMemo(
-    () => (ranking?.rows ?? []).filter((row) => row.review),
-    [ranking?.rows],
-  );
+  const execBand = (params.get("execBand") ?? "") as ExecutiveVisualBandId | "";
+  const discoveryRows = ranking?.rows ?? [];
+  const reviewRows = ranking?.reviews ?? [];
 
   async function printRanking() {
     if (!tenantId) return;
@@ -298,7 +292,12 @@ export function ExecutiveIntelligenceCenter() {
   return (
     <Cup360PageShell actions={
       <div className="flex flex-wrap items-center gap-2">
-        <NativeSelect value={tenantId} onChange={(event) => setTenantId(event.target.value)} className="min-h-11">
+        <NativeSelect value={tenantId} onChange={(event) => {
+          setRanking(null);
+          setCompareProfiles({});
+          setTenantId(event.target.value);
+          router.replace(basePath + "?tenantId=" + encodeURIComponent(event.target.value));
+        }} className="min-h-11">
           {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
         </NativeSelect>
         <select
@@ -345,7 +344,7 @@ export function ExecutiveIntelligenceCenter() {
           </NativeSelect>
           <Input type="date" value={params.get("from") ?? ""} onChange={(event) => patch({ from: event.target.value || null })} className="h-11 text-foreground" />
           <Input type="date" value={params.get("to") ?? ""} onChange={(event) => patch({ to: event.target.value || null })} className="h-11 text-foreground" />
-          <NativeSelect value={params.get("band") ?? ""} onChange={(event) => patch({ band: event.target.value || null })} className="min-h-11">
+          <NativeSelect value={params.get("band") ?? ""} onChange={(event) => patch({ band: event.target.value || null, execBand: null })} className="min-h-11">
             <option value="">Faixa canônica</option>
             <option value="above_7">Acima de 7</option>
             <option value="from_5_to_7">De 5 a 7</option>
@@ -357,7 +356,7 @@ export function ExecutiveIntelligenceCenter() {
             Faixas executivas
           </label>
           {showExecBands ? (
-            <NativeSelect value={execBand} onChange={(event) => patch({ execBand: event.target.value || null })} className="min-h-11">
+            <NativeSelect value={execBand} onChange={(event) => patch({ execBand: event.target.value || null, band: null })} className="min-h-11">
               {EXECUTIVE_VISUAL_BAND_OPTIONS.map((item) => <option key={item.id || "all"} value={item.id}>{item.label}</option>)}
             </NativeSelect>
           ) : null}
@@ -370,12 +369,12 @@ export function ExecutiveIntelligenceCenter() {
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
               {GROUP_CARDS.map(([key, label]) => (
                 <Link key={key} href={groupLink(basePath, tenantId, key)} className="text-left">
-                  <KpiCard label={label} value={group?.indicators[key] ?? ranking?.metrics[key] ?? 0} />
+                  <KpiCard label={label} value={ranking?.metrics[key] ?? "—"} />
                 </Link>
               ))}
-              <button type="button" className="text-left" onClick={() => patch({ tab: "descoberta", band: "above_7" })}><KpiCard label="Atletas avaliados" value={ranking?.metrics.athletesEvaluated ?? 0} /></button>
-              <button type="button" className="text-left" onClick={() => patch({ tab: "equipe", coverage: "open" })}><KpiCard label="Jogos em avaliação" value={ranking?.metrics.inEvaluation ?? 0} /></button>
-              <button type="button" className="text-left" onClick={() => patch({ tab: "equipe", coverage: "unassigned" })}><KpiCard label="Sem designação" value={ranking?.metrics.unassignedMatches ?? 0} /></button>
+              <button type="button" className="text-left" onClick={() => patch({ tab: "descoberta" })}><KpiCard label="Atletas avaliados" value={ranking?.metrics.athletesEvaluated ?? "—"} /></button>
+              <button type="button" className="text-left" onClick={() => patch({ tab: "equipe", coverage: "open" })}><KpiCard label="Jogos em avaliação" value={ranking?.metrics.inEvaluation ?? "—"} /></button>
+              <button type="button" className="text-left" onClick={() => patch({ tab: "equipe", coverage: "unassigned" })}><KpiCard label="Sem designação" value={ranking?.metrics.unassignedMatches ?? "—"} /></button>
             </div>
           </PageSection>
           <PageSection title="Cobertura da competição">
@@ -386,7 +385,7 @@ export function ExecutiveIntelligenceCenter() {
                   <BarChart data={ranking?.charts.distribution ?? []} onClick={(state) => {
                     const index = Number(state?.activeTooltipIndex ?? -1);
                     const item = ranking?.charts.distribution[index];
-                    if (item?.key) patch({ tab: "descoberta", band: item.key });
+                    if (item?.key) patch({ tab: "descoberta", band: item.key, execBand: null });
                   }}>
                     <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-20} textAnchor="end" height={50} />
                     <YAxis allowDecimals={false} width={28} />
@@ -455,7 +454,7 @@ export function ExecutiveIntelligenceCenter() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate font-medium">{row.positionRank}. {row.name}</p>
-                        <p className="text-sm text-muted-foreground">{row.clubName ?? "Clube não informado"}</p>
+                        <p className="flex items-center gap-2 text-sm text-muted-foreground"><ClubCrest url={row.crestUrl} />{row.clubName ?? "Clube não informado"}</p>
                         <p className="text-sm">{row.positionKnown ? row.position : "Posição não informada"} · {row.ageKnown ? `${row.age} anos` : "Idade não verificada"}</p>
                       </div>
                     </div>
@@ -516,9 +515,14 @@ export function ExecutiveIntelligenceCenter() {
                     {latestScores.length ? latestScores.map((score, index) => (
                       <p key={`${score.evaluatorName}-${index}`}>{score.evaluatorName ?? "Avaliador"} · {score.score.toFixed(1)}</p>
                     )) : <p className="text-muted-foreground">Sem notas individuais registradas.</p>}
-                    {latestScores.some((s) => s.strengths || s.improvements || s.recommendation) ? (
-                      <p className="text-xs text-muted-foreground">Pontos fortes e melhorias variam por avaliador; confira o dossiê completo.</p>
-                    ) : null}
+                    {entry.athlete.matchRatings.map(m => m.scores.map((s, i) => (
+                      <div key={m.fixtureId + "-" + i} className="space-y-1 break-words border-t border-border py-2">
+                        <strong>{m.matchLabel} · {s.evaluatorName ?? "Avaliador"}</strong>
+                        <p>Pontos fortes · {s.strengths || "Não informado"}</p>
+                        <p>Melhorias · {s.improvements || "Não informado"}</p>
+                        <p>Recomendação · {s.recommendation || "Não informada"}</p>
+                      </div>
+                    )))}
                   </div>
                   <div className="flex flex-wrap gap-2 pt-2">
                     <Link className="text-sm underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${athleteId}?tenantId=${tenantId}`}>Dossiê</Link>
@@ -558,6 +562,9 @@ export function ExecutiveIntelligenceCenter() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Avaliador</TableHead>
+                  <TableHead>Jogos atribuídos</TableHead><TableHead>Concluídos</TableHead>
+                  <TableHead>Pendentes</TableHead><TableHead>Atletas avaliados</TableHead>
+                  <TableHead>Conclusão</TableHead>
                   <TableHead>Ação</TableHead>
                 </TableRow>
               </TableHeader>
@@ -565,6 +572,9 @@ export function ExecutiveIntelligenceCenter() {
                 {ranking?.evaluators.map((person) => (
                   <TableRow key={person.id}>
                     <TableCell>{person.name ?? "Treinador"}</TableCell>
+                    <TableCell>{person.assigned}</TableCell><TableCell>{person.completed}</TableCell>
+                    <TableCell>{person.pending}</TableCell><TableCell>{person.athletes}</TableCell>
+                    <TableCell>{person.percentage}%</TableCell>
                     <TableCell>
                       <button type="button" className="underline" onClick={() => patch({ tab: "descoberta", evaluatorId: person.id })}>Ver atletas avaliados</button>
                       {" · "}
@@ -583,9 +593,9 @@ export function ExecutiveIntelligenceCenter() {
             ))}
           </PageSection>
           <PageSection title="Divergências relevantes">
-            {!reviewRows.length ? <p className="text-sm text-muted-foreground">Nenhuma divergência no recorte atual.</p> : null}
+            {ranking && !reviewRows.length ? <p className="text-sm text-muted-foreground">Nenhuma divergência no recorte atual.</p> : null}
             {reviewRows.map((row) => (
-              <Link key={row.athleteId} className="block text-sm underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}?tenantId=${tenantId}`}>
+              <Link key={row.athleteId} className="block min-h-11 text-sm underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${row.athleteId}?tenantId=${tenantId}`}>
                 {row.name} · média {row.displayAverage ?? "—"} · maior {row.highest?.toFixed(2) ?? "—"} / menor {row.lowest?.toFixed(2) ?? "—"}
               </Link>
             ))}

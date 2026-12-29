@@ -42,6 +42,7 @@ export function normalizePlaybackSettings(input: {
 /** Duração base de uma passagem, antes de count/duration/infinite. */
 export function baseContentDurationMs(item: PlaybackItem): number {
   switch (item.contentType) {
+    case 'competition_center':
     case 'image_url':
       return Math.max(5, item.durationSeconds ?? 10) * 1000;
     case 'youtube_video':

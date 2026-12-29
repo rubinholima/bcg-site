@@ -1,6 +1,10 @@
 export type RankingMode = 'preliminary' | 'finalized';
 
 export type RankingMark = {
+  strengths?: string | null;
+  improvements?: string | null;
+  recommendation?: string | null;
+  competitionId?: string | null;
   athleteId: string;
   athleteName: string;
   clubName: string | null;
@@ -31,6 +35,7 @@ export type RankingMark = {
 };
 
 export type RosterAthlete = {
+  crestUrl?: string | null;
   athleteId: string;
   name: string;
   clubName: string | null;
@@ -53,6 +58,9 @@ export type CoverageFixture = {
 };
 
 export type RankingQuery = {
+  execBand?: string | null;
+  minCompetitions?: number | null;
+  athleteKind?: string;
   mode: RankingMode;
   season?: string | null;
   competitionSeason: string;
@@ -156,12 +164,13 @@ export type MatchRating = {
   phase: string | null;
   groupName: string | null;
   average: number;
-  scores: Array<{ evaluatorUserId: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: RankingMark['observations']; videoNote: string | null; assignmentStatus: string | null; updatedAtMs: number }>;
+  scores: Array<{ strengths?: string | null; improvements?: string | null; recommendation?: string | null; evaluatorUserId: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: RankingMark['observations']; videoNote: string | null; assignmentStatus: string | null; updatedAtMs: number }>;
   spread: number | null;
   review: boolean;
 };
 
 export type AthleteRanking = {
+  crestUrl?: string | null;
   athleteId: string;
   name: string;
   clubName: string | null;
@@ -227,6 +236,7 @@ export function aggregateAthletes(roster: RosterAthlete[], marks: RankingMark[],
   const rows: AthleteRanking[] = [];
   for (const identity of identities.values()) {
     const own = byAthlete.get(identity.athleteId) ?? [];
+    if (query.minCompetitions && new Set(own.map(mark => mark.competitionId)).size < query.minCompetitions) continue;
     const byFixture = new Map<string, RankingMark[]>();
     for (const mark of own) {
       const list = byFixture.get(mark.fixtureId) ?? [];
@@ -253,6 +263,9 @@ export function aggregateAthletes(roster: RosterAthlete[], marks: RankingMark[],
           score: mark.score as number,
           observation: mark.observation,
           technicalNotes: mark.technicalNotes,
+          strengths: mark.strengths,
+          improvements: mark.improvements,
+          recommendation: mark.recommendation,
           observations: mark.observations,
           videoNote: mark.videoNote,
           assignmentStatus: mark.assignmentStatus,
@@ -273,6 +286,7 @@ export function aggregateAthletes(roster: RosterAthlete[], marks: RankingMark[],
       athleteId: identity.athleteId,
       name: identity.name,
       clubName: identity.clubName,
+      crestUrl: identity.crestUrl ?? null,
       position,
       positionKnown: Boolean(position),
       age,
@@ -305,6 +319,12 @@ function matchesAthlete(row: AthleteRanking, query: RankingQuery) {
   if (query.minMatches != null && row.matches < query.minMatches) return false;
   if (query.minEvaluations != null && row.evaluations < query.minEvaluations) return false;
   if (query.club && (row.clubName ?? '') !== query.club) return false;
+  if (query.execBand) {
+    const n = row.average;
+    const band = n == null ? 'unevaluated' : n >= 9 ? 'exceptional' : n >= 8 ? 'high_priority'
+      : n > 7 ? 'highlight' : n >= 5 ? 'watch' : 'low';
+    if (band !== query.execBand) return false;
+  }
   if (query.band === 'custom') {
     if (row.average == null) return false;
     if (query.customMin != null && row.average < query.customMin) return false;
@@ -314,8 +334,9 @@ function matchesAthlete(row: AthleteRanking, query: RankingQuery) {
 }
 
 function slotVisible(slot: RosterAthlete, query: RankingQuery) {
-  if (query.phase && slot.phase && slot.phase !== query.phase) return false;
-  if (query.group && slot.groupName && slot.groupName !== query.group) return false;
+  if (query.club && slot.clubName !== query.club) return false;
+  if (query.phase && slot.phase !== query.phase) return false;
+  if (query.group && slot.groupName !== query.group) return false;
   if (query.fixtureId && slot.fixtureId && slot.fixtureId !== query.fixtureId) return false;
   if (query.fromMs != null && slot.kickoffMs != null && slot.kickoffMs < query.fromMs) return false;
   if (query.toMs != null && slot.kickoffMs != null && slot.kickoffMs > query.toMs) return false;
@@ -351,14 +372,26 @@ export function divergence(scores: number[], threshold = 2) {
 export function buildRanking(roster: RosterAthlete[], marks: RankingMark[], fixtures: CoverageFixture[], query: RankingQuery) {
   const aggregated = aggregateAthletes(roster, marks, query);
   const unevaluatedRows = aggregated.filter((row) => row.average == null);
-  const visible = query.band === 'unevaluated'
+  const visible = query.band === 'unevaluated' || query.execBand === 'unevaluated'
     ? unevaluatedRows
     : query.band
       ? aggregated
       : aggregated.filter((row) => row.average != null);
   const athletes = sortAthletes(visible, query.sort);
   const page = paginateRanking(athletes, query.page, query.pageSize);
+  // A paginação afeta somente as linhas enviadas ao cliente.
+  const selected = new Set(athletes.map(a => a.athleteId));
+  const eligible = filterMarks(marks, query).filter(m => selected.has(m.athleteId) && isEligibleMark(m, query.mode));
+  const restrict = Boolean(query.execBand || query.band || query.name || query.club || query.position ||
+    query.ageMin != null || query.ageMax != null || query.ageUnknown || query.minCompetitions ||
+    query.minEvaluations || query.minMatches || query.athleteKind);
+  const relevant = new Set(eligible.map(m => m.fixtureId));
+  for (const slot of roster) {
+    if (slot.fixtureId && selected.has(slot.athleteId) && slotVisible(slot, query)) relevant.add(slot.fixtureId);
+  }
   const scopedFixtures = fixtures.filter((fixture) => {
+    if (restrict && !relevant.has(fixture.fixtureId)) return false;
+    if (query.evaluatorId && !fixture.assignments.some(a => a.userId === query.evaluatorId)) return false;
     if (!fixture.official) return false;
     if (query.phase && fixture.phase !== query.phase) return false;
     if (query.group && fixture.groupName !== query.group) return false;
@@ -366,12 +399,11 @@ export function buildRanking(roster: RosterAthlete[], marks: RankingMark[], fixt
     if (query.fromMs != null && fixture.kickoffMs != null && fixture.kickoffMs < query.fromMs) return false;
     if (query.toMs != null && fixture.kickoffMs != null && fixture.kickoffMs > query.toMs) return false;
     return true;
-  });
+  }).map(f => query.evaluatorId ? { ...f, assignments: f.assignments.filter(a => a.userId === query.evaluatorId) } : f);
   const assigned = scopedFixtures.filter((fixture) => fixture.assignments.length > 0);
   const complete = assigned.filter((fixture) => fixture.assignments.every((item) => item.status === 'completed'));
   const partial = assigned.filter((fixture) => fixture.assignments.some((item) => item.status === 'completed') && !fixture.assignments.every((item) => item.status === 'completed'));
   const inEvaluation = assigned.filter((fixture) => fixture.assignments.some((item) => item.status === 'in_progress' || item.status === 'reopened'));
-  const eligible = filterMarks(marks, query).filter((mark) => isEligibleMark(mark, query.mode));
   const bands = { above_7: 0, from_5_to_7: 0, below_5: 0, unevaluated: 0 };
   for (const athlete of athletes) bands[athlete.band] += 1;
   const positions = new Map<string, number>();
@@ -436,7 +468,15 @@ export function buildRanking(roster: RosterAthlete[], marks: RankingMark[], fixt
             ? 'partial'
             : 'open',
     })),
-    evaluators: [...new Map(scopedFixtures.flatMap((fixture) => fixture.assignments.map((item) => [item.userId, item.name] as const))).entries()].map(([id, name]) => ({ id, name })),
+    evaluators: [...new Map(scopedFixtures.flatMap(f => f.assignments.map(a => [a.userId, a.name] as const)))].map(([id, name]) => {
+      const tasks = scopedFixtures.flatMap(f => f.assignments.filter(a => a.userId === id));
+      const completed = tasks.filter(a => a.status === 'completed').length;
+      return {
+        id, name, assigned: tasks.length, completed, pending: tasks.length - completed,
+        athletes: new Set(eligible.filter(m => m.evaluatorUserId === id).map(m => m.athleteId)).size,
+        percentage: Math.round(completed * 100 / tasks.length),
+      };
+    }),
   };
 }
 
