@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { MatchHeader, Pitch, LivePanel, type Live, type Tab } from "./competition-center/MatchCenter";
+import { MatchBroadcastPanel } from "./MatchBroadcastPanel";
 import { FpfReportReview } from "./FpfReportReview";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -65,6 +68,8 @@ export type Workspace = {
   myStatus?: string;
   previous?: Array<{ clubId: string; athleteId: string; shirtNumber: number | null; athlete: { name: string } }>;
   transmissionUrl: string | null;
+  correction?: string | null;
+  kickoffAt?: string | null;
   liveExternalFeed: boolean;
   competition: { name: string; tenantId: string; federation: string; origin: string };
   group: { name: string; city: string | null } | null;
@@ -220,6 +225,9 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
 }
 
 function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
+  const searchParams = useSearchParams();
+  const assistir = searchParams.get("view") === "assistir";
+  const [videoExpanded, setVideoExpanded] = useState(false);
   const [tab, setTab] = useState<Tab>("Resumo");
   const [selected, setSelected] = useState("");
   const [position, setPosition] = useState("");
@@ -274,7 +282,8 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   }
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "avaliar") setTab("Avaliar");
+    const initial = new URLSearchParams(window.location.search);
+    if (initial.get("view") === "assistir" || initial.get("tab") === "avaliar") setTab("Avaliar");
     void load().catch(() => setError("Não foi possível abrir o jogo."));
     return () => { loadVersion.current++; };
   }, [fixtureId]);
@@ -445,9 +454,46 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     </div>
   );
 
+  const matchHref = `/dashboard/futebol/captacao/competicoes/jogos/${fixtureId}`;
+  const assistirHref = `${matchHref}?view=assistir&tab=avaliar`;
+  const broadcastGame = {
+    id: data.id,
+    status: data.status,
+    dateLabel: data.dateLabel,
+    timeLabel: data.timeLabel,
+    kickoffAt: data.kickoffAt ?? null,
+    broadcaster: data.broadcaster,
+    transmissionUrl: data.transmissionUrl,
+    correction: data.correction ?? null,
+    liveExternalFeed: data.liveExternalFeed,
+    canCoordinate: data.canCoordinate,
+    sourceUrl: data.sourceUrl,
+  };
+
   return (
-    <Cup360PageShell>
-      <MatchHeader game={data} tab={tab} select={setTab} refresh={refresh} />
+    <Cup360PageShell actions={
+      assistir ? (
+        <Button type="button" variant="outline" className="min-h-11" asChild><Link href={matchHref}>Modo partida</Link></Button>
+      ) : (
+        <Button type="button" className="min-h-11" asChild><Link href={assistirHref}>Assistir e avaliar</Link></Button>
+      )
+    }>
+      <MatchHeader game={data} tab={tab} select={setTab} refresh={refresh} assistirHref={assistirHref} inAssistir={assistir} />
+      <div className={assistir ? (videoExpanded ? "space-y-4" : "space-y-4 lg:grid lg:grid-cols-[minmax(260px,2fr)_minmax(0,3fr)] lg:items-start lg:gap-4") : ""}>
+        {assistir ? (
+          <MatchBroadcastPanel
+            game={broadcastGame}
+            expanded={videoExpanded}
+            onToggleExpand={() => setVideoExpanded((v) => !v)}
+            onTransmissionSaved={refresh}
+            quickObservation={active && selected ? {
+              athleteId: selected,
+              label: `${active.shirtNumber ?? "—"} · ${active.athlete.name}`,
+              onPosted: load,
+            } : null}
+          />
+        ) : null}
+        <div className={assistir ? "min-w-0" : ""}>
       {error && <div role="alert">{error} <Button variant="outline" onClick={refresh}>Atualizar</Button></div>}
       <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {completed ? "Avaliação concluída" : savingBatch ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar." : dirtyCount ? "Alterações pendentes" : saveState === "saved" ? "Salvo" : "Sem alterações pendentes"}
@@ -606,6 +652,8 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
           </AlertDialogContent>
         </AlertDialog>
       </PageSection>
+        </div>
+      </div>
     </Cup360PageShell>
   );
 }

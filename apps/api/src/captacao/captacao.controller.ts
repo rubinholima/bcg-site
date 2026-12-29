@@ -587,6 +587,16 @@ export class CaptacaoController {
     return this.competitions.registerCrest(id, club, file, authorized, userId, allowed, coordinator);
   }
 
+  @Post('competitions/fixtures/:fixtureId/transmission')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async updateTransmission(@Param('fixtureId') id: string, @Body() body: { transmissionUrl?: string; broadcaster?: string },
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.updateTransmission(id, body, userId, allowed, coordinator);
+  }
+
   @Post('competitions/fixtures/:fixtureId/live')
   async updateLive(@Param('fixtureId') id: string, @Body() body: import('./match-coverage').LiveUpdate,
     @Req() req: Request & { user: CognitoJwtPayload }) {

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { parseFpfGroupBulletin } from '../federation/fpf/fpf-group.parser';
 import { COPINHA_KEY, FPF_REPORTS, TABLE_URL, copinhaMetadata, planCopinha, type ScheduleCorrection } from '../federation/fpf/copinha-2027';
+import { mergeBroadcastOverride, resolveFixtureBroadcast, validateTransmissionUrl } from '../federation/fixture-broadcast';
 import { parseFpfFixtureTable } from '../federation/fpf/fpf-fixture.parser';
 import { COPINHA_2027_GROUP_BULLETIN } from '../federation/fpf/copinha-2027-bulletin';
 import {
@@ -542,6 +543,7 @@ export class ExternalCompetitionService {
       where: { tenantId: fixture.competition.tenantId, athleteId: { in: ids }, status: 'active' },
       select: { athleteId: true },
     });
+    const broadcast = resolveFixtureBroadcast(fixture.competition.provenance, fixture.sourceKey);
     const previous = fixture.homeClubId || fixture.awayClubId
       ? await this.prisma.externalCompetitionRosterEntry.findMany({
           where: {
@@ -563,10 +565,9 @@ export class ExternalCompetitionService {
       previous: previous.filter((p) => !fixture.roster.some((slot) => slot.athleteId === p.athleteId)),
       reportUrl, officialReportAvailable: !!reportUrl,
       reportIndex: fixture.competition.sourceKey === COPINHA_KEY ? FPF_REPORTS : null,
-      transmissionUrl: null,
-      ...copinhaMetadata(fixture.competition.provenance, fixture.sourceKey),
+      ...broadcast,
       myStatus: fixture.assignments.find((row) => row.userId === actorId)?.status ?? null,
-      liveExternalFeed: false,
+      liveExternalFeed: /youtube\.com\/live\//.test(broadcast.transmissionUrl ?? ''),
       canCoordinate: coordinator,
       myEvaluations: mine,
       coverage: { home: cover(fixture.homeClubId), away: cover(fixture.awayClubId) },
@@ -591,6 +592,26 @@ export class ExternalCompetitionService {
     return this.prisma.externalCompetitionClub.update({
       where: { id: club.id, competitionId }, data: { crestUrl: url, crestVerifiedBy: actorId }, select: { crestUrl: true },
     });
+  }
+
+  async updateTransmission(fixtureId: string, body: { transmissionUrl?: string; broadcaster?: string }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    if (!coordinator) throw new ForbiddenException('Somente a coordenação pode atualizar o link da transmissão.');
+    const fixture = await this.prisma.externalCompetitionFixture.findUnique({
+      where: { id: fixtureId }, include: { competition: true },
+    });
+    if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+    this.guard(allowed, fixture.competition.tenantId);
+    try {
+      if (body.transmissionUrl?.trim()) validateTransmissionUrl(body.transmissionUrl);
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'Link inválido.');
+    }
+    const merged = mergeBroadcastOverride(fixture.competition.provenance, fixture.sourceKey, body, actorId);
+    await this.prisma.externalCompetition.update({
+      where: { id: fixture.competitionId },
+      data: { provenance: merged.provenance },
+    });
+    return merged.broadcast;
   }
 
   async updateLive(fixtureId: string, body: LiveUpdate, actorId: string, allowed: string[] | null, coordinator: boolean) {

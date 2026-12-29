@@ -86,7 +86,7 @@ export function AssignedMatches({ inboxTenant, tenantId }: { inboxTenant?: strin
         <h3 className="font-semibold">Jogos designados para avaliação</h3>
         {pending.map(({ id, fixture, targetAthlete }) => (
           <Link key={id} className="flex min-h-11 items-center text-sm text-primary underline"
-            href={`/dashboard/futebol/captacao/competicoes/jogos/${fixture.id}`}>
+            href={`/dashboard/futebol/captacao/competicoes/jogos/${fixture.id}?view=assistir&tab=avaliar`}>
             {fixture.dateLabel} {fixture.timeLabel} · {fixture.homeLabel} × {fixture.awayLabel}
             {targetAthlete && " · Observar " + targetAthlete.name}
           </Link>
@@ -106,7 +106,7 @@ export function AssignedMatches({ inboxTenant, tenantId }: { inboxTenant?: strin
               <p className="font-medium">{item.fixture.competition.name}</p>
               <p>{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} × {item.fixture.awayLabel ?? item.fixture.awayClub?.name ?? "A definir"}</p>
               <p>{item.fixture.round && "Rodada " + item.fixture.round + " · "}{item.fixture.city} {item.fixture.broadcaster}</p>
-              {item.fixture.transmissionUrl && <a target="_blank" rel="noreferrer" className="underline" href={item.fixture.transmissionUrl}>Assistir</a>}
+              <Link className="underline" href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
               <p className="text-muted-foreground">
                 {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}
               </p>
@@ -114,6 +114,9 @@ export function AssignedMatches({ inboxTenant, tenantId }: { inboxTenant?: strin
               {item.targetAthlete ? <p>Observar {item.targetAthlete.name}{item.objectives ? ` · ${item.objectives}` : ""}</p> : null}
             </div>
             <Button type="button" className="min-h-11" asChild>
+              <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
+            </Button>
+            <Button type="button" variant="outline" className="min-h-11" asChild>
               <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?tab=avaliar`}>{actionLabel(item.status)}</Link>
             </Button>
           </div>

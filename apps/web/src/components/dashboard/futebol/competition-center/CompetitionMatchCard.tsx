@@ -85,18 +85,11 @@ export function CompetitionMatchCard({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {match.transmissionUrl ? (
-          <Button type="button" size="sm" variant="secondary" className="min-h-9" asChild>
-            <a href={match.transmissionUrl} target="_blank" rel="noreferrer">
-              Assistir
-            </a>
-          </Button>
-        ) : null}
+        <Button type="button" size="sm" className="min-h-9" asChild>
+          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
+        </Button>
         <Button type="button" size="sm" variant="outline" className="min-h-9" asChild>
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Abrir partida</Link>
-        </Button>
-        <Button type="button" size="sm" className="min-h-9" asChild>
-          <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}?tab=avaliar`}>Avaliar</Link>
         </Button>
         {match.correction ? (
           <Button type="button" size="sm" variant="ghost" className="min-h-9" asChild>

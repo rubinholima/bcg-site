@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Radio, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -18,8 +19,9 @@ export type Live = {
   events: Array<{ clubId: string; minute: number; kind: string; detail: string; at: string }>;
 };
 
-export function MatchHeader({ game, tab, select, refresh }: {
+export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssistir }: {
   game: Workspace; tab: Tab; select: (tab: Tab) => void; refresh: () => void;
+  assistirHref?: string; inAssistir?: boolean;
 }) {
   const manual = game.homeScore == null ? game.manualLive : null;
   const home = game.homeScore ?? manual?.home;
@@ -50,7 +52,13 @@ export function MatchHeader({ game, tab, select, refresh }: {
         </div>
         <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
           <span className="truncate">{game.dateLabel ?? "Data pendente"} {game.timeLabel} · {game.venue ?? "Local pendente"} {game.city}</span>
-          {game.transmissionUrl && <a className="flex min-h-11 items-center gap-1 text-primary" href={game.transmissionUrl} target="_blank" rel="noreferrer"><Radio size={16} /> Assistir</a>}
+          {assistirHref ? (
+            <Link className="flex min-h-11 items-center gap-1 text-primary underline" href={assistirHref}>
+              <Radio size={16} /> {inAssistir ? "Assistindo" : "Assistir e avaliar"}
+            </Link>
+          ) : game.transmissionUrl ? (
+            <a className="flex min-h-11 items-center gap-1 text-primary" href={game.transmissionUrl} target="_blank" rel="noreferrer"><Radio size={16} /> Canal oficial</a>
+          ) : null}
         </div>
       </div>
       <nav aria-label="Partida" className="flex overflow-x-auto px-1">
