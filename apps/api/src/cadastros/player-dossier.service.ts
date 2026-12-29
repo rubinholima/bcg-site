@@ -337,7 +337,7 @@ export class PlayerDossierService {
             id: player.tenant.id,
             name: player.tenant.name,
             slug: player.tenant.slug,
-            logoUrl: player.tenant.logoUrl,
+            logoUrl: resolvePublicMediaUrl(player.tenant.logoUrl) || null,
           }
         : null,
       cover: {

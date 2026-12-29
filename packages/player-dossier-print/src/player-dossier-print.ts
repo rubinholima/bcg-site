@@ -69,9 +69,12 @@ function clubDisplayName(d: PlayerDossierDto): string {
 }
 
 function clubLogo(d: PlayerDossierDto): string {
-  return d.club?.logoUrl
-    ? resolveLogoUrlForPrint(reportLogoUrlForPrint(d.club.logoUrl, false))
-    : resolveLogoUrlForPrint("/bcg-logo.png");
+  const tenantLogo = d.club?.logoUrl?.trim();
+  if (tenantLogo) {
+    const resolved = resolveLogoUrlForPrint(reportLogoUrlForPrint(tenantLogo, false));
+    if (resolved) return resolved;
+  }
+  return resolveLogoUrlForPrint("/bcg-logo.png");
 }
 
 function isoFromUnknown(value: unknown): string | null {
