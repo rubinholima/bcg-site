@@ -479,9 +479,11 @@ export class CaptacaoController {
   @Post('competitions/:id/sync-manual')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
-  async manualSync(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+  async manualSync(@Param('id') id: string, @Body() body: { confirm?: boolean; token?: string; correction?: import('../federation/fpf/copinha-2027').ScheduleCorrection },
+    @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, coordinator } = await this.scope(req);
-    return this.platform.manualSync(id, allowed, coordinator);
+    if (body?.confirm === true && !body.token) throw new BadRequestException('Gere uma prévia antes de confirmar.');
+    return this.platform.manualSync(id, allowed, coordinator, body?.confirm === true ? body.token : undefined, body?.correction);
   }
 
   @Post('competitions/athletes/:id/link-player')
@@ -571,8 +573,20 @@ export class CaptacaoController {
     return this.competitions.workspace(fixtureId, userId, allowed, coordinator);
   }
 
+  @Post('competitions/fixtures/:fixtureId/fpf-review')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async fpfReview(@Param('fixtureId') fixtureId: string,
+    @Body() body: import('./external-competition.service').FpfReview,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.reconcileFpf(fixtureId, body, userId, allowed, coordinator);
+  }
+
   @Post('competitions/fixtures/:fixtureId/roster')
   async addRoster(@Param('fixtureId') fixtureId: string, @Body() body: {
+    athleteId?: string;
     clubId: string;
     sourceAthleteId: string;
     name: string;

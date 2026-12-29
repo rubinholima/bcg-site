@@ -95,8 +95,8 @@ export function matchesAssignmentFilter(
   if (filter === 'pending') return row.status === 'pending';
   if (filter === 'in_progress') return row.status === 'in_progress' || row.status === 'reopened';
   if (filter === 'completed') return row.status === 'completed';
-  const start = new Date(nowMs);
-  start.setHours(0, 0, 0, 0);
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(nowMs);
+  const start = new Date(day + 'T00:00:00-03:00');
   const end = start.getTime() + 24 * 60 * 60 * 1000;
   if (filter === 'today') return row.kickoffMs != null && row.kickoffMs >= start.getTime() && row.kickoffMs < end;
   if (filter === 'upcoming') return row.status !== 'completed' && (row.kickoffMs == null || row.kickoffMs >= start.getTime());

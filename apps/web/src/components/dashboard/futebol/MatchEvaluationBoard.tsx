@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FpfReportReview } from "./FpfReportReview";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +47,14 @@ type Workspace = {
   awayClubId: string | null;
   sourceUrl: string | null;
   officialReportAvailable: boolean;
+  reportIndex?: string | null;
+  reportUrl: string | null;
+  broadcaster?: string;
+  matchNumber?: string;
+  city?: string;
+  round?: number;
+  myStatus?: string;
+  previous?: Array<{ clubId: string; athleteId: string; shirtNumber: number | null; athlete: { name: string } }>;
   transmissionUrl: string | null;
   liveExternalFeed: boolean;
   competition: { name: string };
@@ -91,6 +100,7 @@ function PlayerEvalCard({
   fixtureId,
   onChange,
   onReload,
+  onRecording,
   onMonitor,
 }: {
   player: Player;
@@ -99,10 +109,13 @@ function PlayerEvalCard({
   fixtureId: string;
   onChange: (patch: Partial<Draft>) => void;
   onReload: () => Promise<void>;
+  onRecording: (delta: number) => void;
   onMonitor?: () => void;
 }) {
   const [minute, setMinute] = useState("");
   const [text, setText] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [noteFailed, setNoteFailed] = useState(false);
   const notes = Array.isArray(saved?.observations) ? saved.observations : [];
   return (
     <article className="space-y-2 rounded border border-border p-3">
@@ -128,7 +141,24 @@ function PlayerEvalCard({
       <div className="flex flex-wrap gap-2">
         <Input value={minute} onChange={(event) => setMinute(event.target.value)} placeholder="Minuto" className="h-11 w-24 text-foreground" />
         <Input value={text} onChange={(event) => setText(event.target.value)} placeholder="Anotação ao vivo" className="h-11 min-w-0 flex-1 text-foreground" />
-        <Button type="button" variant="outline" className="min-h-11" disabled={!text.trim()} onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/observations`, { athleteId: player.athlete.id, minute: Number(minute) || 0, text }).then(() => { setText(""); return onReload(); })}>Registrar</Button>
+        <Button type="button" variant="outline" className="min-h-11" disabled={recording || !text.trim()} onClick={async () => {
+          setRecording(true);
+          onRecording(1);
+          setNoteFailed(false);
+          try {
+            await api.post(`/captacao/competitions/fixtures/${fixtureId}/observations`, {
+              athleteId: player.athlete.id, minute: Number(minute) || 0, text,
+            });
+            setText("");
+            await onReload();
+          } catch {
+            setNoteFailed(true);
+          } finally {
+            setRecording(false);
+            onRecording(-1);
+          }
+        }}>Registrar</Button>
+        {noteFailed && <p role="alert">Confira as anotações antes de tentar novamente.</p>}
         <Button type="button" variant="ghost" className="min-h-11" onClick={() => onChange({ observation: `${draft.observation}\n${notes.map((item) => `${item.minute} min: ${item.text}`).join("\n")}`.trim() })}>Consolidar notas</Button>
         {onMonitor ? <Button type="button" variant="outline" className="min-h-11" onClick={onMonitor}>Monitorar</Button> : null}
       </div>
@@ -152,6 +182,14 @@ function fromSaved(row?: Evaluation): Draft {
 }
 
 export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
+  return <EvaluationBoard key={fixtureId} fixtureId={fixtureId} />;
+}
+
+function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
+  const [knownPlayer, setKnownPlayer] = useState("");
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [notesInFlight, setNotesInFlight] = useState(0);
+  const loadVersion = useRef(0);
   const [data, setData] = useState<Workspace | null>(null);
   const [side, setSide] = useState<"home" | "away">("home");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -166,7 +204,10 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
   const [error, setError] = useState("");
 
   async function load() {
+    const version = ++loadVersion.current;
     const res = await api.get<Workspace>(`/captacao/competitions/fixtures/${fixtureId}/workspace`);
+    if (version !== loadVersion.current || res.data.id !== fixtureId) return;
+    setError("");
     setData(res.data);
     setDrafts((current) => {
       const next = { ...current };
@@ -201,47 +242,62 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
   }
 
   async function save(athleteId: string, playerClubId: string, snapshot: Draft) {
-    setSaveState("saving");
-    try {
-      await api.post("/captacao/competitions/evaluations", {
-        fixtureId,
-        athleteId,
-        clubId: playerClubId,
-        score: snapshot.participation === "did_not_play" || snapshot.participation === "insufficient" ? null : snapshot.score,
-        observation: snapshot.observation,
-        position: snapshot.position,
-        recommendation: snapshot.recommendation,
-        technicalNotes: snapshot.notes,
-        videoRef: snapshot.video,
-        matchMinute: snapshot.minute === "" ? null : Number(snapshot.minute),
-        participation: snapshot.participation || null,
-        status: "draft",
-      });
-      setDrafts((current) => {
-        const now = current[athleteId];
-        if (!now || !sameDraft(now, snapshot)) return current;
-        return { ...current, [athleteId]: { ...now, dirty: false } };
-      });
-      setSaveState("saved");
-    } catch {
-      setSaveState("error");
-    }
+    await api.post("/captacao/competitions/evaluations", {
+      fixtureId,
+      athleteId,
+      clubId: playerClubId,
+      score: snapshot.participation === "did_not_play" || snapshot.participation === "insufficient" ? null : snapshot.score,
+      observation: snapshot.observation,
+      position: snapshot.position,
+      recommendation: snapshot.recommendation,
+      technicalNotes: snapshot.notes,
+      videoRef: snapshot.video,
+      matchMinute: snapshot.minute === "" ? null : Number(snapshot.minute),
+      participation: snapshot.participation || null,
+      status: "draft",
+    });
+    setDrafts((current) => {
+      const now = current[athleteId];
+      if (!now || !sameDraft(now, snapshot)) return current;
+      return { ...current, [athleteId]: { ...now, dirty: false } };
+    });
   }
 
   useEffect(() => {
     const dirty = Object.entries(drafts).filter(([, draft]) => draft.dirty);
-    if (!dirty.length || !data) return;
-    const timer = window.setTimeout(() => {
+    if (!dirty.length || !data || savingBatch || saveState === "error" || data.myStatus === "completed") return;
+    const timer = window.setTimeout(async () => {
+      setSavingBatch(true);
+      setSaveState("saving");
+      try {
         for (const [athleteId, snapshot] of dirty) {
           const player = data.roster.find((item) => item.athlete.id === athleteId);
-          if (player) void save(athleteId, player.clubId, snapshot);
+          if (!player) throw new Error("Atleta ausente.");
+          await save(athleteId, player.clubId, snapshot);
         }
+        await load();
+        setSaveState("saved");
+      } catch {
+        setSaveState("error");
+      } finally {
+        setSavingBatch(false);
+      }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [drafts, data]);
+  }, [drafts, data, saveState, savingBatch]);
 
   const coverage = side === "home" ? data?.coverage.home : data?.coverage.away;
   const dirtyCount = Object.values(drafts).filter((draft) => draft.dirty).length;
+  const completed = data?.myStatus === "completed";
+  const locked = !data?.myStatus || completed || savingBatch || notesInFlight > 0 || dirtyCount > 0 || saveState === "error";
+  const previous = data?.previous?.filter((p) => p.clubId === clubId) ?? [];
+  function changeSide(value: "home" | "away") {
+    setSide(value);
+    setKnownPlayer("");
+    setNewName("");
+    setNewNumber("");
+    setQuery("");
+  }
 
   return (
     <Cup360PageShell>
@@ -249,17 +305,26 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
       {data ? (
         <PageSection title={data.competition.name}>
           <div className="space-y-1 text-sm">
-            <p>{data.homeClub?.name ?? data.homeLabel ?? "A definir"} x {data.awayClub?.name ?? data.awayLabel ?? "A definir"}</p>
+            <p>{data.matchNumber && "#" + data.matchNumber + " · "}{data.homeLabel ?? data.homeClub?.name ?? "A definir"} × {data.awayLabel ?? data.awayClub?.name ?? "A definir"}</p>
+            <p>{data.round && "Rodada " + data.round + " · "}{data.city} {data.broadcaster}</p>
             <p className="text-muted-foreground">{data.group?.name ?? data.phase} · {data.dateLabel ?? "Data não publicada"} {data.timeLabel ?? ""} · {data.venue ?? "Local não publicado"} · {data.status}</p>
-            <p>{data.homeScore == null ? "Placar oficial ainda não publicado." : `Placar oficial ${data.homeScore} x ${data.awayScore ?? 0}`}</p>
-            <p>{data.officialReportAvailable ? "Súmula oficial disponível." : "Súmula oficial ainda não disponível. A lista abaixo é provisória."}</p>
+            <p>{data.homeScore == null || data.awayScore == null ? "Placar ainda não confirmado." : `Placar final ${data.homeScore} × ${data.awayScore}`}</p>
+            {data.reportIndex && <a href={data.reportUrl ?? data.reportIndex} className="block underline" target="_blank" rel="noreferrer">
+              {data.officialReportAvailable ? "Súmula conferida pela coordenação" : "Consultar súmulas da FPF"}
+            </a>}
+            {completed && <p>Avaliação concluída.</p>}
             {data.transmissionUrl ? <a className="text-primary underline" href={data.transmissionUrl} target="_blank" rel="noreferrer">Transmissão informada pela fonte</a> : <p>Link de transmissão não publicado.</p>}
             <p>{data.liveExternalFeed ? "" : "As anotações são internas. A FPF não é tratada como placar ao vivo."}</p>
-            <p>{saveState === "saving" ? "Salvando…" : saveState === "saved" ? "Salvo." : saveState === "error" ? "Falha ao salvar. A alteração continua nesta tela." : dirtyCount ? "Alterações ainda não salvas." : "Sem alterações pendentes."}</p>
+            <p role="status">{savingBatch ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar o jogo." : dirtyCount ? "Alterações ainda não salvas." : saveState === "saved" ? "Salvo." : "Sem alterações pendentes."}</p>
+            {saveState === "error" && <Button onClick={() => {
+              if (dirtyCount) {
+                setSaveState("idle");
+              } else void load().then(() => setSaveState("saved")).catch(() => setSaveState("error"));
+            }}>Tentar novamente</Button>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" className="min-h-11" variant={side === "home" ? "default" : "outline"} onClick={() => setSide("home")}>Mandante · {data.coverage.home.evaluated} avaliados</Button>
-            <Button type="button" className="min-h-11" variant={side === "away" ? "default" : "outline"} onClick={() => setSide("away")}>Visitante · {data.coverage.away.evaluated} avaliados</Button>
+            <Button type="button" className="min-h-11" variant={side === "home" ? "default" : "outline"} onClick={() => changeSide("home")}>Mandante · {data.coverage.home.evaluated} avaliados</Button>
+            <Button type="button" className="min-h-11" variant={side === "away" ? "default" : "outline"} onClick={() => changeSide("away")}>Visitante · {data.coverage.away.evaluated} avaliados</Button>
           </div>
         </PageSection>
       ) : null}
@@ -278,6 +343,7 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
             <option value="evaluated">Avaliados</option>
           </NativeSelect>
         </div>
+        <fieldset className="min-w-0 space-y-3" disabled={completed || !data}>
         {(["starter", "substitute"] as const).map((group) => {
           const groupPlayers = players.filter((player) => (group === "starter" ? player.role === "starter" : player.role !== "starter"));
           if (!groupPlayers.length) return null;
@@ -293,14 +359,26 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
                   fixtureId={fixtureId}
                   onChange={(patch) => update(player.athlete.id, patch)}
                   onReload={load}
+                  onRecording={(delta) => setNotesInFlight((value) => value + delta)}
                   onMonitor={data?.canCoordinate ? () => void api.post("/captacao/monitoring", { athleteId: player.athlete.id }).catch(() => setError("Não foi possível monitorar o atleta.")) : undefined}
                 />
               ))}
             </div>
           );
         })}
+        {!!previous.length && (
+          <NativeSelect aria-label="Atleta de outro jogo deste clube" value={knownPlayer} onChange={(e) => {
+            const player = previous.find((item) => item.athleteId === e.target.value);
+            setKnownPlayer(e.target.value);
+            setNewName(player?.athlete.name ?? "");
+            setNewNumber(String(player?.shirtNumber ?? ""));
+          }}>
+            <option value="">Novo atleta ou selecionar de outro jogo</option>
+            {previous.map((p) => <option key={p.athleteId} value={p.athleteId}>{p.athlete.name} · {p.shirtNumber}</option>)}
+          </NativeSelect>
+        )}
         <div className="grid gap-2 sm:grid-cols-4">
-          <Input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nome publicado" className="h-11 text-foreground" />
+          <Input disabled={!!knownPlayer} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nome publicado" className="h-11 text-foreground" />
           <Input value={newNumber} onChange={(event) => setNewNumber(event.target.value)} placeholder="Camisa" className="h-11 text-foreground" />
           <NativeSelect value={newRole} onChange={(event) => setNewRole(event.target.value as "starter" | "substitute")}>
             <option value="starter">Titular provisório</option>
@@ -308,17 +386,23 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
           </NativeSelect>
           <Button type="button" className="min-h-11" disabled={!clubId || !newName.trim()} onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/roster`, {
             clubId,
+            athleteId: knownPlayer || undefined,
             sourceAthleteId: `manual-${clubId}-${newNumber || newName}`,
             name: newName.trim(),
             shirtNumber: newNumber ? Number(newNumber) : null,
             role: newRole,
-          }).then(() => { setNewName(""); void load(); })}>Incluir na lista provisória</Button>
+          }).then(() => { setNewName(""); setNewNumber(""); setKnownPlayer(""); return load(); })
+            .catch(() => setError("Confira a equipe, a camisa e o cadastro em jogos anteriores."))}>Incluir na lista provisória</Button>
         </div>
+        </fieldset>
+        {data?.canCoordinate && data.reportIndex && clubId && (
+          <FpfReportReview key={clubId} fixtureId={fixtureId} clubId={clubId} roster={data.roster} reportUrl={data.reportUrl} reload={load} />
+        )}
       </PageSection>
 
       <PageSection title="Fechamento">
         <p className="text-sm">Neste time: {coverage?.evaluated ?? 0} avaliados e {coverage?.untouched ?? 0} sem avaliação. Não é obrigatório avaliar todos.</p>
-        <Button type="button" className="min-h-11" onClick={() => setConfirm(true)}>Concluir avaliação</Button>
+        <Button type="button" className="min-h-11" disabled={locked} onClick={() => setConfirm(true)}>Concluir avaliação</Button>
         {data?.canCoordinate ? data.assignments.filter((row) => row.status === "completed").map((row) => (
           <Button key={row.userId} type="button" variant="outline" className="min-h-11" onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "reopen", userId: row.userId }).then(() => load())}>
             Reabrir {row.user?.name ?? "avaliação"}
@@ -334,7 +418,11 @@ export function MatchEvaluationBoard({ fixtureId }: { fixtureId: string }) {
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Voltar</AlertDialogCancel>
-              <AlertDialogAction onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "complete" })}>Concluir</AlertDialogAction>
+              <AlertDialogAction disabled={locked} onClick={() => {
+                if (locked) return;
+                void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "complete" })
+                  .then(() => load()).catch(() => setError("Não foi possível confirmar a conclusão. Atualize o jogo."));
+              }}>Concluir</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

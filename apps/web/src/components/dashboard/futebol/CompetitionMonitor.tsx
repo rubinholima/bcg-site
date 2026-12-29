@@ -9,7 +9,10 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
+import { CompetitionCalendar, CopinhaSync, type CalendarMatch } from "./CompetitionCalendar";
+
 type Competition = {
+  sourceKey: string;
   id: string;
   name: string;
   season: string;
@@ -27,20 +30,7 @@ type Detail = Competition & {
   liveScoreFeed: boolean;
   coordinatorUserId?: string | null;
   groups: Array<{ id: string; name: string; city: string | null; clubs: Array<{ id: string; name: string; state: string | null }> }>;
-  fixtures: Array<{
-    id: string;
-    phase: string;
-    status: string;
-    dateLabel?: string | null;
-    timeLabel?: string | null;
-    venue?: string | null;
-    homeLabel?: string | null;
-    awayLabel?: string | null;
-    homeScore?: number | null;
-    awayScore?: number | null;
-    sourceUrl?: string | null;
-    assignments: Array<{ id: string; userId: string; status: string; deadlineAt?: string | null }>;
-  }>;
+  fixtures: CalendarMatch[];
 };
 
 type Assignment = {
@@ -53,6 +43,11 @@ type Assignment = {
   targetAthlete?: { id: string; name: string } | null;
   fixture: {
     id: string;
+    matchNumber?: string | null;
+    broadcaster?: string;
+    transmissionUrl?: string | null;
+    city?: string;
+    round?: number;
     phase?: string;
     status?: string;
     venue?: string | null;
@@ -82,6 +77,7 @@ function actionLabel(status: string) {
 }
 
 const FILTERS = [
+  ["all", "Todos"],
   ["upcoming", "Próximos"],
   ["today", "Hoje"],
   ["in_progress", "Em avaliação"],
@@ -100,9 +96,15 @@ export function CompetitionMonitor() {
   const [summary, setSummary] = useState<Array<{ fixtureId: string; home: string; away: string; coaches: Array<{ id: string; name: string | null; status: string }>; bands: Record<string, number> }>>([]);
   const [reopen, setReopen] = useState<{ fixtureId: string; userId: string; name: string } | null>(null);
   const [message, setMessage] = useState("");
-  const [fixtureId, setFixtureId] = useState("");
-  const [coachId, setCoachId] = useState("");
-  const [deadline, setDeadline] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [mineError, setMineError] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  function refresh() {
+    setRevision((value) => value + 1);
+    setPlan([]);
+    setReadiness([]);
+  }
   const [coaches, setCoaches] = useState<Array<{ id: string; label: string }>>([]);
   const [internal, setInternal] = useState<Array<{ competition: string; season: number; category: string; matches: number }>>([]);
   const [manualName, setManualName] = useState("");
@@ -119,44 +121,97 @@ export function CompetitionMonitor() {
       setTenants(list);
       if (list[0]) setTenantId(list[0].id);
     }).catch(() => setTenants([]));
-    void api.get<Assignment[]>(`/captacao/competitions/mine?filter=${matchFilter}`).then((res) => setMine(res.data ?? [])).catch(() => setMine([]));
-  }, [matchFilter]);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setMine([]);
+    setMineError(false);
+    void api.get<Assignment[]>(`/captacao/competitions/mine?filter=${matchFilter}`, { signal })
+      .then(({ data }) => { if (!signal.aborted) setMine(data); })
+      .catch(() => { if (!signal.aborted) setMineError(true); });
+    return () => controller.abort();
+  }, [matchFilter, revision]);
 
   useEffect(() => {
     if (!tenantId) return;
-    void api.get<Competition[]>(`/captacao/competitions?tenantId=${tenantId}`).then((res) => {
-      setRows(res.data ?? []);
-      if (res.data?.[0]) setSelectedId(res.data[0].id);
-    }).catch(() => setRows([]));
-    void api.get<{ coaches: Array<{ id: string; label: string }> }>(`/captacao/competitions/selectors?tenantId=${tenantId}`).then((res) => setCoaches(res.data?.coaches ?? [])).catch(() => setCoaches([]));
-    void api.get<typeof internal>(`/captacao/competitions/internal?tenantId=${tenantId}`).then((res) => setInternal(res.data ?? [])).catch(() => setInternal([]));
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRows([]);
+    setCoaches([]);
+    setSelectedId("");
+    setDetail(null);
+    setInternal([]);
+    setPlan([]);
+    setReadiness([]);
+    setMessage("");
+    void api.get<Competition[]>(`/captacao/competitions?tenantId=${tenantId}`, { signal }).then(({ data }) => {
+      if (signal.aborted) return;
+      setRows(data);
+      setSelectedId(data.find((row) => row.sourceKey === "fpf:copinha-sil:2027")?.id ?? data[0]?.id ?? "");
+    }).catch(() => { if (!signal.aborted) setMessage("Não foi possível consultar as competições deste clube."); });
+    void api.get<{ coaches: Array<{ id: string; label: string }> }>(`/captacao/competitions/selectors?tenantId=${tenantId}`, { signal })
+      .then(({ data }) => { if (!signal.aborted) setCoaches(data.coaches); }).catch(() => {});
+    void api.get<typeof internal>(`/captacao/competitions/internal?tenantId=${tenantId}`, { signal })
+      .then(({ data }) => { if (!signal.aborted) setInternal(data); }).catch(() => {});
+    return () => controller.abort();
   }, [tenantId]);
 
   useEffect(() => {
     if (!selectedId) return;
-    void api.get<Detail>(`/captacao/competitions/${selectedId}`).then((res) => {
-      setDetail(res.data);
-      setManagedCoordinatorId(res.data?.coordinatorUserId ?? "");
-    }).catch(() => setDetail(null));
-    void api.get<typeof summary>(`/captacao/competitions/${selectedId}/evaluation-summary`).then((res) => setSummary(res.data ?? [])).catch(() => setSummary([]));
-  }, [selectedId]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDetailError(false);
+    setSummary([]);
+    void api.get<Detail>(`/captacao/competitions/${selectedId}`, { signal }).then(({ data }) => {
+      if (signal.aborted) return;
+      setDetail(data);
+      setManagedCoordinatorId(data.coordinatorUserId ?? "");
+    }).catch(() => {
+      if (!signal.aborted) {
+        setDetail(null);
+        setDetailError(true);
+      }
+    });
+    void api.get<typeof summary>(`/captacao/competitions/${selectedId}/evaluation-summary`, { signal })
+      .then(({ data }) => { if (!signal.aborted) setSummary(data); }).catch(() => {});
+    return () => controller.abort();
+  }, [selectedId, revision]);
 
   async function sync() {
-    const res = await api.post<{ groups: number; clubs: number; fixtureListAvailable: boolean }>("/captacao/competitions/sync-groups", { tenantId });
-    setMessage(`Boletim aplicado: ${res.data.groups} grupos e ${res.data.clubs} clubes. Tabela de jogos ainda não publicada pela FPF.`);
-    const list = await api.get<Competition[]>(`/captacao/competitions?tenantId=${tenantId}`);
-    setRows(list.data ?? []);
-    if (list.data?.[0]) setSelectedId(list.data[0].id);
+    setSyncing(true);
+    try {
+      const { data } = await api.post<{ competitionId: string; groups: number; clubs: number }>("/captacao/competitions/sync-groups", { tenantId });
+      const list = await api.get<Competition[]>(`/captacao/competitions?tenantId=${tenantId}`);
+      setRows(list.data);
+      setDetail(null);
+      setSelectedId(data.competitionId);
+      setMessage(`Cadastro conferido · ${data.groups} grupos e ${data.clubs} clubes.`);
+      refresh();
+    } catch {
+      setMessage("Não foi possível conferir o boletim.");
+    } finally {
+      setSyncing(false);
+    }
   }
 
   return (
     <Cup360PageShell
       actions={
         <>
-          <NativeSelect value={tenantId} onChange={(event) => setTenantId(event.target.value)}>
+          <NativeSelect aria-label="Clube" disabled={syncing} value={tenantId} onChange={(event) => {
+            setDetail(null);
+            setSelectedId("");
+            setReopen(null);
+            setSummary([]);
+            setManagedCoordinatorId("");
+            setActivationCoordinatorId("");
+            setTenantId(event.target.value);
+          }}>
             {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
           </NativeSelect>
-          <Button type="button" onClick={() => void sync()} disabled={!tenantId}>Sincronizar boletim</Button>
+          <Button type="button" onClick={() => void sync()} disabled={syncing || !tenantId}>Sincronizar boletim</Button>
           <Button type="button" variant="outline" asChild>
             <Link href="/dashboard/futebol/captacao/competicoes/ranking">Ranking de talentos</Link>
           </Button>
@@ -166,7 +221,7 @@ export function CompetitionMonitor() {
       <PageSection title="Competições">
         <div className="flex flex-wrap gap-2">
           {rows.map((row) => (
-            <Button key={row.id} type="button" variant={row.id === selectedId ? "default" : "outline"} onClick={() => setSelectedId(row.id)}>
+            <Button key={row.id} type="button" variant={row.id === selectedId ? "default" : "outline"} onClick={() => { if (selectedId !== row.id) { setDetail(null); setSelectedId(row.id); } }}>
               {row.name}
             </Button>
           ))}
@@ -176,23 +231,27 @@ export function CompetitionMonitor() {
             <p>Temporada {detail.season} · {detail.startsOn?.slice(0, 10)} a {detail.endsOn?.slice(0, 10)}</p>
             <p>Fonte {detail.lastSyncStatus ?? "ainda não sincronizada"} {detail.lastSyncAt ? `· ${detail.lastSyncAt.slice(0, 16).replace("T", " ")}` : ""}</p>
             {detail.sourceUrl ? <a className="text-primary underline" href={detail.sourceUrl} target="_blank" rel="noreferrer">Documento oficial</a> : null}
-            <p>{detail.fixtureListAvailable ? "Tabela importada." : "A FPF ainda não publicou a tabela de 2027 neste canal."} Placar ao vivo oficial: não verificado.</p>
+            <p>{detail.fixtureListAvailable ? "Jogos cadastrados." : "Nenhum jogo importado."}</p>
+            {detail.sourceKey === "fpf:copinha-sil:2027" && <CopinhaSync key={detail.id} id={detail.id} onApplied={refresh} />}
             {detail.lastSyncError ? <p className="text-amber-200">{detail.lastSyncError}</p> : null}
           </div>
-        ) : <p className="mt-3 text-sm text-muted-foreground">Nenhuma competição neste clube.</p>}
+        ) : detailError ? <Button variant="outline" onClick={refresh}>Falha ao abrir competição. Tentar novamente</Button> :
+          <p className="mt-3 text-sm text-muted-foreground">{selectedId ? "Carregando competição…" : "Selecione uma competição."}</p>}
         {message ? <p className="mt-2 text-sm">{message}</p> : null}
       </PageSection>
 
       <PageSection title="Meus jogos" action={
-        <NativeSelect value={matchFilter} onChange={(event) => setMatchFilter(event.target.value)}>
+        <NativeSelect aria-label="Filtrar meus jogos" value={matchFilter} onChange={(event) => setMatchFilter(event.target.value)}>
           {FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </NativeSelect>
       }>
-        {mine.length ? mine.map((item) => (
+        {mineError ? <Button onClick={refresh}>Falha ao abrir meus jogos. Tentar novamente</Button> : mine.length ? mine.map((item) => (
           <div key={item.id} className="flex flex-col gap-2 rounded border border-border p-3 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium">{item.fixture.competition.name}</p>
-              <p>{item.fixture.homeClub?.name ?? item.fixture.homeLabel ?? "A definir"} x {item.fixture.awayClub?.name ?? item.fixture.awayLabel ?? "A definir"}</p>
+              <p>{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} × {item.fixture.awayLabel ?? item.fixture.awayClub?.name ?? "A definir"}</p>
+              <p>{item.fixture.round && "Rodada " + item.fixture.round + " · "}{item.fixture.city} {item.fixture.broadcaster}</p>
+              {item.fixture.transmissionUrl && <a target="_blank" rel="noreferrer" className="underline" href={item.fixture.transmissionUrl}>Assistir</a>}
               <p className="text-muted-foreground">
                 {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}
               </p>
@@ -206,7 +265,13 @@ export function CompetitionMonitor() {
         )) : <p className="text-sm text-muted-foreground">Nenhum jogo neste filtro.</p>}
       </PageSection>
 
-      <PageSection title="Grupos e clubes">
+      <PageSection title="Calendário e cobertura">
+        {detail && <CompetitionCalendar key={detail.id} fixtures={detail.fixtures} groups={detail.groups} coaches={coaches} refresh={refresh} />}
+        <Button type="button" variant="outline" disabled={!detail} onClick={() => void api.post(`/captacao/competitions/${selectedId}/fixtures/knockout`, { label: "Fase eliminatória" }).then(refresh).catch(() => setMessage("Não foi possível reservar a vaga."))}>Reservar mata-mata</Button>
+      </PageSection>
+
+      <details className="rounded border border-border p-3">
+        <summary className="cursor-pointer">Grupos e clubes</summary>
         <div className="grid gap-3 md:grid-cols-2">
           {detail?.groups.map((group) => (
             <div key={group.id} className="rounded border border-border p-2">
@@ -215,28 +280,7 @@ export function CompetitionMonitor() {
             </div>
           ))}
         </div>
-      </PageSection>
-
-      <PageSection title="Calendário">
-        {detail?.fixtures.length ? detail.fixtures.map((fixture) => (
-          <button key={fixture.id} type="button" className="block w-full rounded border border-border p-2 text-left text-sm" onClick={() => setFixtureId(fixture.id)}>
-            <span>{fixture.phase === "knockout" ? "Mata-mata" : "Fase de grupos"} · {fixture.status}</span>
-            <span className="mt-1 block">{fixture.homeLabel ?? "A definir"} x {fixture.awayLabel ?? "A definir"}</span>
-            <span className="block text-muted-foreground">{fixture.dateLabel ?? "Data não publicada"} {fixture.timeLabel ?? ""} {fixture.venue ? `· ${fixture.venue}` : ""}</span>
-            {fixture.homeScore != null ? <span className="block">Placar oficial {fixture.homeScore} x {fixture.awayScore ?? 0}</span> : <span className="block">Escalação: provisória até a súmula oficial</span>}
-            <span className="block">Avaliadores: {fixture.assignments.length}</span>
-          </button>
-        )) : <p className="text-sm text-muted-foreground">Sem jogos datados. A fase eliminatória pode ser reservada antes dos clubes serem definidos.</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <NativeSelect value={coachId} onChange={(event) => setCoachId(event.target.value)} className="max-w-md">
-            <option value="">Treinador</option>
-            {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.label}</option>)}
-          </NativeSelect>
-          <Input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} className="h-9 text-foreground" />
-          <Button type="button" variant="outline" disabled={!fixtureId || !coachId} onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/assignments`, { userId: coachId, deadlineAt: deadline || null }).then(() => setMessage("Designação salva. Nenhuma notificação foi enviada."))}>Designar</Button>
-          <Button type="button" variant="outline" disabled={!selectedId} onClick={() => void api.post(`/captacao/competitions/${selectedId}/fixtures/knockout`, { label: "Fase eliminatória" }).then(() => setMessage("Vaga de mata-mata reservada, sem data inventada."))}>Reservar mata-mata</Button>
-        </div>
-      </PageSection>
+      </details>
 
       <PageSection title="Ativar monitoramento de atletas">
         <label className="mb-2 block text-sm" htmlFor="activation-coordinator">Coordenador responsável (opcional)</label>
@@ -280,7 +324,7 @@ export function CompetitionMonitor() {
       <PageSection title="Prontidão">
         <Button type="button" variant="outline" className="min-h-11" onClick={() => void api.get<{ readiness: typeof readiness }>(`/captacao/competitions/intelligence?tenantId=${tenantId}`).then((res) => setReadiness(res.data?.readiness ?? []))}>Atualizar indicadores</Button>
         {readiness.map((row) => (
-          <p key={row.id} className="text-sm">{row.monitoringStatus ?? "Monitoramento ativo"} · {row.coordinatorStatus ?? "Coordenador não definido"} · {row.name} · {row.season} · {row.origin} · times {row.teams} · grupos {row.groups} · jogos {row.fixtures} · sem designação {row.unassigned} · avaliações {row.evaluations} · agenda automática {row.syncEnabled ? "ligada" : "desligada"}{row.fixturesPending ? " · tabela oficial pendente" : ""}</p>
+          <p key={row.id} className="text-sm">{row.monitoringStatus ?? "Monitoramento ativo"} · {row.coordinatorStatus ?? "Coordenador não definido"} · {row.name} · {row.season} · {row.origin} · times {row.teams} · grupos {row.groups} · jogos {row.fixtures} · sem designação {row.unassigned} · avaliações {row.evaluations} · agenda automática {row.syncEnabled ? "ligada" : "desligada"}{row.fixturesPending ? " · tabela ainda não importada" : ""}</p>
         ))}
       </PageSection>
 

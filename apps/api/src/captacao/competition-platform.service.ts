@@ -15,6 +15,7 @@ import {
   syncPlan,
   withCoordinatorHistory,
 } from '../federation/competition-platform.logic';
+import { COPINHA_KEY, type ScheduleCorrection } from '../federation/fpf/copinha-2027';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
 import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, selectDueNotices, type GroupFact } from '../federation/competition-intelligence.logic';
 import { assertCanManageOpportunity } from '../federation/talent-monitor.logic';
@@ -190,9 +191,12 @@ export class CompetitionPlatformService {
     })));
     const fixtures = await this.prisma.externalCompetitionFixture.findMany({
       where: { competition: { tenantId }, status: { not: 'pending_teams' } },
-      include: { competition: true, homeClub: true, awayClub: true },
-      orderBy: { dateLabel: 'asc' },
-      take: 200,
+      select: {
+        id: true, homeLabel: true, awayLabel: true, dateLabel: true, timeLabel: true, venue: true, status: true,
+        competition: { select: { name: true, category: true, season: true } },
+        homeClub: { select: { name: true } }, awayClub: { select: { name: true } },
+      },
+      orderBy: [{ dateLabel: 'asc' }, { timeLabel: 'asc' }],
     });
     return {
       coaches,
@@ -245,7 +249,7 @@ export class CompetitionPlatformService {
           lastSyncError: item.lastSyncError,
           sourceKey: item.sourceKey,
           lineupsPending: item.federation === 'fpf' && item.fixtures.every((fixture) => fixture.roster.every((slot) => slot.provisional !== false)),
-          limitation: item.federation === 'fpf' && item._count.fixtures === 0 ? 'A federação ainda não publicou a tabela neste canal.' : null,
+          limitation: item.federation === 'fpf' && item._count.fixtures === 0 ? 'Tabela ainda não importada. Confira a prévia da sincronização.' : null,
           syncEnabled: item.syncEnabled,
           fixturesPending: item._count.fixtures === 0,
           monitoringStatus: readiness.monitoringStatus,
@@ -258,21 +262,35 @@ export class CompetitionPlatformService {
   }
 
   async bulkAssign(body: { fixtureIds: string[]; userIds: string[]; confirm: boolean }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    this.guard(coordinator);
+    const fixtureIds = [...new Set(body.fixtureIds)];
+    const userIds = [...new Set(body.userIds)];
+    if (!fixtureIds.length || !userIds.length) throw new BadRequestException('Selecione jogos e avaliadores.');
     const existing = await this.prisma.externalMatchAssignment.findMany({
-      where: { userId: { in: body.userIds } },
+      where: { userId: { in: userIds } },
       include: { fixture: true },
     });
     const conflicts: string[] = [];
-    for (const fixtureId of body.fixtureIds) {
-      const fixture = await this.prisma.externalCompetitionFixture.findUnique({ where: { id: fixtureId }, include: { competition: true } });
-      if (!fixture) continue;
-      this.tenants.assertCanAccessTenant(allowed, fixture.competition.tenantId);
-      for (const userId of body.userIds) {
-        const conflict = scheduleConflict(
-          existing.map((row) => ({ userId: row.userId, fixtureId: row.fixtureId, kickoffMs: row.fixture.kickoffAt?.getTime() ?? null })),
-          { userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null },
-        );
-        if (conflict) conflicts.push(`${userId}:${fixtureId}`);
+    const slots = existing.map(({ userId, fixtureId, fixture }) => ({
+      userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+    }));
+    const fixtures = await this.prisma.externalCompetitionFixture.findMany({
+      where: { id: { in: fixtureIds } }, include: { competition: true },
+    });
+    if (fixtures.length !== fixtureIds.length) throw new BadRequestException('Jogo não encontrado.');
+    for (const tenantId of new Set(fixtures.map((item) => item.competition.tenantId))) {
+      this.tenants.assertCanAccessTenant(allowed, tenantId);
+      const eligible = await this.prisma.userTenant.count({
+        where: { tenantId, userId: { in: userIds }, user: { blocked: false } },
+      });
+      if (eligible !== userIds.length) throw new BadRequestException('Avaliador indisponível para o clube.');
+    }
+    for (const fixture of fixtures) {
+      for (const userId of userIds) {
+        if (existing.some((row) => row.userId === userId && row.fixtureId === fixture.id)) continue;
+        const slot = { userId, fixtureId: fixture.id, kickoffMs: fixture.kickoffAt?.getTime() ?? null };
+        if (scheduleConflict(slots, slot)) conflicts.push(userId + ':' + fixture.id);
+        slots.push(slot);
       }
     }
     try {
@@ -281,8 +299,8 @@ export class CompetitionPlatformService {
       throw new BadRequestException(error instanceof Error ? error.message : 'Designação recusada.');
     }
     let created = 0;
-    for (const fixtureId of body.fixtureIds) {
-      for (const userId of body.userIds) {
+    for (const fixtureId of fixtureIds) {
+      for (const userId of userIds) {
         const current = await this.prisma.externalMatchAssignment.findUnique({
           where: { fixtureId_userId: { fixtureId, userId } },
         });
@@ -390,6 +408,7 @@ export class CompetitionPlatformService {
 
   async runScheduled(now = new Date()) {
     const environmentEnabled = process.env.SCOUTING_SYNC_ENABLED === '1';
+    if (!environmentEnabled) return { executed: 0, scheduled: false, notices: 0 };
     const due = await this.prisma.externalCompetition.findMany({ where: { syncEnabled: true } });
     let executed = 0;
     for (const competition of due) {
@@ -403,6 +422,19 @@ export class CompetitionPlatformService {
         intervalHours: competition.syncIntervalHours ?? 24,
       });
       if (!decision.run) continue;
+      if (competition.sourceKey === COPINHA_KEY) {
+        try {
+          await this.competitions.syncCopinha(competition.id, [competition.tenantId], undefined, now);
+          executed++;
+        } catch (error) {
+          await this.prisma.externalCompetition.updateMany({
+            where: { id: competition.id, updatedAt: competition.updatedAt },
+            data: { lastSyncStatus: 'rejected', lastSyncError: error instanceof BadRequestException ? error.message : 'Falha na sincronização FPF.',
+              nextSyncAt: new Date(decision.nextSyncAtMs) },
+          });
+        }
+        continue;
+      }
       const fixtures = await this.prisma.externalCompetitionFixture.count({ where: { competitionId: competition.id } });
       await this.prisma.externalCompetition.update({
         where: { id: competition.id },
@@ -416,7 +448,6 @@ export class CompetitionPlatformService {
       });
       executed += fixtures >= 0 ? 1 : 0;
     }
-    if (!environmentEnabled) return { executed, scheduled: false, notices: 0 };
     const assignments = await this.prisma.externalMatchAssignment.findMany({ include: { fixture: true } });
     const tasks = await this.prisma.talentTask.findMany();
     const notices = selectDueNotices([
@@ -430,11 +461,14 @@ export class CompetitionPlatformService {
     return deliverScoutingNotice({ ...input, alreadySent: input.alreadySent ?? [], inApp: true, email: false, transport: 'mock' });
   }
 
-  async manualSync(competitionId: string, allowed: string[] | null, coordinator: boolean) {
+  async manualSync(competitionId: string, allowed: string[] | null, coordinator: boolean, token?: string, correction?: ScheduleCorrection) {
     this.guard(coordinator);
     const competition = await this.prisma.externalCompetition.findUnique({ where: { id: competitionId } });
     if (!competition) throw new BadRequestException('Competição não encontrada.');
     this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    if (competition.sourceKey === COPINHA_KEY) {
+      return this.competitions.syncCopinha(competitionId, allowed, token, undefined, correction);
+    }
     try {
       syncPlan({ enabled: competition.syncEnabled, manual: true });
       claimSync({ lockUntilMs: competition.syncLockUntil?.getTime() ?? null, nowMs: Date.now() });
