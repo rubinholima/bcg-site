@@ -12,6 +12,8 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { type ScoutingProspect } from "@/lib/captacao-types";
 import { formatDateDayMonYear } from "@/lib/format-date";
+import { TryoutManagerEvaluationSections } from "./TryoutManagerEvaluationSections";
+import { useTryoutManagerCoachEvaluations } from "./useTryoutManagerCoachEvaluations";
 
 function canDecideAsGerente(role: string | null | undefined): boolean {
   if (!role) return false;
@@ -37,10 +39,14 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
   const allowed = canDecideAsGerente(role);
   const decision = prospect.managerDecision ?? "pendente";
   const tryoutStage = prospect.tryoutEffectiveStage ?? prospect.tryoutWorkflowStage;
+  const needsCoachDossier = tryoutStage === "aguardando_gerencia";
+  const { state: coachEvalState, reload: reloadCoachEvaluations, blocksDecision } =
+    useTryoutManagerCoachEvaluations(prospect.id, needsCoachDossier);
   const showForm =
     allowed &&
     (tryoutStage === "aguardando_gerencia" || prospect.evaluationOutcome === "aprovado") &&
     (decision === "pendente" || decision === "ajuste");
+  const decisionLocked = showForm && blocksDecision;
 
   const [presentationDate, setPresentationDate] = useState(prospect.presentationDate ?? "");
   const [notes, setNotes] = useState("");
@@ -63,6 +69,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
   if (!inTryoutManager) return null;
 
   async function submit(decision: "aprovado" | "reprovado" | "ajuste") {
+    if (decisionLocked) return;
     if (decision === "reprovado" && !notes.trim()) {
       setFeedback({
         open: true,
@@ -136,6 +143,21 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
             <p className="whitespace-pre-wrap text-sm">{prospect.managerDecisionNotes}</p>
           ) : null}
 
+          {needsCoachDossier ? (
+            <TryoutManagerEvaluationSections
+              className="space-y-6 border-t border-border/50 pt-4"
+              prospect={prospect}
+              coachState={coachEvalState}
+              onRetryCoachEvaluations={() => void reloadCoachEvaluations()}
+            />
+          ) : null}
+
+          {decisionLocked ? (
+            <p className="text-sm text-amber-200/90" role="status">
+              Aguarde o carregamento das avaliações do treinador ou corrija o erro antes de decidir.
+            </p>
+          ) : null}
+
           {showForm ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2 sm:col-span-2">
@@ -164,7 +186,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
               <div className="flex flex-wrap gap-2 sm:col-span-2">
                 <Button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || decisionLocked}
                   className="min-h-[44px] bg-emerald-600 hover:bg-emerald-600/90"
                   onClick={() => void submit("aprovado")}
                 >
@@ -174,7 +196,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={saving}
+                  disabled={saving || decisionLocked}
                   className="min-h-[44px]"
                   onClick={() => void submit("reprovado")}
                 >
@@ -183,7 +205,7 @@ export function CaptacaoManagerDecisionPanel({ prospect, initialDecision, onUpda
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={saving}
+                  disabled={saving || decisionLocked}
                   className="min-h-[44px]"
                   onClick={() => void submit("ajuste")}
                 >

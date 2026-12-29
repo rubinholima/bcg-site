@@ -852,7 +852,7 @@ export function TryOutHub({ tenants, initialTenantId }: Props) {
       </Dialog>
 
       <Dialog open={dialog === "manager"} onOpenChange={(o) => !o && setDialog(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[min(92vh,920px)] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Decisão da gerência</DialogTitle>
           </DialogHeader>
