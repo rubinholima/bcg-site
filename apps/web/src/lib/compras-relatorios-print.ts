@@ -3,7 +3,7 @@ import { formatDateDayMonYear } from "@/lib/format-date";
 import { printHtmlDocument } from "@/lib/futebol-relatorios-print";
 import { REPORT_PRINT_BREAK_CSS, wrapPrintRootDocument } from "@/lib/report-print-layout";
 import type { ComprasEstoqueReport, ConsolidatedPurchaseReport } from "@/lib/compras-relatorios-types";
-import { scopeLabel } from "@/lib/compras-relatorios-types";
+import { PURCHASE_ORIGINS, scopeLabel } from "@/lib/compras-relatorios-types";
 
 const ADM = {
   emerald: "#059669",
@@ -236,6 +236,8 @@ export function consolidatedFilterText(report: ConsolidatedPurchaseReport): stri
     consolidatedPeriodText(report),
     report.filters.departmentName ? `Departamento: ${report.filters.departmentName}` : "Todos os departamentos",
     report.filters.productName ? `Produto: ${report.filters.productName}` : "Todos os produtos",
+    report.filters.supplierName ? `Fornecedor: ${report.filters.supplierName}` : "Todos os fornecedores",
+    report.filters.origin ? PURCHASE_ORIGINS[report.filters.origin] : "Todas as origens",
     report.filters.categoryLabel ? `Categoria: ${report.filters.categoryLabel}` : "Todas as categorias",
   ];
   return parts.join(" · ");

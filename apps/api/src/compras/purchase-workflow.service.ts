@@ -5,6 +5,9 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { randomUUID } from 'node:crypto';
+import { dateKeyInBrazil } from '../common/brazil-time.util';
+import { receiveInventory } from './inventory-receipt.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { HelloSignService } from '../hello-sign/hello-sign.service';
 import { StockMovementsService } from './stock-movements.service';
@@ -961,8 +964,19 @@ export class PurchaseWorkflowService {
       partial?: boolean;
       receivedQuantities?: Array<{ requestItemId?: string; description: string; quantity: number }>;
     },
+    actor: { userId: string; name: string },
   ) {
     const req = await this.findRequisition(requisitionId);
+    await this.assertActorTenant(actor.userId, req.tenantId);
+    this.assertFootballManagerApproved(req);
+    if (!req.isPatrimonial) {
+      const result = await this.prisma.$transaction((tx) => receiveInventory(tx, req.tenantId, actor, {
+        requisitionId, receipt: input, requestKey: randomUUID(), today: dateKeyInBrazil(new Date()),
+      }), { isolationLevel: 'Serializable' });
+      const received = await this.findRequisition(requisitionId);
+      if (result.status === 'received') await this.notifyRequesterDecision(received, undefined, 'O material da sua requisição foi recebido.');
+      return received;
+    }
     if (
       req.status !== REQUISITION_STATUS.EM_COMPRA &&
       req.status !== REQUISITION_STATUS.RECEBIMENTO_PARCIAL
@@ -1003,28 +1017,6 @@ export class PurchaseWorkflowService {
             purchaseOrderId: order?.id ?? null,
           },
         });
-      }
-    } else if (!input.partial) {
-      for (const item of items) {
-        if (!item.productId) continue;
-        const movement = await this.stockMovements.create({
-          productId: item.productId,
-          quantity: item.quantity,
-          type: 'purchase',
-          unitPrice: item.estimatedUnitPrice,
-          referenceType: 'requisition',
-          referenceId: requisitionId,
-          notes: `Recebimento requisição ${requisitionId}`,
-        });
-        if (item.requestItemId) {
-          stockReceiptItems.push({
-            movementId: movement.id,
-            requestItemId: item.requestItemId,
-            productId: item.productId,
-            quantity: item.quantity,
-            ...(item.unit ? { unit: item.unit } : {}),
-          });
-        }
       }
     }
 
@@ -1571,6 +1563,13 @@ export class PurchaseWorkflowService {
         createdByUserId: actorUserId ?? req.requestedByUserId,
       });
     }
+  }
+
+  async notifyInventoryReceipt(requisitionId: string) {
+    const received = await this.prisma.purchaseRequisition.findUnique({
+      where: { id: requisitionId }, select: { id: true, requestedByUserId: true },
+    });
+    if (received) await this.notifyRequesterDecision(received, undefined, 'O material da sua requisição foi recebido.');
   }
 
   private async notifyRequesterDecision(

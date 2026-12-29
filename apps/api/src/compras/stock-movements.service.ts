@@ -111,7 +111,7 @@ export class StockMovementsService {
         },
       }),
       this.prisma.product.update({
-        where: { id: dto.productId },
+        where: { id: dto.productId, currentStock: product.currentStock },
         data: productUpdate,
       }),
     ]);

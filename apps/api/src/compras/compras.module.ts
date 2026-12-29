@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { S3Module } from '../s3/s3.module';
+import { InventoryEntriesController } from './inventory-entries.controller';
+import { InventoryEntriesService } from './inventory-entries.service';
 import { AuthModule } from '../auth/auth.module';
 import { ModulesModule } from '../modules/modules.module';
 import { HelloSignModule } from '../hello-sign/hello-sign.module';
@@ -34,8 +37,9 @@ import { ProcurementCapabilityGuard } from './procurement-capability.guard';
 import { ProcurementPermissionsController } from './procurement-permissions.controller';
 
 @Module({
-  imports: [AuthModule, ModulesModule, HelloSignModule],
+  imports: [AuthModule, ModulesModule, HelloSignModule, S3Module],
   controllers: [
+    InventoryEntriesController,
     SuppliersController,
     ProductsController,
     PurchaseRequisitionsController,
@@ -52,6 +56,7 @@ import { ProcurementPermissionsController } from './procurement-permissions.cont
     ProcurementPermissionsController,
   ],
   providers: [
+    InventoryEntriesService,
     ProcurementAccessService,
     ProcurementCapabilityGuard,
     ProcurementAuditService,

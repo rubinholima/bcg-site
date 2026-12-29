@@ -84,6 +84,10 @@ export const PURCHASE_REPORT_PERIOD_MODES = [
 export type PurchaseReportPeriodMode = (typeof PURCHASE_REPORT_PERIOD_MODES)[number]["value"];
 
 export const PROVISIONAL_PURCHASE_TOTAL = "Total provisório — conciliação pendente";
+export const PURCHASE_ORIGINS: Record<string,string> = {
+  direct: "Compra direta", order: "Pedido de compra", requisition: "Requisição sem pedido",
+  historical: "Entrada histórica", stock: "Compra em estoque",
+};
 
 export type ConsolidatedPurchaseReport = {
   tenant: { id: string; name: string; slug: string };
@@ -98,6 +102,9 @@ export type ConsolidatedPurchaseReport = {
     departmentName: string | null;
     productId: string | null;
     productName: string | null;
+    supplierId?: string;
+    supplierName?: string;
+    origin?: string;
     inventoryKind: string | null;
     categoryLabel: string | null;
   };
@@ -105,6 +112,7 @@ export type ConsolidatedPurchaseReport = {
   hasPeriodRecords: boolean;
   unassignedEntries: number;
   manualEntries: ConsolidatedPurchaseReport["currencies"];
+  pendingDirect: ConsolidatedPurchaseReport["currencies"];
   currencies: Array<{
     currency: string;
     grandTotal: number | null;
@@ -129,8 +137,9 @@ export type ConsolidatedPurchaseReport = {
 
 export function consolidatedSections(report: ConsolidatedPurchaseReport) {
   return [
-    ...report.currencies.map((block) => ({ label: "Compras", block })),
-    ...report.manualEntries.map((block) => ({ label: "Entradas manuais de estoque — compra não comprovada", block })),
+    ...report.currencies.map((block) => ({ label: block.provisional ? "Compras com ressalvas" : "Compras confirmadas", block })),
+    ...report.pendingDirect.map((block) => ({ label: "Compras diretas pendentes de conciliação", block })),
+    ...report.manualEntries.map((block) => ({ label: "Entradas históricas pendentes de classificação", block })),
   ];
 }
 

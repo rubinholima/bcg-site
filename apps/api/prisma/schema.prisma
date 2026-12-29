@@ -162,6 +162,7 @@ model Tenant {
   inventoryCategories     InventoryCategory[]
   inventoryDepartments    InventoryDepartment[]
   purchaseRequisitions    PurchaseRequisition[]
+  inventoryEntries        InventoryEntry[]
   purchaseQuoteInvites    PurchaseQuoteInvite[]
   purchaseOrders          PurchaseOrder[]
   purchaseSettings        PurchaseSetting[]
@@ -412,6 +413,7 @@ model BchOperationalRole {
 
 /// Contas a pagar / receber internas (ADM Financeiro). Omie permanece só para relatórios gerenciais.
 model FinanceiroLancamento {
+  inventoryEntry InventoryEntry?
   id           String   @id @default(cuid())
   tenantId     String
   tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3490,6 +3492,7 @@ model VaultAuditLog {
 // ========== DEPARTAMENTO DE COMPRAS (Adm) ==========
 // Fornecedor (por tenant/clube)
 model Supplier {
+  inventoryEntries InventoryEntry[]
   id          String   @id @default(cuid())
   tenantId    String
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3612,6 +3615,7 @@ model InventoryCategory {
 
 // Requisição de compra — solicitante, itens, cotações, aprovações
 model PurchaseRequisition {
+  inventoryEntries InventoryEntry[]
   id                String   @id @default(cuid())
   tenantId          String
   tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3772,6 +3776,7 @@ model TiSupportTicket {
 
 // Ordem de compra — vinculada a fornecedor (e opcionalmente à requisição)
 model PurchaseOrder {
+  inventoryEntries InventoryEntry[]
   id               String   @id @default(cuid())
   tenantId         String
   tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -4505,6 +4510,7 @@ model RhPayrollDocument {
 
 /// Departamento destino/origem em movimentações manuais de estoque (relatórios ADM).
 model InventoryDepartment {
+  inventoryEntries InventoryEntry[]
   id        String   @id @default(cuid())
   tenantId  String
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -4521,6 +4527,10 @@ model InventoryDepartment {
 
 // Movimentação de estoque — entrada (compra), saída (requisição), ajuste
 model StockMovement {
+  entryId       String?
+  entry         InventoryEntry? @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  entryItemId   String?
+  entryUnit     String?
   id            String   @id @default(cuid())
   productId     String
   product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -4535,7 +4545,48 @@ model StockMovement {
   createdAt     DateTime @default(now())
   @@index([productId])
   @@index([departmentId])
+  @@index([entryId])
   @@index([createdAt])
+}
+
+/// Receipt metadata only. StockMovement remains the sole source of quantities.
+model InventoryEntry {
+  id              String @id @default(cuid())
+  tenantId        String
+  tenant          Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  requestKey      String
+  invoiceKey      String?
+  origin          String
+  status          String
+  historical      Boolean @default(false)
+  receivedOn      DateTime @db.Date
+  purchasedOn     DateTime? @db.Date
+  currency        String @default("BRL")
+  supplierId      String?
+  supplier        Supplier? @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  departmentId    String?
+  department      InventoryDepartment? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  orderId         String?
+  order           PurchaseOrder? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  requisitionId   String?
+  requisition     PurchaseRequisition? @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
+  financeId       String? @unique
+  finance         FinanceiroLancamento? @relation(fields: [financeId], references: [id], onDelete: Restrict)
+  invoiceNumber   String?
+  invoiceSeries   String?
+  evidenceId      String?
+  source          String?
+  reason          String?
+  operatorId      String
+  operatorName    String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  movements       StockMovement[]
+  @@unique([tenantId, requestKey])
+  @@unique([tenantId, invoiceKey])
+  @@index([tenantId, receivedOn])
+  @@index([orderId])
+  @@index([requisitionId])
 }
 
 // ========== RH (Departamento de Futebol / Adm) ==========

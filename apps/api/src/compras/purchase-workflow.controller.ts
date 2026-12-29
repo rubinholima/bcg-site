@@ -418,6 +418,7 @@ export class PurchaseWorkflowController {
   @Post('requisitions/:id/receive')
   @RequireModule('adm_compras')
   receive(
+    @Req() req: AuthedRequest,
     @Param('id') id: string,
     @Body()
     body: {
@@ -428,7 +429,7 @@ export class PurchaseWorkflowController {
       receivedQuantities?: Array<{ requestItemId?: string; description: string; quantity: number }>;
     },
   ) {
-    return this.workflow.receiveGoods(id, body);
+    return this.workflow.receiveGoods(id, body, requestActor(req.user));
   }
 
   @Post('requisitions/:id/send-receipt-signature')

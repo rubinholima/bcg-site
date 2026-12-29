@@ -112,16 +112,18 @@ export function PurchaseOrdersComprasPanel({
                   </div>
                 </TableCell>
                 <TableCell>{o.supplier?.name}</TableCell>
-                <TableCell>{PO_STATUS[o.status] ?? o.status}</TableCell>
+                <TableCell>{o.status !== "received" && o._count?.inventoryEntries ? "Recebimento parcial" : PO_STATUS[o.status] ?? o.status}</TableCell>
                 <TableCell>
                   {o.totalAmount != null
                     ? o.totalAmount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
                     : "—"}
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button type="button" size="icon" variant="ghost" onClick={() => { setEdit(o); setDialogOpen(true); }}>
+                  {o.status === "received" ? "Recebido" : o._count?.inventoryEntries || (o.requisitionId && o.status !== "draft") ? (
+                    <span className="text-xs text-muted-foreground">Receber em Estoque ou Compras</span>
+                  ) : <Button type="button" size="icon" variant="ghost" onClick={() => { setEdit(o); setDialogOpen(true); }}>
                     <Pencil className="h-4 w-4" />
-                  </Button>
+                  </Button>}
                 </TableCell>
               </TableRow>
             ))}

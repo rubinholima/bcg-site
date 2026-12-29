@@ -43,7 +43,8 @@ export class ComprasReportsController {
   @Get('estoque-compras')
   @UseGuards(ModuleAccessGuard)
   @RequireModule([...REPORT_MODULES])
-  estoqueCompras(
+  async estoqueCompras(
+    @Req() req: Request & { user: CognitoJwtPayload },
     @Query('tenantId') tenantId: string,
     @Query('scope') scope?: string,
     @Query('from') from?: string,
@@ -52,7 +53,7 @@ export class ComprasReportsController {
     @Query('inventoryKind') inventoryKind?: string,
   ) {
     return this.service.buildReport({
-      tenantId,
+      tenantId: await this.tenantInScope(req, tenantId),
       scope: scope ?? 'geral',
       from,
       to,
@@ -71,6 +72,13 @@ export class ComprasReportsController {
     return this.service.listReportProducts(await this.tenantInScope(req, tenantId));
   }
 
+  @Get('suppliers')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule([...REPORT_MODULES])
+  async suppliers(@Req() req: Request & { user: CognitoJwtPayload }, @Query('tenantId') tenantId: string) {
+    return this.service.reportSuppliers(await this.tenantInScope(req, tenantId));
+  }
+
   @Get('compras-consolidadas')
   @UseGuards(ModuleAccessGuard)
   @RequireModule([...REPORT_MODULES])
@@ -85,6 +93,8 @@ export class ComprasReportsController {
     @Query('to') to?: string,
     @Query('departmentName') departmentName?: string,
     @Query('productId') productId?: string,
+    @Query('supplierId') supplierId?: string,
+    @Query('origin') origin?: string,
     @Query('inventoryKind') inventoryKind?: string,
   ) {
     return this.service.buildConsolidatedPurchaseReport({
@@ -97,6 +107,8 @@ export class ComprasReportsController {
       to,
       departmentName,
       productId,
+      supplierId,
+      origin,
       inventoryKind,
     });
   }

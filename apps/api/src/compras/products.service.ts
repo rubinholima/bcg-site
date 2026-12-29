@@ -5,7 +5,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { InventoryCategoriesService } from './inventory-categories.service';
-import { computeEntryPricing, decimalToNumber, toDecimal } from './product-pricing.util';
+import { randomUUID } from 'node:crypto';
+import { dateKeyInBrazil } from '../common/brazil-time.util';
+import { calendar, postStock, type Operator } from './inventory-entry.util';
+import { computeEntryPricing, decimalToNumber } from './product-pricing.util';
 
 function parseSquadTags(raw: Prisma.JsonValue | null): string[] | null {
   if (raw == null) return null;
@@ -32,9 +35,11 @@ export class ProductsService {
     search?: string,
     inventoryKind?: string,
     squadTag?: string,
+    allowed?: string[] | null,
   ) {
     const where: Prisma.ProductWhereInput = {};
     if (tenantId) where.tenantId = tenantId;
+    else if (allowed) where.tenantId = { in: allowed };
     if (search?.trim()) {
       where.OR = [
         { name: { contains: search.trim(), mode: 'insensitive' as const } },
@@ -71,7 +76,7 @@ export class ProductsService {
     return product;
   }
 
-  async create(dto: CreateProductDto) {
+  async create(dto: CreateProductDto, actor: Operator) {
     const tenant = await this.prisma.tenant.findUnique({ where: { id: dto.tenantId } });
     if (!tenant) throw new NotFoundException(`Tenant "${dto.tenantId}" não encontrado`);
 
@@ -103,24 +108,13 @@ export class ProductsService {
       });
 
       if (initialQty > 0 && initialPrice != null) {
-        const pricing = computeEntryPricing(0, null, initialQty, initialPrice);
-        await tx.stockMovement.create({
-          data: {
-            productId: product.id,
-            quantity: initialQty,
-            type: 'adjustment',
-            unitPrice: toDecimal(initialPrice),
-            notes: 'Cadastro inicial do produto',
-          },
-        });
-        return tx.product.update({
+        const entry = await tx.inventoryEntry.create({ data: { tenantId: dto.tenantId, requestKey: randomUUID(),
+          origin: 'opening', status: 'classified', operatorId: actor.userId, operatorName: actor.name,
+          receivedOn: calendar(dateKeyInBrazil(new Date())) } });
+        await postStock(tx, product, actor, { entryId: entry.id, quantity: initialQty, currency: 'BRL',
+          type: 'opening', unitPrice: new Prisma.Decimal(initialPrice).toDecimalPlaces(2) });
+        return tx.product.findUniqueOrThrow({
           where: { id: product.id },
-          data: {
-            currentStock: pricing.newStock,
-            purchasePrice: toDecimal(pricing.purchasePrice),
-            currentPrice: toDecimal(pricing.currentPrice),
-            averagePrice: toDecimal(pricing.averagePrice),
-          },
           include: { tenant: { select: { id: true, name: true, slug: true, categories: true } } },
         });
       }
@@ -165,13 +159,17 @@ export class ProductsService {
 
   async remove(id: string) {
     await this.findOne(id);
+    if (await this.prisma.stockMovement.count({ where: { productId: id } })) {
+      throw new BadRequestException('Produto com histórico de estoque não pode ser excluído.');
+    }
     await this.prisma.product.delete({ where: { id } });
   }
 
   /** Produtos com currentStock <= stockMin (estoque mínimo). */
-  async getStockAlerts(tenantId?: string) {
+  async getStockAlerts(tenantId?: string, allowed?: string[] | null) {
     const where: Prisma.ProductWhereInput = { stockMin: { gt: 0 } };
     if (tenantId) where.tenantId = tenantId;
+    else if (allowed) where.tenantId = { in: allowed };
     const products = await this.prisma.product.findMany({
       where,
       include: { tenant: { select: { id: true, name: true, slug: true, categories: true } } },

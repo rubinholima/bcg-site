@@ -54,6 +54,7 @@ import {
 import { useInventoryCategories } from "@/hooks/useInventoryCategories";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { NativeSelect } from "@/components/ui/native-select";
+import { InventoryWorkspace, modes, type WorkspaceMode } from "./InventoryWorkspace";
 import { Tenant } from "@/types/tenant";
 import { ProductFormDialog, type ProductRow } from "../compras/components/ProductFormDialog";
 
@@ -98,13 +99,14 @@ export default function AdmEstoquePage() {
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductRow | null>(null);
 
+  const [workspace, setWorkspace] = useState<{ mode: WorkspaceMode; productId?: string }>();
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveProduct, setMoveProduct] = useState<ProductRow | null>(null);
   const [moveQty, setMoveQty] = useState("");
-  const [moveDir, setMoveDir] = useState<"in" | "out">("in");
+
   const [moveNote, setMoveNote] = useState("");
   const [moveDepartmentId, setMoveDepartmentId] = useState("");
-  const [moveUnitPrice, setMoveUnitPrice] = useState("");
+
   const [moveSaving, setMoveSaving] = useState(false);
   const [inventoryDepartments, setInventoryDepartments] = useState<InventoryDepartmentRow[]>([]);
   const [deptDialogOpen, setDeptDialogOpen] = useState(false);
@@ -249,10 +251,10 @@ export default function AdmEstoquePage() {
   const openMove = (p: ProductRow) => {
     setMoveProduct(p);
     setMoveQty("1");
-    setMoveDir("in");
+
     setMoveNote("");
     setMoveDepartmentId("");
-    setMoveUnitPrice("");
+
     setMoveOpen(true);
   };
 
@@ -301,19 +303,7 @@ export default function AdmEstoquePage() {
     const n = parseInt(moveQty, 10);
     if (!Number.isFinite(n) || n <= 0) return;
 
-    const priceStr = moveUnitPrice.replace(",", ".").trim();
-    const unitPrice = priceStr ? parseFloat(priceStr) : undefined;
-
-    if (moveDir === "in" && (unitPrice == null || !Number.isFinite(unitPrice) || unitPrice < 0)) {
-      setFeedback({
-        open: true,
-        title: "Preço obrigatório",
-        message: "Informe o preço unitário da entrada para atualizar estoque e preço médio.",
-      });
-      return;
-    }
-
-    if (moveDir === "out" && !moveDepartmentId) {
+    if (!moveDepartmentId) {
       setFeedback({
         open: true,
         title: "Departamento obrigatório",
@@ -322,7 +312,7 @@ export default function AdmEstoquePage() {
       return;
     }
 
-    const signed = moveDir === "in" ? n : -n;
+    const signed = -n;
     setMoveSaving(true);
     try {
       await api.post("/compras/stock-movements", {
@@ -330,8 +320,7 @@ export default function AdmEstoquePage() {
         quantity: signed,
         type: "adjustment",
         notes: moveNote.trim() || undefined,
-        ...(moveDir === "out" ? { departmentId: moveDepartmentId } : {}),
-        ...(moveDir === "in" && unitPrice != null ? { unitPrice } : {}),
+        departmentId: moveDepartmentId,
       });
       setMoveOpen(false);
       await loadData();
@@ -379,6 +368,10 @@ export default function AdmEstoquePage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
+            {(Object.keys(modes) as WorkspaceMode[]).map((mode) => (
+              <Button key={mode} type="button" variant={mode === "entry" ? "default" : "outline"}
+                disabled={!tenantId || tenantsLoading} onClick={() => setWorkspace({ mode })}>{modes[mode]}</Button>
+            ))}
             <Button
               type="button"
               className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-900/20"
@@ -709,6 +702,13 @@ export default function AdmEstoquePage() {
         onSuccess={() => void loadData()}
       />
 
+      {workspace && selectedTenant && <InventoryWorkspace key={tenantId} tenantId={tenantId}
+        company={selectedTenant.name} {...workspace} close={() => setWorkspace(undefined)}
+        saved={(message) => {
+          setWorkspace(undefined);
+          setFeedback({ open: true, title: "Estoque", message });
+          void loadData();
+        }} />}
       <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
         <DialogContent className="text-foreground max-w-md">
           <DialogHeader>
@@ -724,18 +724,18 @@ export default function AdmEstoquePage() {
             <div className="flex gap-2">
               <Button
                 type="button"
-                variant={moveDir === "in" ? "default" : "outline"}
+                variant="outline"
                 className="flex-1 gap-2"
-                onClick={() => setMoveDir("in")}
+                onClick={() => { setMoveOpen(false); setWorkspace({ mode: "entry", productId: moveProduct?.id }); }}
               >
                 <TrendingUp className="h-4 w-4" />
                 Entrada
               </Button>
               <Button
                 type="button"
-                variant={moveDir === "out" ? "default" : "outline"}
+                variant="default"
                 className="flex-1 gap-2"
-                onClick={() => setMoveDir("out")}
+                disabled
               >
                 <TrendingDown className="h-4 w-4" />
                 Saída
@@ -750,19 +750,7 @@ export default function AdmEstoquePage() {
                 min={1}
               />
             </div>
-            {moveDir === "in" ? (
-              <div className="space-y-2">
-                <Label>Preço unitário (R$) *</Label>
-                <Input
-                  inputMode="decimal"
-                  className="text-foreground"
-                  value={moveUnitPrice}
-                  onChange={(e) => setMoveUnitPrice(e.target.value)}
-                  placeholder="0,00"
-                />
-              </div>
-            ) : null}
-            {moveDir === "out" ? (
+
               <div className="space-y-2">
                 <Label>Departamento *</Label>
                 <NativeSelect
@@ -778,7 +766,6 @@ export default function AdmEstoquePage() {
                   ))}
                 </NativeSelect>
               </div>
-            ) : null}
             <div className="space-y-2">
               <Label>Observação (opcional)</Label>
               <Input value={moveNote} onChange={(e) => setMoveNote(e.target.value)} placeholder="Ex.: entrega fornecedor X" />
@@ -789,7 +776,7 @@ export default function AdmEstoquePage() {
               Cancelar
             </Button>
             <Button type="button" disabled={moveSaving} onClick={() => void submitMove()}>
-              {moveSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirmar"}
+              {moveSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirmar saída"}
             </Button>
           </DialogFooter>
         </DialogContent>

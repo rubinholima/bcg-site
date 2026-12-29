@@ -50,6 +50,9 @@ export type ConsolidatedSourceLine = {
   provisional?: boolean;
   reconciliationOnly?: boolean;
   manualEntry?: boolean;
+  pendingDirect?: boolean;
+  supplierId?: string | null;
+  origin?: string;
 };
 
 export type ConsolidatedProductRow = {
@@ -394,6 +397,9 @@ export function linesFromPurchaseDocument(input: {
   purchasedAt: Date;
   applyPartialReceipt?: boolean;
   partialStatus?: boolean;
+  postedQuantities?: number[];
+  supplierId?: string | null;
+  origin?: string;
   recordedTotalOnly?: boolean;
   hasRequisition?: boolean;
   mutableDocument?: boolean;
@@ -414,8 +420,8 @@ export function linesFromPurchaseDocument(input: {
   const partial = input.applyPartialReceipt !== false && (receipt.partial === true || input.partialStatus === true);
   const received = new Map<string, number>();
   const seenReceiptItems = new Set<string>();
-  let validPartial = partial && Array.isArray(receipt.receivedQuantities) && receipt.receivedQuantities.length > 0;
-  for (const row of partial && Array.isArray(receipt.receivedQuantities) ? receipt.receivedQuantities : []) {
+  let validPartial = partial && (!!input.postedQuantities || (Array.isArray(receipt.receivedQuantities) && receipt.receivedQuantities.length > 0));
+  for (const row of partial && !input.postedQuantities && Array.isArray(receipt.receivedQuantities) ? receipt.receivedQuantities : []) {
     const id = purchaseItemId(row?.requestItemId);
     const quantity = asNumber(row?.quantity);
     const matches = id ? parsed.filter((item) => item.requestItemId === id) : [];
@@ -460,7 +466,7 @@ export function linesFromPurchaseDocument(input: {
       (input.hasRequisition && !id));
     unresolvedDocument ||= provisional;
     // An ambiguous partial receipt cannot justify the entire order.
-    const quantity = partial ? (id ? received.get(id) ?? 0 : 0) : orderedQuantity;
+    const quantity = partial ? input.postedQuantities?.[index] ?? (id ? received.get(id) ?? 0 : 0) : orderedQuantity;
     if (quantity === 0) return [];
     if (id && productId && !provisional) representedItems.set(id, { productId, quantity, unit: receiptUnit(item.unit) });
     const amount = ordered.length === 1 && net != null

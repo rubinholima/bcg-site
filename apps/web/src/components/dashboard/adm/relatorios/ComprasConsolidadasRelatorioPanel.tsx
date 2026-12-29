@@ -30,6 +30,7 @@ import {
 } from "@/lib/compras-relatorios-print";
 import {
   PURCHASE_REPORT_PERIOD_MODES,
+  PURCHASE_ORIGINS,
   PROVISIONAL_PURCHASE_TOTAL,
   consolidatedEmptyMessage,
   consolidatedSections,
@@ -97,6 +98,9 @@ export function ComprasConsolidadasRelatorioPanel() {
   const [inventoryKind, setInventoryKind] = useState("");
   const [productId, setProductId] = useState("");
   const [productSearch, setProductSearch] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [origin, setOrigin] = useState("");
   const [departments, setDepartments] = useState<string[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
   const categoryOptions = useMemo(() => Array.from(
@@ -123,6 +127,8 @@ export function ComprasConsolidadasRelatorioPanel() {
   }, [tenants]);
 
   const clearSelection = () => {
+    setSupplierId("");
+    setOrigin("");
     setDepartmentName("");
     setInventoryKind("");
     setProductSearch("");
@@ -144,6 +150,7 @@ export function ComprasConsolidadasRelatorioPanel() {
 
   useEffect(() => {
     setDepartments([]);
+    setSuppliers([]);
     setProducts([]);
     setFiltersError("");
     setFiltersLoading(!!tenantId);
@@ -154,9 +161,11 @@ export function ComprasConsolidadasRelatorioPanel() {
     Promise.all([
       api.get<string[]>(`/compras/reports/departments?${query}`, options),
       api.get<ProductOption[]>(`/compras/reports/products?${query}`, options),
-    ]).then(([deps, catalog]) => {
+      api.get<{ id: string; name: string }[]>(`/compras/reports/suppliers?${query}`, options),
+    ]).then(([deps, catalog, vendors]) => {
       if (controller.signal.aborted) return;
-      if (!Array.isArray(deps.data) || !Array.isArray(catalog.data)) throw new Error();
+      if (!Array.isArray(deps.data) || !Array.isArray(catalog.data) || !Array.isArray(vendors.data)) throw new Error();
+      setSuppliers(vendors.data);
       setDepartments([...new Set([...deps.data, "Sem departamento"])]);
       setProducts(catalog.data);
     }).catch((error) => {
@@ -173,7 +182,7 @@ export function ComprasConsolidadasRelatorioPanel() {
     setPreviewHtml(null);
     setBusy(false);
     return () => activeRequest.current?.abort();
-  }, [tenantId, periodMode, year, quarter, month, from, to, departmentName, inventoryKind, productId]);
+  }, [tenantId, periodMode, year, quarter, month, from, to, departmentName, inventoryKind, productId, supplierId, origin]);
 
   const visibleProducts = useMemo(() => {
     const term = productSearch.trim().toLocaleLowerCase("pt-BR");
@@ -208,12 +217,14 @@ export function ComprasConsolidadasRelatorioPanel() {
       if (departmentName.trim()) params.set("departmentName", departmentName.trim());
       if (inventoryKind.trim()) params.set("inventoryKind", inventoryKind.trim());
       if (productId.trim()) params.set("productId", productId.trim());
+      if (supplierId) params.set("supplierId", supplierId);
+      if (origin) params.set("origin", origin);
       const { data } = await api.get<ConsolidatedPurchaseReport>(
         `/compras/reports/compras-consolidadas?${params}`, { signal: controller.signal },
       );
       if (controller.signal.aborted) return null;
       if (data?.tenant?.id !== tenantId || !data.filters || !Array.isArray(data.currencies) ||
-          !Array.isArray(data.manualEntries) || !Array.isArray(data.reconciliationNotices) ||
+          !Array.isArray(data.pendingDirect) || !Array.isArray(data.manualEntries) || !Array.isArray(data.reconciliationNotices) ||
           typeof data.hasPeriodRecords !== "boolean") throw new Error("Resposta inválida");
       setReport(data);
       return data;
@@ -365,6 +376,16 @@ export function ComprasConsolidadasRelatorioPanel() {
             placeholder="Todas"
             options={categoryOptions}
           />
+        </div>
+        <div className="space-y-2">
+          <DashboardFieldLabel accent="emerald">Fornecedor</DashboardFieldLabel>
+          <NativeSelectField value={supplierId} onChange={(e) => setSupplierId(e.target.value)} placeholder="Todos"
+            options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
+        </div>
+        <div className="space-y-2">
+          <DashboardFieldLabel accent="emerald">Origem</DashboardFieldLabel>
+          <NativeSelectField value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="Todas"
+            options={Object.entries(PURCHASE_ORIGINS).map(([value,label]) => ({ value,label }))} />
         </div>
         <div className="space-y-2 sm:col-span-2">
           <DashboardFieldLabel accent="emerald">Produto</DashboardFieldLabel>

@@ -25,6 +25,7 @@ export interface OrderItem {
 }
 
 export interface PurchaseOrderRow {
+  _count?: { inventoryEntries: number };
   id: string;
   tenantId: string;
   requisitionId: string | null;
@@ -263,7 +264,7 @@ export function PurchaseOrderFormDialog({
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
                   >
-                    {ORDER_STATUSES.map((s) => (
+                    {ORDER_STATUSES.filter((s) => s !== "received" || (!edit.requisitionId && !items.some((i) => i.productId))).map((s) => (
                       <option key={s} value={s}>
                         {s}
                       </option>

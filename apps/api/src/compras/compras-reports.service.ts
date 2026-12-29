@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { verifiedEntries } from './inventory-entry.util';
 import { Prisma } from '@prisma/client';
 import { addDaysToDateKey, dayStartBrazil } from '../common/brazil-time.util';
-import { PURCHASE_EXECUTION_SNAPSHOT } from './procurement-item-identity.util';
+import { purchaseItemId, PURCHASE_EXECUTION_SNAPSHOT } from './procurement-item-identity.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber } from './product-pricing.util';
 import { INVENTORY_KIND_LABELS } from './inventory-kinds';
@@ -50,6 +51,10 @@ const MOVEMENT_TYPE_LABELS: Record<string, string> = {
   purchase: 'Entrada — compra/recebimento',
   requisition: 'Saída — requisição',
   adjustment: 'Ajuste manual',
+  opening: 'Saldo inicial',
+  donation: 'Doação',
+  return: 'Devolução',
+  transfer: 'Transferência',
 };
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -211,6 +216,7 @@ export class ComprasReportsService {
         orderBy: [{ createdAt: 'desc' }],
         take: 5000,
         include: {
+          entry: { select: { origin: true, currency: true, department: { select: { name: true } } } },
           department: { select: { name: true } },
           product: {
             select: {
@@ -250,23 +256,22 @@ export class ComprasReportsService {
       movements = rows
         .map((row) => {
           const linked = row.referenceId ? requisitionsById.get(row.referenceId) : undefined;
-          const departmentName =
-            row.department?.name ??
-            linked?.departmentName ??
-            (row.notes?.toUpperCase().includes('COZINHA') ? 'COZINHA' : null);
-
-          const unitPrice = row.unitPrice != null ? decimalToNumber(row.unitPrice) : null;
-          const totalValue = unitPrice != null ? Math.abs(row.quantity) * unitPrice : null;
+          const departmentName = row.department?.name ?? row.entry?.department?.name ?? linked?.departmentName ?? null;
+          // This legacy stock output has only BRL columns.
+          const price = row.entry && row.entry.currency !== 'BRL' ? null : row.unitPrice;
+          const unitPrice = decimalToNumber(price);
+          const totalValue = price?.mul(Math.abs(row.quantity)).toNumber() ?? null;
 
           return {
             id: row.id,
             date: row.createdAt.toISOString(),
             direction: movementDirectionLabel(row.quantity),
             type: row.type,
-            typeLabel: MOVEMENT_TYPE_LABELS[row.type] ?? row.type,
+            typeLabel: row.entry?.origin === 'direct' ? 'Entrada — compra direta' :
+              MOVEMENT_TYPE_LABELS[row.entry?.origin ?? row.type] ?? MOVEMENT_TYPE_LABELS[row.type] ?? row.type,
             productName: row.product.name,
             sku: row.product.sku,
-            unit: row.product.unit,
+            unit: row.entryUnit ?? row.product.unit,
             inventoryKind: row.product.inventoryKind,
             inventoryKindLabel: inventoryKindLabel(row.product.inventoryKind),
             quantity: row.quantity,
@@ -471,6 +476,10 @@ export class ComprasReportsService {
     return new Map(rows.map((row) => [row.slug, row.name]));
   }
 
+  reportSuppliers(tenantId: string) {
+    return this.prisma.supplier.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  }
+
   async buildConsolidatedPurchaseReport(input: {
     tenantId: string;
     periodMode?: string;
@@ -481,6 +490,8 @@ export class ComprasReportsService {
     to?: string;
     departmentName?: string;
     productId?: string;
+    supplierId?: string;
+    origin?: string;
     inventoryKind?: string;
   }) {
     const tenantId = input.tenantId?.trim();
@@ -490,6 +501,12 @@ export class ComprasReportsService {
     const departmentFilter = department?.toLocaleUpperCase('pt-BR');
     const productFilter = reportParameter(input.productId) ?? null;
     const categoryFilter = reportParameter(input.inventoryKind) ?? null;
+
+    const origin = reportParameter(input.origin);
+    const supplierId = reportParameter(input.supplierId);
+    if (origin && !['direct','order','requisition','historical','stock'].includes(origin)) throw new BadRequestException('Origem inválida.');
+    const supplier = supplierId ? await this.prisma.supplier.findFirst({ where: { id: supplierId, tenantId }, select: { name: true } }) : null;
+    if (supplierId && !supplier) throw new BadRequestException('Fornecedor inválido.');
 
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -503,6 +520,7 @@ export class ComprasReportsService {
         status: { notIn: ['cancelled', 'draft'] },
         OR: [
           { status: 'received' },
+          { status: 'approved', requisitionId: null, inventoryEntries: { some: { tenantId, origin: 'order' } } },
           { requisition: { tenantId, receipt: { isNot: null }, status: { in: [
             'recebimento_parcial', 'recebida_compras', 'aguardando_assinatura', 'concluida',
           ] } } },
@@ -510,6 +528,10 @@ export class ComprasReportsService {
         ],
       },
       include: {
+        inventoryEntries: { where: { tenantId, origin: 'order' }, select: {
+          department: { select: { name: true } },
+          movements: { select: { entryItemId: true, quantity: true } },
+        } },
         requisition: {
           select: {
             id: true,
@@ -527,7 +549,7 @@ export class ComprasReportsService {
 
     const eligible = orders.filter((order) =>
       (!order.requisitionId || order.requisition?.tenantId === tenantId) &&
-      orderIsCompletedPurchase({
+      (order.inventoryEntries.length > 0 && !order.requisitionId || orderIsCompletedPurchase({
         status: order.status,
         requisition: order.requisition?.tenantId === tenantId
           ? {
@@ -536,7 +558,7 @@ export class ComprasReportsService {
               hasReceipt: !!order.requisition.receipt,
             }
           : null,
-      }),
+      })),
     );
     const coveredRequisitionIds = new Set(
       eligible.flatMap((order) => order.requisition?.tenantId === tenantId ? [order.requisition.id] : []),
@@ -572,7 +594,7 @@ export class ComprasReportsService {
       };
       for (const key of keys) contexts.set(key, context);
       if (!inPeriod) return;
-      lines.push(...document.lines);
+      lines.push(...document.lines.map((line) => ({ ...line, supplierId: input.supplierId, origin: input.origin })));
     };
 
     const executedOrders = keptOrders.map((order) => ({
@@ -601,7 +623,7 @@ export class ComprasReportsService {
         currency: true,
         items: true,
         receipt: { select: { receivedAt: true, metadata: true } },
-        selectedQuote: { select: { requisitionId: true, items: true } },
+        selectedQuote: { select: { requisitionId: true, supplierId: true, items: true } },
         approvals: { select: { id: true, role: true, decision: true, decidedAt: true, notes: true } },
       },
     });
@@ -631,15 +653,22 @@ export class ComprasReportsService {
       });
       // The automatic quote-to-order path copies the estimate into totalAmount.
       const recordedAmount = snapshot?.actualAmount ?? execution?.actualAmount ?? (order.quoteId ? null : order.totalAmount);
+      const items = Array.isArray(snapshot?.items) && snapshot.items.length ? snapshot.items : order.items;
+      const posted = order.inventoryEntries.flatMap((e) => e.movements);
+      const postedQuantities = !fullyReceived && posted.length && Array.isArray(items) ? items.map((item, index) => {
+        const id = purchaseItemId((item as { requestItemId?: string })?.requestItemId) ?? 'line-' + index;
+        return posted.filter((m) => m.entryItemId === id).reduce((sum, m) => sum + m.quantity, 0);
+      }) : undefined;
       const keys = [`order:${order.id}`];
       if (request) keys.push(`requisition:${request.id}`);
       remember({
         sourceId: order.id,
-        departmentName: request?.departmentName ?? null,
+        departmentName: request?.departmentName ?? order.inventoryEntries[0]?.department?.name ?? null,
+        origin: 'order', supplierId: order.supplierId, postedQuantities,
         currency: request?.currency ?? null,
-        items: Array.isArray(snapshot?.items) && snapshot.items.length ? snapshot.items : order.items,
+        items,
         requestItems: request?.items,
-        partialStatus: request?.status === 'recebimento_parcial',
+        partialStatus: !!postedQuantities || request?.status === 'recebimento_parcial',
         orderTotal: recordedAmount,
         pricingBreakdown: null,
         receiptMetadata: request?.receipt?.metadata ?? null,
@@ -658,6 +687,7 @@ export class ComprasReportsService {
       const immutableItems = [snapshot?.items, quote?.items].find((items) => Array.isArray(items) && items.length);
       remember({
         sourceId: request.id,
+        supplierId: quote?.supplierId, origin: 'requisition',
         departmentName: request.departmentName,
         currency: request.currency,
         items: immutableItems ?? request.items,
@@ -680,6 +710,7 @@ export class ComprasReportsService {
       where: {
         quantity: { gt: 0 },
         product: { tenantId },
+        entryId: null,
         OR: [
           {
             createdAt: {
@@ -743,9 +774,34 @@ export class ComprasReportsService {
         categoryLabel: INVENTORY_KIND_LABELS[movement.product.inventoryKind] ?? movement.product.inventoryKind,
         purchasedAt: context?.purchasedAt ?? movement.createdAt,
         manualEntry,
+        origin: manualEntry ? 'historical' : 'stock',
         provisional: manualEntry || isPurchaseReference,
         reconciliationOnly: unresolved,
       });
+    }
+
+    // Structured order receipts are represented by the existing document above.
+    // Reclassification replaces the legacy view, never the original stock movement.
+    const entries = await this.prisma.inventoryEntry.findMany({
+      where: { tenantId, origin: 'direct', purchasedOn: { gte: new Date(period.from), lte: new Date(period.to) } },
+      include: {
+        department: { select: { name: true } },
+        movements: { where: { quantity: { gt: 0 }, product: { tenantId } },
+          include: { department: { select: { name: true } }, product: { select: { name: true, unit: true } } } },
+      },
+    });
+    const confirmed = await verifiedEntries(this.prisma, tenantId, entries.filter((e) => e.status === 'verified').map((e) => e.id));
+    for (const e of entries) {
+      const verified = confirmed.has(e.id);
+      for (const m of e.movements) {
+        lines.push({
+          productId: m.productId, sourceKey: m.id, description: m.product.name, unit: m.entryUnit ?? m.product.unit,
+          supplierId: e.supplierId, origin: e.historical ? 'historical' : 'direct', quantity: m.quantity,
+          amount: m.unitPrice?.mul(m.quantity).toNumber() ?? null, currency: e.currency,
+          departmentName: normalizeDepartmentName(e.historical ? e.department?.name : m.department?.name ?? e.department?.name),
+          categoryLabel: null, purchasedAt: e.purchasedOn!, provisional: !verified, pendingDirect: !verified,
+        });
+      }
     }
 
     const productIds = [...new Set(lines.map((line) => line.productId).filter((id): id is string => !!id))];
@@ -773,8 +829,10 @@ export class ComprasReportsService {
 
     const filtered: ConsolidatedSourceLine[] = [];
     const manualEntries: ConsolidatedSourceLine[] = [];
+    const pendingDirect: ConsolidatedSourceLine[] = [];
     let unassignedEntries = 0;
     for (const line of lines) {
+      if ((origin && origin !== line.origin) || (supplierId && supplierId !== line.supplierId)) continue;
       const product = line.productId ? productById.get(line.productId) : undefined;
       const matchesProduct = (!productFilter || product?.id === productFilter) &&
         (!categoryFilter || product?.inventoryKind === categoryFilter);
@@ -788,7 +846,7 @@ export class ComprasReportsService {
         }
         continue;
       }
-      if (!line.manualEntry && line.provisional) {
+      if (!line.manualEntry && !line.pendingDirect && line.provisional) {
         notices.add(line.reconciliationOnly
           ? 'Há itens ou movimentos sem conciliação. Quantidades e valores não comprovados ficaram fora dos totais.'
           : 'Há documentos com vínculo ou rateio pendente. Os totais sinalizados são provisórios.');
@@ -796,7 +854,7 @@ export class ComprasReportsService {
       if (!line.reconciliationOnly && line.amount == null) {
         notices.add('Há itens com valor indisponível. Os totais afetados não foram calculados.');
       }
-      const target = line.manualEntry ? manualEntries : filtered;
+      const target = line.manualEntry ? manualEntries : line.pendingDirect ? pendingDirect : filtered;
       target.push({
         ...line,
         description: product?.name?.trim() || line.description,
@@ -804,6 +862,7 @@ export class ComprasReportsService {
         categoryLabel: product ? label(product.inventoryKind) : line.categoryLabel,
       });
     }
+    if (pendingDirect.length) notices.add('Compras diretas pendentes de conciliação não integram o total confirmado.');
     if (manualEntries.length) {
       notices.add(`Entradas manuais de estoque (${manualEntries.length}) sem confirmação de compra. Os valores de entrada são provisórios e não integram os totais de compras.`);
     }
@@ -827,10 +886,12 @@ export class ComprasReportsService {
         departmentName: department ?? null,
         productId: productFilter,
         productName,
+        supplierId, supplierName: supplier?.name, origin,
         inventoryKind: categoryFilter,
         categoryLabel,
       },
       currencies: consolidatePurchaseLines(filtered),
+      pendingDirect: consolidatePurchaseLines(pendingDirect),
       manualEntries: consolidatePurchaseLines(manualEntries),
       unassignedEntries,
       hasPeriodRecords: lines.length > 0,
