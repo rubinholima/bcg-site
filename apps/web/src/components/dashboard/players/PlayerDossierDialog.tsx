@@ -25,6 +25,7 @@ import {
   PLAYER_DOSSIER_OPTIONAL_LABELS,
 } from "@/lib/player-dossier-access";
 import {
+  awaitDossierLogoReady,
   buildPlayerDossierPrintHtml,
   printPlayerDossierDocument,
 } from "@/lib/player-dossier-print";
@@ -683,6 +684,8 @@ export function PlayerDossierDialog({
         title={`Dossiê — ${playerName}`}
         html={printHtml}
         landscape={orientation === "landscape"}
+        enableScripts
+        onIframeLoad={(iframe) => awaitDossierLogoReady(iframe.contentWindow)}
         onPrint={() => {
           if (printHtml) printPlayerDossierDocument(printHtml);
         }}

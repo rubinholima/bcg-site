@@ -1,4 +1,5 @@
 export {
+  awaitDossierLogoReady,
   buildPlayerDossierPrintHtml,
   printPlayerDossierDocument,
   DEFAULT_REPORT_PRINT_CONFIG,

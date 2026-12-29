@@ -20,6 +20,10 @@ export interface PrintPreviewDialogProps {
   loadingLabel?: string;
   /** Documento em paisagem — abre o diálogo e o iframe mais largos. */
   landscape?: boolean;
+  /** Dossiê e outros HTML com script de prontidão de mídia (sandbox allow-scripts). */
+  enableScripts?: boolean;
+  /** Após o load do iframe — ex.: aguardar logos institucionais do dossiê. */
+  onIframeLoad?: (iframe: HTMLIFrameElement) => void | Promise<void>;
 }
 
 /** Pré-visualização de HTML para impressão/PDF — iframe srcDoc dentro de Dialog (nunca window.open). */
@@ -31,6 +35,8 @@ export function PrintPreviewDialog({
   onPrint,
   loadingLabel = "Carregando pré-visualização…",
   landscape = false,
+  enableScripts = false,
+  onIframeLoad,
 }: PrintPreviewDialogProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -76,12 +82,16 @@ export function PrintPreviewDialog({
               ref={iframeRef}
               title={title}
               srcDoc={html}
-              onLoad={fitIframe}
+              onLoad={() => {
+                const iframe = iframeRef.current;
+                if (!iframe) return;
+                void Promise.resolve(onIframeLoad?.(iframe)).finally(() => fitIframe());
+              }}
               className={`mx-auto block w-full rounded-md border border-border bg-white shadow-sm ${
                 landscape ? "max-w-[1160px]" : "max-w-[820px]"
               }`}
               style={{ minHeight: "68vh", height: "68vh" }}
-              sandbox="allow-same-origin"
+              sandbox={enableScripts ? "allow-same-origin allow-scripts" : "allow-same-origin"}
             />
           ) : (
             <p className="flex min-h-[40vh] items-center justify-center p-6 text-center text-muted-foreground">
