@@ -15,6 +15,7 @@ import { CompetitionPlatformService } from './competition-platform.service';
 import { CompetitionSyncScheduler } from './competition-sync.scheduler';
 import { CompetitionRankingService } from './competition-ranking.service';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
+import { CompetitionMatchEditAccessService } from './competition-match-edit-access.service';
 
 @Module({
   imports: [
@@ -26,7 +27,7 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
     S3Module,
   ],
   controllers: [CaptacaoController],
-  providers: [CopinhaLibraryService, CaptacaoService, ExternalCompetitionService, CompetitionRankingService, TalentMonitorService, CompetitionPlatformService, CompetitionSyncScheduler, ModuleAccessGuard, MailService],
+  providers: [CopinhaLibraryService, CaptacaoService, ExternalCompetitionService, CompetitionRankingService, TalentMonitorService, CompetitionPlatformService, CompetitionMatchEditAccessService, CompetitionSyncScheduler, ModuleAccessGuard, MailService],
   exports: [CaptacaoService, ExternalCompetitionService],
 })
 export class CaptacaoModule {}

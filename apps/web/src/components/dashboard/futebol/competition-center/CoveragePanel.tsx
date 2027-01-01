@@ -22,9 +22,17 @@ import {
 } from "@/lib/coverage-rotation";
 import type { CalendarMatch } from "../CompetitionCalendar";
 import { CoverageEditor } from "./CoverageEditor";
+import { MatchEditDialog } from "./MatchEditDialog";
 
 export type CoverageData = {
-  competition: { id: string; groups: Group[]; fixtures: CalendarMatch[]; features?: { officialTableSync?: boolean } };
+  competition: {
+    id: string;
+    tenantId?: string;
+    groups: Group[];
+    fixtures: CalendarMatch[];
+    features?: { officialTableSync?: boolean };
+    capabilities?: { canEditMatch?: boolean };
+  };
   coaches: { id: string; label: string }[];
 };
 export type Edit = { kind: "rotation" | "manual"; matches: CalendarMatch[]; replaceId?: string };
@@ -199,6 +207,8 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
   const [focus, setFocus] = useState<CalendarMatch[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [editMatch, setEditMatch] = useState<CalendarMatch | null>(null);
+  const canEditMatch = !!competition.capabilities?.canEditMatch;
   const [limit, setLimit] = useState(20);
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
@@ -545,6 +555,11 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
             <Button variant="outline" disabled={unavailable} onClick={() => setEdit({ kind: "manual", matches: [m] })}>
               {m.assignments.length ? "Adicionar avaliador" : "Atribuir avaliador"}
             </Button>
+            {canEditMatch ? (
+              <Button type="button" variant="secondary" className="min-h-9" onClick={() => setEditMatch(m)}>
+                Editar partida
+              </Button>
+            ) : null}
             <Link
               className="underline"
               href={`/dashboard/futebol/captacao/competicoes/jogos/${m.id}?view=assistir&tab=avaliar`}
@@ -586,6 +601,12 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
           </Button>
         )}
       </PageSection>
+      <MatchEditDialog
+        match={editMatch}
+        open={!!editMatch}
+        onOpenChange={(open) => !open && setEditMatch(null)}
+        onSaved={refresh}
+      />
     </>
   );
 }

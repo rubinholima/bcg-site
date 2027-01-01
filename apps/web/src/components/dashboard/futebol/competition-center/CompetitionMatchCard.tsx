@@ -25,6 +25,8 @@ type Props = {
   selected: boolean;
   onToggleSelect: (checked: boolean) => void;
   canAssign: boolean;
+  canEditMatch?: boolean;
+  onEditMatch?: () => void;
 };
 
 export function CompetitionMatchCard({
@@ -35,6 +37,8 @@ export function CompetitionMatchCard({
   selected,
   onToggleSelect,
   canAssign,
+  canEditMatch,
+  onEditMatch,
 }: Props) {
   const kickoff = kickoffLabels(match);
   const playback = classifyMatchTransmission(match);
@@ -93,6 +97,11 @@ export function CompetitionMatchCard({
         {playback.externalUrl && <Button type="button" size="sm" className="min-h-9" asChild>
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
         </Button>}
+        {canEditMatch && onEditMatch ? (
+          <Button type="button" size="sm" variant="secondary" className="min-h-9" onClick={onEditMatch}>
+            Editar partida
+          </Button>
+        ) : null}
         <Button type="button" size="sm" variant="outline" className="min-h-9" asChild>
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Abrir partida</Link>
         </Button>

@@ -527,8 +527,37 @@ export class CaptacaoController {
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   async competitionDetail(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
-    const { allowed } = await this.scope(req);
-    return this.competitions.detail(id, allowed);
+    const { allowed, userId, coordinator } = await this.scope(req);
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
+    return this.competitions.detail(id, allowed, userId, coordinator, role);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/match-edit/preview')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async previewMatchEdit(
+    @Param('fixtureId') fixtureId: string,
+    @Body() body: import('./competition-match-edit.util').MatchEditInput & { expectedVersion?: number },
+    @Req() req: Request & { user: CognitoJwtPayload },
+  ) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Sessão inválida.');
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
+    return this.competitions.previewMatchEdit(fixtureId, body, userId, allowed, coordinator, role);
+  }
+
+  @Patch('competitions/fixtures/:fixtureId/match-edit')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async applyMatchEdit(
+    @Param('fixtureId') fixtureId: string,
+    @Body() body: import('./competition-match-edit.util').MatchEditInput & { expectedVersion?: number; confirm?: boolean },
+    @Req() req: Request & { user: CognitoJwtPayload },
+  ) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Sessão inválida.');
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
+    return this.competitions.applyMatchEdit(fixtureId, body, userId, allowed, coordinator, role);
   }
 
   @Post('competitions/:id/fixtures/document')
@@ -585,7 +614,8 @@ export class CaptacaoController {
   async fixtureWorkspace(@Param('fixtureId') fixtureId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
-    return this.competitions.workspace(fixtureId, userId, allowed, coordinator);
+    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
+    return this.competitions.workspace(fixtureId, userId, allowed, coordinator, role);
   }
 
   @Post('competitions/:id/clubs/:clubId/crest')

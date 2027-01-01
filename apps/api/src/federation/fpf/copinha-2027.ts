@@ -2,6 +2,7 @@ import { validateTransmissionUrl } from '../transmission-url';
 import { createHash } from 'node:crypto';
 import { clubSourceKey } from './fpf-group.parser';
 import { PDF_SHA256, PDF_TABLE } from './copinha-2027-source';
+import { isSupervisorMatchLocked, overlaySupervisorCopinhaFields, type MatchEditStatus } from '../../captacao/competition-match-edit.util';
 
 export const COPINHA_KEY = 'fpf:copinha-sil:2027';
 export const TABLE_URL = 'https://futebolpaulista.com.br/Repositorio/Noticia/33717/33717_15122026192424_0.pdf';
@@ -30,7 +31,7 @@ type ScheduleFields = {
 };
 type Existing = { sourceKey: string; phase: string } & { [K in keyof ScheduleFields]: ScheduleFields[K] | null };
 type Info = { round: number; city: string; broadcaster: string; transmissionUrl: string | null; correction: string | null };
-type Match = { sourceKey: string; fields: ScheduleFields; info: Info };
+type Match = { sourceKey: string; fields: ScheduleFields; info: Info; fixtureStatus?: MatchEditStatus };
 
 // Canal verificado Paulistão. Chave da tabela 33717, edição, rodada e emissora
 // conferidas em 29/12/2026. Uma retificação revisada tem precedência.
@@ -139,13 +140,18 @@ export function planCopinha(input: {
       check(Number.isFinite(kickoffAt.getTime()) && dateLabel >= '2027-01-02' && dateLabel <= (revision ? '2027-01-25' : '2027-01-11'), 'Data inválida: ' + number);
       if (source) corrections.push({ number: n, from: date + ' ' + originalTime + ' · ' + stadium,
         to: dateLabel + ' ' + timeLabel + ' · ' + location + ' · ' + (revision?.broadcaster ?? broadcaster), source });
+      const sourceKey = 'fpf:2027:jogo:' + number;
+      const baseFields = { matchNumber: String(number), groupId: group.id, kickoffAt, dateLabel, timeLabel, venue: location,
+        homeClubId, awayClubId, homeLabel: home, awayLabel: away, sourceUrl: TABLE_URL };
+      const baseInfo = { round, city: revision?.city ?? city, broadcaster: revision?.broadcaster ?? broadcaster,
+        transmissionUrl: revision ? revision.transmissionUrl || null :
+          code === 'P' && !source ? broadcasts.get(sourceKey) ?? null : null, correction: source };
+      const overlay = overlaySupervisorCopinhaFields(input.provenance, sourceKey, baseFields, baseInfo);
       matches.push({
-        sourceKey: 'fpf:2027:jogo:' + number,
-        fields: { matchNumber: number, groupId: group.id, kickoffAt, dateLabel, timeLabel, venue: location, homeClubId, awayClubId,
-          homeLabel: home, awayLabel: away, sourceUrl: TABLE_URL },
-        info: { round, city: revision?.city ?? city, broadcaster: revision?.broadcaster ?? broadcaster,
-          transmissionUrl: revision ? revision.transmissionUrl || null :
-            code === 'P' && !source ? broadcasts.get('fpf:2027:jogo:' + number) ?? null : null, correction: source },
+        sourceKey,
+        fields: overlay.fields,
+        info: overlay.info,
+        fixtureStatus: overlay.status,
       });
     }
     check(pairs.size === 6 && appearances.size === 12, 'Confrontos ou rodadas inconsistentes no grupo ' + index);

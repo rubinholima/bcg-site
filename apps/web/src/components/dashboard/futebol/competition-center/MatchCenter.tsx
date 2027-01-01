@@ -20,9 +20,9 @@ export type Live = {
   events: Array<{ clubId: string; minute: number; kind: string; detail: string; at: string }>;
 };
 
-export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssistir }: {
-  game: Workspace; tab: Tab; select: (tab: Tab) => void; refresh: () => void;
-  assistirHref?: string; inAssistir?: boolean;
+export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssistir, onEditMatch }: {
+  game: Workspace & { canEditMatch?: boolean }; tab: Tab; select: (tab: Tab) => void; refresh: () => void;
+  assistirHref?: string; inAssistir?: boolean; onEditMatch?: () => void;
 }) {
   const kickoff = kickoffLabels(game);
   const manual = game.homeScore == null ? game.manualLive : null;
@@ -52,8 +52,13 @@ export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssist
             <ClubCrest large url={game.awayClub?.crestUrl} /><span>{game.awayLabel ?? game.awayClub?.name ?? "A definir"}</span>
           </div>
         </div>
-        <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
           <span className="truncate">{kickoff.date?.split("-").reverse().join("/") ?? "Data pendente"} {kickoff.time} (Brasília) · {game.venue ?? "Local pendente"} {game.city}</span>
+          {game.canEditMatch && onEditMatch ? (
+            <Button type="button" size="sm" variant="secondary" className="min-h-9 shrink-0" onClick={onEditMatch}>
+              Editar partida
+            </Button>
+          ) : null}
           {assistirHref ? (
             <Link className="flex min-h-11 items-center gap-1 text-primary underline" href={assistirHref}>
               <Radio size={16} /> {inAssistir ? "Assistindo" : "Assistir e avaliar"}

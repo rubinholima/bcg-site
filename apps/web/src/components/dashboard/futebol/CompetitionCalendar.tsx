@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "@/lib/api";
 import { todayBrazil } from "@/lib/competition-center-metrics";
 import { CompetitionMatchCard } from "./competition-center/CompetitionMatchCard";
+import { MatchEditDialog } from "./competition-center/MatchEditDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -145,7 +146,7 @@ type Props = {
   enableBulkAssign?: boolean;
 };
 
-export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enableBulkAssign = true }: Props) {
+export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enableBulkAssign = true, canEditMatch = false }: Props & { canEditMatch?: boolean }) {
   const [date, setDate] = useState("");
   const [group, setGroup] = useState("");
   const [team, setTeam] = useState("");
@@ -157,6 +158,7 @@ export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enable
   const [deadline, setDeadline] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [editMatch, setEditMatch] = useState<CalendarMatch | null>(null);
   const today = todayBrazil();
   const calendarDates = useMemo(() => {
     const set = new Set<string>();
@@ -288,6 +290,8 @@ export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enable
             evaluatorNames={m.assignments.map((a) => names.get(a.userId)).filter(Boolean).join(", ")}
             selected={ids.includes(m.id)}
             canAssign={enableBulkAssign}
+            canEditMatch={canEditMatch}
+            onEditMatch={() => setEditMatch(m)}
             onToggleSelect={(checked) => {
               setDeadline("");
               setSelected(checked ? [...ids, m.id] : ids.filter((id) => id !== m.id));
@@ -295,6 +299,7 @@ export function CompetitionCalendar({ fixtures, groups, coaches, refresh, enable
           />
         ))}
       </div>
+      <MatchEditDialog match={editMatch} open={!!editMatch} onOpenChange={(open) => !open && setEditMatch(null)} onSaved={refresh} />
     </div>
   );
 }

@@ -14,6 +14,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ScoutingScoreControl } from "./ScoutingScoreControl";
+import { MatchEditDialog } from "./competition-center/MatchEditDialog";
+import type { CalendarMatch } from "./CompetitionCalendar";
 
 export type Player = {
   id: string;
@@ -83,6 +85,7 @@ export type Workspace = BroadcastInfo & {
   coverage: { home: { evaluated: number; untouched: number }; away: { evaluated: number; untouched: number } };
   assignments: Array<{ userId: string; status: string; user?: { name: string | null } }>;
   canCoordinate?: boolean;
+  canEditMatch?: boolean;
 };
 
 type Note = { minute: string; text: string };
@@ -232,6 +235,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   const [noteErrors, setNoteErrors] = useState<Record<string, string>>({});
   const loadVersion = useRef(0);
   const [data, setData] = useState<Workspace | null>(null);
+  const [editMatchOpen, setEditMatchOpen] = useState(false);
   const [side, setSide] = useState<"home" | "away">("home");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [query, setQuery] = useState("");
@@ -543,7 +547,21 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       ) : <span className="text-sm">{playback.label}</span>
     }>
       <p className="text-sm font-medium">{data.complementary ? "Avaliação complementar" : data.myStatus ? "Avaliação oficial" : ""}</p>
-      <MatchHeader game={game} tab={tab} select={setTab} refresh={refresh} assistirHref={playback.externalUrl ? assistirHref : undefined} inAssistir={assistir} />
+      <MatchHeader
+        game={game}
+        tab={tab}
+        select={setTab}
+        refresh={refresh}
+        assistirHref={playback.externalUrl ? assistirHref : undefined}
+        inAssistir={assistir}
+        onEditMatch={game.canEditMatch ? () => setEditMatchOpen(true) : undefined}
+      />
+      <MatchEditDialog
+        match={data as CalendarMatch | null}
+        open={editMatchOpen && !!data}
+        onOpenChange={setEditMatchOpen}
+        onSaved={() => void load()}
+      />
       <div className={assistir ? (videoExpanded ? "space-y-4" : "space-y-4 lg:grid lg:grid-cols-[minmax(260px,2fr)_minmax(0,3fr)] lg:items-start lg:gap-4") : ""}>
         {assistir ? (
           <MatchBroadcastPanel

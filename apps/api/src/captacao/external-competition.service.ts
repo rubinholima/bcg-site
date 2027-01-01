@@ -27,6 +27,23 @@ import {
   teamCoverage,
 } from '../federation/competition-monitor.logic';
 import { assignmentMode, makeAssignmentNotice, liveSlots, substitution } from './coverage-plan';
+import { CompetitionMatchEditAccessService } from './competition-match-edit-access.service';
+import {
+  buildMatchEditPreview,
+  competitionTimeZone,
+  conflictsForScheduleChange,
+  isSupervisorMatchLocked,
+  kickoffFromLabels,
+  mergeMatchEditBroadcast,
+  applySupervisorMatchToProvenance,
+  snapshotFromFixture,
+  supervisorMatchFromProvenance,
+  validateMatchEditInput,
+  type MatchEditInput,
+  type SupervisorMatchRecord,
+} from './competition-match-edit.util';
+import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
+import { isDashboardRole } from '../roles/roles.cache';
 
 export type FpfReview = {
   reportUrl: string;
@@ -56,6 +73,7 @@ export class ExternalCompetitionService {
     private readonly tenants: TenantAccessService,
     private readonly s3: S3Service,
     private readonly library: CopinhaLibraryService,
+    private readonly matchEditAccess: CompetitionMatchEditAccessService,
   ) {}
 
   private guard(allowed: string[] | null, tenantId: string) {
@@ -121,7 +139,25 @@ export class ExternalCompetitionService {
     });
   }
 
-  async detail(id: string, allowed: string[] | null) {
+  private async assertMatchEdit(
+    actorId: string,
+    role: string | null | undefined,
+    coordinatorModule: boolean,
+    tenantId: string,
+    competitionCoordinatorUserId: string | null,
+  ) {
+    const auth = await this.matchEditAccess.resolveAuth(actorId, tenantId, role, coordinatorModule, competitionCoordinatorUserId);
+    if (!auth.canEdit) throw new ForbiddenException('Sem permissão para editar partidas desta competição.');
+    return auth;
+  }
+
+  async detail(
+    id: string,
+    allowed: string[] | null,
+    actorId?: string | null,
+    coordinatorModule = false,
+    role?: string | null,
+  ) {
     const row = await this.prisma.externalCompetition.findUnique({
       where: { id },
       include: {
@@ -138,12 +174,16 @@ export class ExternalCompetitionService {
       competition: { sourceKey: row.sourceKey },
       assignments: fixture.assignments.map(a => ({ ...a, ...assignmentMode(a.history), substitution: substitution(a.history) })),
     })).sort((a, b) => (a.kickoffAt?.getTime() ?? Infinity) - (b.kickoffAt?.getTime() ?? Infinity));
+    const capabilities = actorId
+      ? await this.matchEditAccess.resolveAuth(actorId, row.tenantId, role, coordinatorModule, row.coordinatorUserId)
+      : { canEdit: false, footballSupervisor: false };
     return {
       ...row,
       fixtures,
       fixtureListAvailable: fixtures.length > 0,
       liveScoreFeed: false,
       features: { officialTableSync: row.sourceKey === COPINHA_KEY },
+      capabilities: { canEditMatch: capabilities.canEdit, footballSupervisor: capabilities.footballSupervisor },
     };
   }
 
@@ -191,9 +231,11 @@ export class ExternalCompetitionService {
           data: plan.creates.map(({ sourceKey, fields }) => ({ competitionId: id, sourceKey, ...fields })),
         });
       }
-      for (const { sourceKey, fields } of plan.updates) {
+      for (const game of plan.updates) {
+        if (isSupervisorMatchLocked(competition.provenance, game.sourceKey)) continue;
         await tx.externalCompetitionFixture.update({
-          where: { competitionId_sourceKey: { competitionId: id, sourceKey } }, data: fields,
+          where: { competitionId_sourceKey: { competitionId: id, sourceKey: game.sourceKey } },
+          data: { ...game.fields, ...(game.fixtureStatus ? { status: game.fixtureStatus } : {}) },
         });
       }
       return { ...plan.preview, applied: true };
@@ -500,7 +542,7 @@ export class ExternalCompetitionService {
     });
   }
 
-  async workspace(fixtureId: string, actorId: string, allowed: string[] | null, coordinator: boolean) {
+  async workspace(fixtureId: string, actorId: string, allowed: string[] | null, coordinator: boolean, role?: string | null) {
     const fixture = await this.prisma.externalCompetitionFixture.findUnique({
       where: { id: fixtureId },
       include: {
@@ -575,6 +617,13 @@ export class ExternalCompetitionService {
       myStatus: fixture.assignments.find((row) => row.userId === actorId)?.status ?? null,
       liveExternalFeed: false,
       canCoordinate: coordinator,
+      canEditMatch: (await this.matchEditAccess.resolveAuth(
+        actorId,
+        fixture.competition.tenantId,
+        role,
+        coordinator,
+        fixture.competition.coordinatorUserId,
+      )).canEdit,
       myEvaluations: mine,
       coverage: { home: cover(fixture.homeClubId), away: cover(fixture.awayClubId) },
     };
@@ -934,5 +983,186 @@ export class ExternalCompetitionService {
         }))),
       };
     });
+  }
+
+  private scheduleChangeNotice(
+    fixture: { id: string; homeLabel: string | null; awayLabel: string | null },
+    userId: string,
+    before: string,
+    after: string,
+    priorNotice: unknown,
+  ) {
+    const sent =
+      priorNotice && typeof priorNotice === 'object' && !Array.isArray(priorNotice) && Array.isArray((priorNotice as { sentKeys?: unknown }).sentKeys)
+        ? (priorNotice as { sentKeys: string[] }).sentKeys.filter((key): key is string => typeof key === 'string')
+        : [];
+    const matchLabel = `${fixture.homeLabel ?? 'Mandante'} x ${fixture.awayLabel ?? 'Visitante'}`;
+    const delivery = deliverScoutingNotice({
+      recipientUserId: userId,
+      kind: 'schedule-change',
+      subjectId: fixture.id,
+      alreadySent: sent,
+      inApp: true,
+      email: false,
+      transport: 'mock',
+    });
+    return {
+      ...delivery,
+      title: 'Horário da partida atualizado',
+      body: `${matchLabel} · ${before} → ${after}`,
+      href: '/dashboard/futebol/captacao/competicoes/jogos/' + fixture.id,
+      scheduleChange: { before, after },
+      sentKeys: delivery.duplicate ? sent : [...sent, delivery.key],
+    };
+  }
+
+  async previewMatchEdit(
+    fixtureId: string,
+    body: MatchEditInput & { expectedVersion?: number },
+    actorId: string,
+    allowed: string[] | null,
+    coordinatorModule: boolean,
+    role: string | null | undefined,
+  ) {
+    const fixture = await this.prisma.externalCompetitionFixture.findUnique({
+      where: { id: fixtureId },
+      include: {
+        competition: true,
+        assignments: { include: { user: { select: { id: true, name: true } } } },
+      },
+    });
+    if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+    this.guard(allowed, fixture.competition.tenantId);
+    await this.assertMatchEdit(actorId, role, coordinatorModule, fixture.competition.tenantId, fixture.competition.coordinatorUserId);
+    const input = validateMatchEditInput(body);
+    const resolve = await this.library.verifiedBroadcasts(fixture.competition.tenantId, fixture.competition.provenance);
+    const before = snapshotFromFixture(fixture, fixture.competition.provenance, (key) => resolve(key));
+    const { after, kickoffMs } = buildMatchEditPreview(before, input, fixture.sourceKey, fixture.competition.provenance);
+    const current = supervisorMatchFromProvenance(fixture.competition.provenance, fixture.sourceKey);
+    const expectedVersion = body.expectedVersion ?? current?.version ?? 0;
+    if (expectedVersion !== (current?.version ?? 0)) {
+      throw new ConflictException('Outra pessoa atualizou esta partida. Recarregue e tente novamente.');
+    }
+    const copinha = fixture.competition.sourceKey === COPINHA_KEY;
+    const slots = await liveSlots(this.prisma, fixture.assignments.map((a) => a.userId), { includeLegacyCompleted: true });
+    const conflicts = fixture.assignments.map((row) => {
+      const issue = conflictsForScheduleChange(slots, fixture.id, row.userId, kickoffMs, copinha);
+      if (!issue) return null;
+      return { ...issue, userName: row.user.name };
+    }).filter((row): row is NonNullable<typeof row> => !!row);
+    const assignedIds = new Set(fixture.assignments.map((a) => a.userId));
+    const tenantCoaches = await this.prisma.userTenant.findMany({
+      where: { tenantId: fixture.competition.tenantId, user: { blocked: false } },
+      select: { userId: true, user: { select: { name: true, role: true } } },
+    });
+    const replacementCandidates = tenantCoaches
+      .filter((link) => isDashboardRole(link.user.role) && !assignedIds.has(link.userId))
+      .map((link) => {
+        const issue = conflictsForScheduleChange(slots, fixture.id, link.userId, kickoffMs, copinha);
+        return {
+          userId: link.userId,
+          name: link.user.name,
+          available: !issue?.blocking,
+          kinds: issue?.kinds ?? [],
+        };
+      })
+      .filter((row) => row.available)
+      .slice(0, 12);
+    return {
+      fixtureId,
+      expectedVersion,
+      before,
+      after,
+      affectedEvaluators: fixture.assignments.map((a) => ({
+        userId: a.userId,
+        name: a.user.name,
+        status: a.status,
+        replay: assignmentMode(a.history).replay,
+      })),
+      conflicts,
+      unresolvedConflicts: conflicts.filter((c) => c.blocking),
+      replacementCandidates,
+      coverageEditorHref: `/dashboard/futebol/captacao/competicoes/${fixture.competition.id}?tab=coverage&tenantId=${fixture.competition.tenantId}`,
+    };
+  }
+
+  async applyMatchEdit(
+    fixtureId: string,
+    body: MatchEditInput & { expectedVersion?: number; confirm?: boolean },
+    actorId: string,
+    allowed: string[] | null,
+    coordinatorModule: boolean,
+    role: string | null | undefined,
+  ) {
+    if (body.confirm !== true) throw new BadRequestException('Confirme a alteração oficial da partida.');
+    const preview = await this.previewMatchEdit(fixtureId, body, actorId, allowed, coordinatorModule, role);
+    const fixture = await this.prisma.externalCompetitionFixture.findUnique({
+      where: { id: fixtureId },
+      include: {
+        competition: true,
+        assignments: true,
+      },
+    });
+    if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true } });
+    const input = validateMatchEditInput(body);
+    const tz = competitionTimeZone(fixture.competition.sourceKey, fixture.competition.provenance);
+    const kickoffAt = kickoffFromLabels(input.dateLabel, input.timeLabel, tz);
+    const nextVersion = preview.expectedVersion + 1;
+    const record: SupervisorMatchRecord = {
+      locked: true,
+      version: nextVersion,
+      dateLabel: input.dateLabel,
+      timeLabel: input.timeLabel,
+      venue: input.venue,
+      city: input.city,
+      broadcaster: input.broadcaster,
+      transmissionUrl: input.transmissionUrl ?? null,
+      recordingUrl: input.recordingUrl ?? null,
+      status: input.status,
+      adminNotes: input.adminNotes ?? null,
+      updatedAt: new Date().toISOString(),
+      updatedBy: actorId,
+      updatedByName: actor?.name ?? null,
+    };
+    return this.prisma.$transaction(async (tx) => {
+      const competition = await tx.externalCompetition.findUnique({ where: { id: fixture.competitionId } });
+      if (!competition) throw new NotFoundException('Competição não encontrada.');
+      let provenance = applySupervisorMatchToProvenance(competition.provenance, fixture.sourceKey, record, {
+        at: record.updatedAt,
+        by: actorId,
+        byName: actor?.name ?? null,
+        before: preview.before,
+        after: preview.after,
+      });
+      provenance = mergeMatchEditBroadcast(provenance, fixture.sourceKey, input, actorId);
+      await tx.externalCompetition.update({
+        where: competitionVersion(competition),
+        data: { provenance: metadataJson(provenance) },
+      });
+      await tx.externalCompetitionFixture.update({
+        where: { id: fixtureId },
+        data: {
+          dateLabel: input.dateLabel,
+          timeLabel: input.timeLabel,
+          kickoffAt,
+          venue: input.venue,
+          status: input.status,
+        },
+      });
+      const beforeLabel = `${preview.before.dateLabel ?? '—'} ${preview.before.timeLabel ?? ''}`.trim();
+      const afterLabel = `${preview.after.dateLabel ?? '—'} ${preview.after.timeLabel ?? ''}`.trim();
+      for (const assignment of fixture.assignments) {
+        const history = Array.isArray(assignment.history) ? assignment.history : [];
+        await tx.externalMatchAssignment.update({
+          where: { id: assignment.id },
+          data: {
+            notice: this.scheduleChangeNotice(fixture, assignment.userId, beforeLabel, afterLabel, assignment.notice),
+            history: [...history, { at: record.updatedAt, actorId, action: 'schedule_changed', before: beforeLabel, after: afterLabel }],
+          },
+        });
+      }
+      return { applied: true, fixtureId, version: nextVersion, preview };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 }).catch(metadataConflict);
   }
 }

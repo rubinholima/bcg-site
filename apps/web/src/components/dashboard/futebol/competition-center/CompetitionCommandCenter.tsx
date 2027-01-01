@@ -43,6 +43,7 @@ type Detail = {
   clubs: Club[];
   groups: Array<{ id: string; name: string; city: string | null; clubs: Club[] }>;
   fixtures: CalendarMatch[];
+  capabilities?: { canEditMatch?: boolean; footballSupervisor?: boolean };
 };
 
 type SummaryRow = {
@@ -251,6 +252,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
             groups={detail.groups}
             coaches={coaches}
             refresh={refresh}
+            canEditMatch={!!detail.capabilities?.canEditMatch}
           />
         </PageSection>
       ) : null}
