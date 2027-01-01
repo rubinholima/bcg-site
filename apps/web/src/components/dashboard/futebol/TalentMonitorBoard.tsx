@@ -28,6 +28,7 @@ const STAGES = [
 ] as const;
 
 type Row = {
+  history?: Array<{ action?: string; fixtureId?: string; reason?: string; at?: string }> | null;
   id: string;
   athleteId: string;
   name: string;
@@ -214,6 +215,9 @@ export function TalentMonitorBoard() {
       )}
       {selected ? (
         <PageSection title={selected.name}>
+          {Array.isArray(selected.history) && selected.history.filter(h => h?.action === "highlight" && h.fixtureId).map((h, i) =>
+            <p key={i} className="break-words text-sm"><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/jogos/${h.fixtureId}`}>
+              Destaque da partida {h.at?.slice(0, 10)}</Link> · {h.reason || "Sem motivo informado"}</p>)}
           <p className="text-sm"><Link className="underline" href={`/dashboard/futebol/captacao/competicoes/atletas/${selected.athleteId}`}>Ficha e avaliações</Link></p>
           <div className="grid gap-2 sm:grid-cols-2">
             <NativeSelect value={stage || selected.stage} onChange={(event) => setStage(event.target.value)}>

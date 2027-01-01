@@ -17,6 +17,8 @@ import {
   withCoordinatorHistory,
 } from '../federation/competition-platform.logic';
 import { COPINHA_KEY, type ScheduleCorrection } from '../federation/fpf/copinha-2027';
+import { isDashboardRole } from '../roles/roles.cache';
+import { assignmentMode, coveragePlan, type CoverageRequest } from './coverage-plan';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
 import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, selectDueNotices, type GroupFact } from '../federation/competition-intelligence.logic';
 import { assertCanManageOpportunity } from '../federation/talent-monitor.logic';
@@ -209,6 +211,7 @@ export class CompetitionPlatformService {
     });
     return {
       coaches,
+      evaluators: coaches.filter(c => isDashboardRole(links.find(link => link.user.id === c.id)?.user.role)),
       matches: fixtures.map((fixture) => ({
         id: fixture.id,
         label: `${fixture.competition.name} · ${fixture.competition.season} · ${fixture.homeClub?.name ?? fixture.homeLabel ?? 'A definir'} x ${fixture.awayClub?.name ?? fixture.awayLabel ?? 'A definir'} · ${fixture.dateLabel ?? 'Data não publicada'} ${fixture.timeLabel ?? ''} · ${fixture.venue ?? 'Local não publicado'} · ${fixture.status}`,
@@ -270,6 +273,13 @@ export class CompetitionPlatformService {
     };
   }
 
+  async coveragePlan(id: string, body: CoverageRequest, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    this.guard(coordinator);
+    return this.prisma.$transaction(tx => coveragePlan(tx, id, actorId, body,
+      tenantId => this.tenants.assertCanAccessTenant(allowed, tenantId)),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 }).catch(metadataConflict);
+  }
+
   async bulkAssign(body: { fixtureIds: string[]; userIds: string[]; confirm: boolean }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     this.guard(coordinator);
     const fixtureIds = [...new Set(body.fixtureIds)];
@@ -280,7 +290,7 @@ export class CompetitionPlatformService {
       include: { fixture: true },
     });
     const conflicts: string[] = [];
-    const slots = existing.map(({ userId, fixtureId, fixture }) => ({
+    const slots = existing.filter(a => !assignmentMode(a.history).replay).map(({ userId, fixtureId, fixture }) => ({
       userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null,
     }));
     const fixtures = await this.prisma.externalCompetitionFixture.findMany({

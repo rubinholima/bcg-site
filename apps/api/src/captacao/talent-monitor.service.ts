@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
 import * as XLSX from 'xlsx';
@@ -72,26 +72,40 @@ export class TalentMonitorService {
     };
   }
 
-  async fromMatch(fixtureId: string, athleteId: string, actorId: string, allowed: string[] | null, coordinator: boolean) {
+  async fromMatch(fixtureId: string, athleteId: string, actorId: string, allowed: string[] | null, coordinator: boolean, reason?: string) {
     const match = await this.competitions.workspace(fixtureId, actorId, allowed, coordinator);
     if (match.myStatus === 'completed' || !match.roster.some(slot =>
       slot.athleteId === athleteId && slot.athlete.tenantId === match.competition.tenantId)) {
       throw new BadRequestException('Atleta indisponível para monitoramento neste jogo.');
     }
-    if (coordinator) {
-      await this.start(athleteId, actorId, allowed, coordinator);
+    if (reason != null && (typeof reason !== 'string' || reason.length > 500)) {
+      throw new BadRequestException('Informe um motivo de até 500 caracteres.');
+    }
+    const tenantId = match.competition.tenantId;
+    const where = { tenantId_athleteId: { tenantId, athleteId } };
+    const existing = await this.prisma.talentMonitor.findUnique({ where });
+    const event = { at: new Date().toISOString(), action: 'highlight', actorId, fixtureId, reason: reason?.trim() || null };
+    if (existing) {
+      const archived = existing.status !== 'active';
+      if (archived && !coordinator) throw new ForbiddenException('Peça a reativação à coordenação.');
+      if (!archived && Array.isArray(existing.history) && existing.history.some(item =>
+        item && typeof item === 'object' && !Array.isArray(item) && item.action === 'highlight' &&
+        item.actorId === actorId && item.fixtureId === fixtureId)) return { active: true };
+      const updated = await this.prisma.talentMonitor.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt },
+        data: {
+          ...(archived ? { status: 'active', stage: 'identificado', startedAt: new Date(), coordinatorUserId: actorId } : {}),
+          history: appendHistory(existing.history, event) as Prisma.InputJsonValue,
+        },
+      });
+      if (!updated.count) throw new ConflictException('O monitoramento mudou. Atualize o jogo e tente novamente.');
     } else {
-      // O avaliador pode iniciar o acompanhamento, mas não reabrir ou assumir a coordenação.
-      const tenantId = match.competition.tenantId;
-      const existing = await this.prisma.talentMonitor.findUnique({ where: { tenantId_athleteId: { tenantId, athleteId } } });
-      if (existing) throw new BadRequestException('Monitoramento já registrado. Consulte a coordenação.');
       const competition = await this.prisma.externalCompetition.findUniqueOrThrow({ where: { id: match.competition.id } });
       const { prospectId } = await this.competitions.promote(athleteId, [tenantId]);
       await this.prisma.talentMonitor.create({
-        data: {
-          tenantId, athleteId, prospectId, coordinatorUserId: competition.coordinatorUserId, evaluatorUserId: actorId,
-          history: [{ at: new Date().toISOString(), actorId, fixtureId, action: 'create' }],
-        },
+        data: { tenantId, athleteId, prospectId, evaluatorUserId: actorId,
+          coordinatorUserId: coordinator ? actorId : competition.coordinatorUserId,
+          history: [{ at: event.at, actorId, action: 'create' }, event] },
       });
     }
     return { active: true };

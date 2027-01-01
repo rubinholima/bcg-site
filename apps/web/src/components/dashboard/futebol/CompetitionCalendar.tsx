@@ -10,17 +10,17 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 
 export type CalendarMatch = import("@/lib/match-transmission").BroadcastInfo & {
-  homeClub?: { crestUrl?: string | null } | null;
-  awayClub?: { crestUrl?: string | null } | null;
+  homeClub?: { name?: string; crestUrl?: string | null } | null;
+  awayClub?: { name?: string; crestUrl?: string | null } | null;
   manualLive?: { home: number | null; away: number | null; stage: string } | null;
-  id: string; phase: string; status: string; matchNumber?: string | null;
+  id: string; sourceKey?: string; phase: string; status: string; matchNumber?: string | null;
   groupId?: string | null; round?: number; city?: string; venue?: string | null;
   dateLabel?: string | null; timeLabel?: string | null; kickoffAt?: string | null;
   homeClubId?: string | null; awayClubId?: string | null;
   homeLabel?: string | null; awayLabel?: string | null;
   homeScore?: number | null; awayScore?: number | null;
   correction?: string | null;
-  assignments: Array<{ userId: string; status: string; user?: { name: string | null } }>;
+  assignments: Array<{ userId: string; status: string; deadlineAt?: string | null; replay?: boolean; round?: number; targetAthleteId?: string | null; user?: { name: string | null } }>;
 };
 type Correction = {
   number: number; date: string; time: string; venue: string; city: string; broadcaster: string;

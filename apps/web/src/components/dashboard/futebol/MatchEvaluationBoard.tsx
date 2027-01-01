@@ -25,6 +25,7 @@ export type Player = {
 };
 
 type Evaluation = {
+  status?: string;
   strengths: string | null;
   improvements: string | null;
   athleteId: string;
@@ -45,6 +46,7 @@ export type Workspace = BroadcastInfo & {
   manualLive: Live | null;
   canUpdateLive: boolean;
   monitored: string[];
+  highlighted: string[];
   history: Array<Evaluation & { fixture: { homeLabel: string; awayLabel: string; dateLabel: string } }>;
   id: string;
   phase: string;
@@ -119,7 +121,7 @@ function PlayerEvalCard({
   saved,
   onChange,
   observationForm, history, monitored,
-  onMonitor,
+  onMonitor, highlighted, monitoring,
 }: {
   player: Player;
   draft: Draft;
@@ -128,14 +130,17 @@ function PlayerEvalCard({
   observationForm: ReactNode;
   history: Workspace["history"];
   monitored: boolean;
-  onMonitor: () => void;
+  highlighted: boolean;
+  monitoring: boolean;
+  onMonitor: (reason: string) => void;
 }) {
+  const [reason, setReason] = useState("");
   const notes = Array.isArray(saved?.observations) ? saved.observations : [];
   return (
     <article className="space-y-2 rounded border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">{player.shirtNumber ?? "—"} · {player.athlete.name}</p>
-        <p className="text-xs text-muted-foreground">{player.athlete.position ?? "Posição não informada"} · {player.role === "starter" ? "Titular" : player.role === "substitute" ? "Reserva" : "A confirmar"} · {player.provisional ? "Provisório" : "Oficial"} · {draft.score == null && !draft.participation ? "Não avaliado" : draft.participation === "did_not_play" ? "Não atuou" : draft.participation === "insufficient" ? "Observação insuficiente" : "Avaliado"}</p>
+        <p className="text-xs text-muted-foreground">{player.athlete.position ?? "Posição não informada"} · {player.role === "starter" ? "Titular" : player.role === "substitute" ? "Reserva" : "A confirmar"} · {player.provisional ? "Provisório" : "Oficial"} · {draft.score == null && !draft.participation ? "Não avaliado" : draft.participation === "did_not_play" ? "Não atuou" : draft.participation === "insufficient" ? "Observação insuficiente" : saved?.status === "completed" && !draft.dirty ? "Avaliação salva" : "Rascunho com nota"}</p>
       </div>
       <ScoutingScoreControl score={draft.participation ? null : draft.score} onChange={(score) => onChange({ score, participation: "" })} />
       <div className="flex flex-wrap gap-2">
@@ -159,7 +164,15 @@ function PlayerEvalCard({
       {observationForm}
       <fieldset className="flex flex-wrap gap-2">
         <Button type="button" variant="ghost" className="min-h-11" onClick={() => onChange({ observation: `${draft.observation}\n${notes.map((item) => `${item.minute} min: ${item.text}`).join("\n")}`.trim() })}>Consolidar notas</Button>
-        <Button type="button" variant="outline" disabled={monitored} className="min-h-11" onClick={onMonitor}>{monitored ? "Em monitoramento" : "Monitorar"}</Button>
+        <details className="w-full text-sm" open={highlighted || undefined}>
+          <summary className="cursor-pointer py-2">{highlighted ? "Destaque salvo" : "Destacar para monitoramento"}{monitored && " · Em monitoramento"}</summary>
+          {!highlighted && <>
+            <p className="text-xs text-muted-foreground">Compartilha o motivo com a coordenação e aproveita o acompanhamento existente.</p>
+            <Input value={reason} maxLength={500} aria-label="Motivo do destaque" placeholder="Motivo do destaque" onChange={e => setReason(e.target.value)} />
+            <Button type="button" variant="outline" disabled={monitoring || !reason.trim()} className="mt-2 min-h-11"
+              onClick={() => onMonitor(reason.trim())}>{monitoring ? "Salvando…" : "Destacar para monitoramento"}</Button>
+          </>}
+        </details>
       </fieldset>
       <details className="border-t border-border pt-2 text-sm">
         <summary className="min-h-11 cursor-pointer">Minhas avaliações anteriores ({history.length})</summary>
@@ -273,6 +286,10 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       const evaluated = draft ? draft.score != null || draft.participation === "did_not_play" || draft.participation === "insufficient" : false;
       if (progress === "evaluated" && !evaluated) return false;
       if (progress === "open" && evaluated) return false;
+      if (progress === "draft" || progress === "completed") {
+        const mark = data?.myEvaluations.find(row => row.athleteId === player.athlete.id);
+        if ((draft?.dirty ? "draft" : mark?.status) !== progress) return false;
+      }
       const hay = `${player.athlete.name} ${player.shirtNumber ?? ""}`.toLowerCase();
       return hay.includes(query.trim().toLowerCase());
     });
@@ -283,7 +300,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     setSaveState("idle");
   }
 
-  async function save(athleteId: string, playerClubId: string, snapshot: Draft) {
+  async function save(athleteId: string, playerClubId: string, snapshot: Draft, status: "draft" | "completed" = "draft") {
     await api.post("/captacao/competitions/evaluations", {
       fixtureId,
       athleteId,
@@ -298,13 +315,29 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       videoRef: snapshot.video,
       matchMinute: snapshot.minute === "" ? null : Number(snapshot.minute),
       participation: snapshot.participation || null,
-      status: "draft",
+      status,
     });
     setDrafts((current) => {
       const now = current[athleteId];
       if (!now || !sameDraft(now, snapshot)) return current;
       return { ...current, [athleteId]: { ...now, dirty: false } };
     });
+  }
+
+  async function saveAthlete(player: Player) {
+    const snapshot = drafts[player.athlete.id];
+    if (!snapshot || savingBatch || finishing || recovery || sending.current.has(player.athlete.id)) return;
+    loadVersion.current++;
+    setSavingBatch(true);
+    setSaveState("saving");
+    try {
+      await save(player.athlete.id, player.clubId, snapshot, "completed");
+      await load();
+      setSaveState("saved");
+    } catch {
+      setSaveState("error");
+      setError("Confira a avaliação individual antes de tentar salvar novamente.");
+    } finally { setSavingBatch(false); }
   }
 
   useEffect(() => {
@@ -375,6 +408,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   if (!data) return <Cup360PageShell>{error ? <Button onClick={refresh}>{error} Tentar novamente</Button> : <p role="status">Abrindo partida…</p>}</Cup360PageShell>;
   const team = data.roster.filter(p => p.clubId === clubId);
   const active = team.find(p => p.athlete.id === selected);
+  const current = data.myEvaluations.find(row => row.athleteId === selected);
+  const finishedAthlete = !drafts[selected]?.dirty && current?.status === "completed";
+  const draftCount = data.myEvaluations.filter(row => row.status === "draft").length;
   // As duas entradas editam o mesmo rascunho. A resposta pertence ao atleta e ao texto enviados.
   const observationForm = (quick: boolean) => {
     if (!active) return null;
@@ -423,8 +459,12 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
             aria-label="Minuto oficial do jogo" placeholder="Minuto" className="h-11 w-24 text-foreground" />
           <Input value={note.text} onChange={e => edit({ ...note, text: e.target.value })}
             placeholder={quick ? "Anotação sem sair do vídeo" : "Anotação ao vivo"} className="h-11 min-w-0 flex-1 text-foreground" />
-          <Button type="submit" variant={quick ? "default" : "outline"} className="min-h-11" disabled={!valid || disabled}>Registrar</Button>
+          <Button type="submit" variant={quick ? "default" : "outline"} className="min-h-11" disabled={!valid || disabled}>
+            {notesInFlight[athleteId] ? "Salvando…" : "Registrar observação por minuto"}</Button>
         </fieldset>
+        <p className="text-xs text-muted-foreground" role="status">
+          {pendingNote(note) ? "Anotação pendente" : "Observações salvas · " + (current?.observations?.length ?? 0)} · Registra o lance sem alterar a nota.
+        </p>
         {noteErrors[athleteId] && <p role="alert">{noteErrors[athleteId]}</p>}
       </form>
     );
@@ -457,7 +497,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
           <NativeSelect value={progress} onChange={(event) => setProgress(event.target.value)}>
             <option value="all">Todos os estados</option>
             <option value="open">Sem avaliação</option>
-            <option value="evaluated">Avaliados</option>
+            <option value="evaluated">Com nota ou participação</option>
+            <option value="draft">Rascunhos</option>
+            <option value="completed">Avaliações salvas</option>
           </NativeSelect>
         </div>
       <div className={tab === "Avaliar" ? "max-h-44 overflow-y-auto md:max-h-[55vh]" : ""}>
@@ -510,7 +552,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         <div className={assistir ? "min-w-0" : ""}>
       {error && <div role="alert">{error} <Button variant="outline" onClick={refresh}>Atualizar</Button></div>}
       <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        {completed ? "Avaliação concluída" : savingBatch || recording ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar." : dirtyCount || unsent || recovery ? "Alterações pendentes" : saveState === "saved" ? "Salvo" : "Sem alterações pendentes"}
+        {completed ? "Avaliações da partida finalizadas" : savingBatch || recording || monitoring || finishing ? "Salvando…" : saveState === "error" ? "Falha ao salvar ou atualizar." : dirtyCount || unsent || recovery ? "Alterações pendentes" : saveState === "saved" ? "Salvo" : "Sem alterações pendentes"}
         {unsent > 0 && data.roster.filter(p => pendingNote(notes[p.athlete.id])).map(p =>
           <button key={p.id} className="min-h-11 underline" onClick={() => {
             changeSide(p.clubId === data.homeClubId ? "home" : "away");
@@ -577,18 +619,28 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
                 <Button className="min-h-11 md:hidden" variant="outline" onClick={() => document.getElementById("buscar-atleta")?.focus()}>Trocar atleta</Button>
               </div>
               <PlayerEvalCard key={active.id} player={active} draft={drafts[selected] ?? EMPTY}
-                saved={data.myEvaluations.find(row => row.athleteId === selected)}
+                saved={current}
                 history={data.history.filter(row => row.athleteId === selected)}
                 onChange={patch => update(selected, patch)}
                 observationForm={observationForm(false)}
                 monitored={data.monitored.includes(selected)}
-                onMonitor={() => {
+                highlighted={data.highlighted.includes(selected)}
+                monitoring={monitoring}
+                onMonitor={reason => {
                   if (monitoring) return;
                   setMonitoring(true);
-                  void api.post(`/captacao/competitions/fixtures/${fixtureId}/monitor`, { athleteId: selected })
-                    .then(load).catch(() => setError("Confira o monitoramento com a coordenação.")).finally(() => setMonitoring(false));
+                  void api.post(`/captacao/competitions/fixtures/${fixtureId}/monitor`, { athleteId: selected, reason })
+                    .then(load).catch((err: Error) => setError(err.message || "Confira o monitoramento com a coordenação.")).finally(() => setMonitoring(false));
                 }}
               />
+              <div className="space-y-1 text-sm">
+                <p role="status">{savingBatch ? "Salvando…" : saveState === "error" ? "Falha ao salvar" :
+                  drafts[selected]?.dirty ? "Alterações pendentes" : finishedAthlete ? "Avaliação individual salva" : current ? "Rascunho salvo" : "Sem avaliação"}</p>
+                <p className="text-xs text-muted-foreground">Edições viram rascunho automático. Salvar conclui apenas este atleta com nota ou participação.</p>
+                <Button type="button" className="min-h-11" disabled={savingBatch || recording || finishedAthlete ||
+                  pendingNote(notes[selected]) || (drafts[selected]?.score == null && !drafts[selected]?.participation)}
+                  onClick={() => void saveAthlete(active)}>Salvar avaliação do atleta</Button>
+              </div>
             </fieldset>
           ) : <p className="rounded-xl border border-dashed border-border p-6 text-sm">Selecione um jogador pelo nome ou pela camisa.</p>}
         </div>
@@ -639,8 +691,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
 
       <PageSection title="Fechamento">
         <p className="text-sm">{labels[side]} · {coverage?.evaluated ?? 0} avaliados e {coverage?.untouched ?? 0} sem avaliação. Não é obrigatório avaliar todos.</p>
+        <p className="text-xs text-muted-foreground">Finalizar encerra sua tarefa nos dois times e bloqueia edições até a reabertura. Rascunhos preservados · {draftCount}.</p>
         {!data.myStatus && <p className="text-sm text-muted-foreground">Somente avaliadores designados podem concluir a própria tarefa.</p>}
-        {data.myStatus && !completed && <Button type="button" className="min-h-11" disabled={locked} onClick={() => setConfirm(true)}>Concluir avaliação</Button>}
+        {data.myStatus && !completed && <Button type="button" className="min-h-11" disabled={locked} onClick={() => setConfirm(true)}>Finalizar avaliações da partida</Button>}
         {data?.canCoordinate ? data.assignments.filter((row) => row.status === "completed").map((row) => (
           <Button key={row.userId} type="button" variant="outline" className="min-h-11" onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "reopen", userId: row.userId }).then(() => load()).catch(() => setError("Falha ao reabrir. Tente novamente."))}>
             Reabrir {row.user?.name ?? "avaliação"}
@@ -649,8 +702,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         <AlertDialog open={confirm} onOpenChange={setConfirm}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Concluir a avaliação dos dois times?</AlertDialogTitle>
+              <AlertDialogTitle>Finalizar avaliações da partida?</AlertDialogTitle>
               <AlertDialogDescription>
+                {draftCount} rascunhos permanecerão como rascunhos. Para concluir um atleta, volte e salve a avaliação individual.{" "}
                 Mandante: {data?.coverage.home.evaluated ?? 0} avaliados, {data?.coverage.home.untouched ?? 0} sem avaliação. Visitante: {data?.coverage.away.evaluated ?? 0} avaliados, {data?.coverage.away.untouched ?? 0} sem avaliação.
               </AlertDialogDescription>
             </AlertDialogHeader>

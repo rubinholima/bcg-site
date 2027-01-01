@@ -23,6 +23,7 @@ import { CaptacaoService } from './captacao.service';
 import { ExternalCompetitionService } from './external-competition.service';
 import { CompetitionRankingService } from './competition-ranking.service';
 import { TalentMonitorService } from './talent-monitor.service';
+import type { CoverageRequest } from './coverage-plan';
 import { CompetitionPlatformService } from './competition-platform.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { ModulesService } from '../modules/modules.service';
@@ -454,6 +455,15 @@ export class CaptacaoController {
     return this.platform.dailyPlan(tenantId, date, allowed, coordinator);
   }
 
+  @Post('competitions/:id/coverage-plan')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async coveragePlan(@Param('id') id: string, @Body() body: CoverageRequest, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.platform.coveragePlan(id, body, userId, allowed, coordinator);
+  }
+
   @Post('competitions/bulk-assign')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
@@ -606,11 +616,11 @@ export class CaptacaoController {
   }
 
   @Post('competitions/fixtures/:fixtureId/monitor')
-  async monitorFromMatch(@Param('fixtureId') id: string, @Body('athleteId') athleteId: string,
+  async monitorFromMatch(@Param('fixtureId') id: string, @Body('athleteId') athleteId: string, @Body('reason') reason: string,
     @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
-    return this.monitoring.fromMatch(id, athleteId, userId, allowed, coordinator);
+    return this.monitoring.fromMatch(id, athleteId, userId, allowed, coordinator, reason);
   }
 
   @Post('competitions/fixtures/:fixtureId/fpf-review')

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { AssignedMatches, MonitoringActivation } from "../CompetitionMonitor";
 import Link from "next/link";
 import { Loader2, Star, Trophy } from "lucide-react";
@@ -50,6 +51,8 @@ function competitionPhase(row: CompetitionRow, today: string): "upcoming" | "act
 }
 
 export function CompetitionHub() {
+  const { canAccessModule, loading: authLoading } = useAuth();
+  const canManage = !authLoading && canAccessModule("futebol_captacao");
   const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
   const [tenantId, setTenantId] = useState("");
   const [rows, setRows] = useState<CompetitionRow[]>([]);
@@ -101,9 +104,9 @@ export function CompetitionHub() {
 
   useEffect(() => {
     currentTenant.current = tenantId;
-    void load();
+    if (canManage) void load();
     return () => { request.current++; currentTenant.current = ""; };
-  }, [load, tenantId]);
+  }, [load, tenantId, canManage]);
 
   const readinessById = useMemo(() => new Map(readiness.map((r) => [r.id, r])), [readiness]);
 
@@ -136,6 +139,10 @@ export function CompetitionHub() {
     }
   }
 
+  if (!canManage) return <Cup360PageShell>
+    <AssignedMatches />
+    {!authLoading && <p className="text-sm text-muted-foreground">A gestão da cobertura exige acesso à Captação. Seus jogos designados ficam disponíveis aqui.</p>}
+  </Cup360PageShell>;
   return (
     <Cup360PageShell
       actions={

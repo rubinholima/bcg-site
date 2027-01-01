@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { cn } from "@/lib/utils";
 import { CompetitionCalendar, CopinhaSync, type CalendarMatch } from "../CompetitionCalendar";
+import { CoveragePanel } from "./CoveragePanel";
+import { AssignedMatches } from "../CompetitionMonitor";
 import { CompetitionOverviewPanel } from "./CompetitionOverviewPanel";
 import { CompetitionStandingsPanel } from "./CompetitionStandingsPanel";
 import {
@@ -58,6 +60,7 @@ const TABS = [
   { id: "clubes", label: "Clubes" },
   { id: "avaliadores", label: "Avaliadores" },
   { id: "cobertura", label: "Cobertura" },
+  { id: "minha", label: "Minha competição" },
 ] as const;
 
 const LINKS = [
@@ -85,14 +88,13 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [coaches, setCoaches] = useState<Array<{ id: string; label: string }>>([]);
+  const [evaluators, setEvaluators] = useState<typeof coaches>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [reopen, setReopen] = useState<{ fixtureId: string; userId: string; name: string } | null>(null);
   const [coordinator, setCoordinator] = useState("");
   const [notice, setNotice] = useState("");
-  const [planDate, setPlanDate] = useState("");
-  const [plan, setPlan] = useState<Array<{ id: string; competition: string; home: string | null; away: string | null; time: string | null; venue: string | null; evaluators: number; unassigned: boolean }>>([]);
 
   const refresh = useCallback(() => setRevision((v) => v + 1), []);
 
@@ -103,7 +105,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
     Promise.all([
       api.get<Detail>(`/captacao/competitions/${competitionId}`),
       api.get<SummaryRow[]>(`/captacao/competitions/${competitionId}/evaluation-summary`),
-      api.get<{ coaches: Array<{ id: string; label: string }> }>(`/captacao/competitions/selectors?tenantId=${tenantId}`),
+      api.get<{ coaches: typeof coaches; evaluators: typeof coaches }>(`/captacao/competitions/selectors?tenantId=${tenantId}`),
     ])
       .then(([d, s, c]) => {
         if (cancelled) return;
@@ -111,11 +113,12 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
         setDetail(d.data);
         setSummary(s.data ?? []);
         setCoaches(c.data?.coaches ?? []);
+        setEvaluators(c.data?.evaluators ?? []);
       })
-      .catch(() => {
+      .catch((reason) => {
         if (!cancelled) {
           setDetail(null);
-          setError("Não foi possível carregar esta competição.");
+          setError(reason?.status === 403 ? "É necessário acesso à Captação neste clube para gerenciar a cobertura." : "Não foi possível carregar esta competição.");
         }
       })
       .finally(() => {
@@ -166,7 +169,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
               className={cn("shrink-0 min-h-9", tab === item.id && "bg-violet-600 hover:bg-violet-600/90")}
               onClick={() => setTab(item.id)}
             >
-              {item.label}
+              {item.id === "minha" ? (detail.features?.officialTableSync ? "Minha Copinha" : "Minha " + detail.name) : item.label}
             </Button>
           ))}
           {LINKS.map((item) => (
@@ -300,21 +303,10 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
         </PageSection>
       ) : null}
 
-      {tab === "cobertura" ? (
-        <PageSection title="Cobertura do dia">
-          <div className="mb-4 flex flex-wrap gap-2">
-            <input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="min-h-11 rounded-md border border-input bg-background px-3 text-foreground" />
-            <Button type="button" variant="outline" disabled={!planDate} onClick={() => void api.get<{ matches: typeof plan }>(`/captacao/competitions/plan?tenantId=${tenantId}&date=${planDate}`).then((res) => setPlan(res.data?.matches ?? []))}>
-              Carregar plano
-            </Button>
-          </div>
-          {plan.map((match) => (
-            <p key={match.id} className="text-sm">
-              {match.competition} · {match.home ?? "A definir"} × {match.away ?? "A definir"} · {match.time ?? "—"} · {match.unassigned ? "sem avaliador" : `${match.evaluators} avaliadores`}
-            </p>
-          ))}
-        </PageSection>
-      ) : null}
+      {tab === "minha" && <AssignedMatches tenantId={detail.tenantId} competition={detail} />}
+      {tab === "cobertura" && (detail.tenantId === tenantId ?
+        <CoveragePanel key={detail.id} competition={detail} coaches={evaluators} refresh={refresh} /> :
+        <p role="alert">Selecione a empresa da competição para gerenciar a cobertura.</p>)}
 
       <AlertDialog open={reopen != null} onOpenChange={(open) => !open && setReopen(null)}>
         <AlertDialogContent>

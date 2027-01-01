@@ -14,7 +14,6 @@ import {
   appendObservation,
   appendRevision,
   assertCanEvaluate,
-  assignmentNotice,
   assertSeasonIsolation,
   classifyRating,
   externalAthleteKey,
@@ -25,7 +24,7 @@ import {
   starsFromScore,
   teamCoverage,
 } from '../federation/competition-monitor.logic';
-import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
+import { assignmentMode, makeAssignmentNotice } from './coverage-plan';
 
 export type FpfReview = {
   reportUrl: string;
@@ -132,6 +131,7 @@ export class ExternalCompetitionService {
     this.guard(allowed, row.tenantId);
     const fixtures = row.fixtures.map((fixture) => ({
       ...fixture, ...resolveFixtureBroadcast(row.provenance, fixture.sourceKey),
+      assignments: fixture.assignments.map(a => ({ ...a, ...assignmentMode(a.history) })),
     })).sort((a, b) => (a.kickoffAt?.getTime() ?? Infinity) - (b.kickoffAt?.getTime() ?? Infinity));
     return {
       ...row,
@@ -286,26 +286,14 @@ export class ExternalCompetitionService {
       include: { fixture: true },
     });
     const conflict = scheduleConflict(
-      existing.map((row) => ({ userId: row.userId, fixtureId: row.fixtureId, kickoffMs: row.fixture.kickoffAt?.getTime() ?? null })),
+      existing.filter(a => !assignmentMode(a.history).replay).map((row) => ({ userId: row.userId, fixtureId: row.fixtureId, kickoffMs: row.fixture.kickoffAt?.getTime() ?? null })),
       { userId: body.userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null },
     );
     if (conflict) throw new BadRequestException('O avaliador já tem outro jogo nesse horário.');
     const current = existing.find((row) => row.fixtureId === fixtureId);
     if (current && (current.deadlineAt?.getTime() ?? null) === (body.deadlineAt ? Date.parse(body.deadlineAt) : null)) return current;
     const history = Array.isArray(current?.history) ? current.history : [];
-    const sent = current?.notice && typeof current.notice === 'object' && !Array.isArray(current.notice) && Array.isArray((current.notice as { sentKeys?: unknown }).sentKeys)
-      ? (current.notice as { sentKeys: string[] }).sentKeys
-      : [];
-    const delivery = deliverScoutingNotice({
-      recipientUserId: body.userId,
-      kind: current ? 'reassignment' : 'assignment',
-      subjectId: fixtureId,
-      alreadySent: sent,
-      inApp: true,
-      email: false,
-      transport: 'mock',
-    });
-    const notice = { ...assignmentNotice({ matchLabel: `${fixture.homeLabel ?? 'Mandante'} x ${fixture.awayLabel ?? 'Visitante'}`, deadline: body.deadlineAt ?? null }), ...delivery, href: '/dashboard/futebol/captacao/competicoes/jogos/' + fixtureId, sentKeys: delivery.duplicate ? sent : [...sent, delivery.key] };
+    const notice = makeAssignmentNotice(fixture, body.userId, body.deadlineAt ?? null, current);
     return this.prisma.externalMatchAssignment.upsert({
       where: { fixtureId_userId: { fixtureId, userId: body.userId } },
       create: {
@@ -335,15 +323,20 @@ export class ExternalCompetitionService {
             group: true,
             homeClub: true,
             awayClub: true,
-            roster: true,
+            roster: { include: { athlete: { select: { name: true } } } },
             evaluations: { where: { evaluatorUserId: userId } },
           },
         },
       },
       orderBy: { fixture: { kickoffAt: 'asc' } },
     });
-    return rows
-      .filter((row) => this.tenants.canAccessTenant(allowed, row.fixture.competition.tenantId))
+    const visible = rows.filter(row => this.tenants.canAccessTenant(allowed, row.fixture.competition.tenantId));
+    const highlights = await this.prisma.talentMonitor.findMany({
+      where: { tenantId: { in: [...new Set(visible.map(row => row.fixture.competition.tenantId))] },
+        athleteId: { in: visible.flatMap(row => row.fixture.roster.map(slot => slot.athleteId)) } },
+      select: { athleteId: true, history: true, athlete: { select: { name: true } } },
+    });
+    return visible
       .filter((row) => matchesAssignmentFilter({
         status: row.status,
         kickoffMs: row.fixture.kickoffAt?.getTime() ?? null,
@@ -355,7 +348,16 @@ export class ExternalCompetitionService {
         );
         const { competition, ...fixture } = row.fixture;
         const { provenance, ...summary } = competition;
-        return { ...row, fixture: { ...fixture, competition: summary, ...resolveFixtureBroadcast(provenance, fixture.sourceKey) },
+        const mode = assignmentMode(row.history);
+        const broadcast = resolveFixtureBroadcast(provenance, fixture.sourceKey);
+        const highlighted = highlights.filter(h => Array.isArray(h.history) && h.history.some(event =>
+          event && typeof event === 'object' && !Array.isArray(event) && event.fixtureId === fixture.id &&
+          event.actorId === userId && (event.action === 'highlight' || event.action === 'create')))
+          .map(h => ({ id: h.athleteId, name: h.athlete.name }));
+        const evaluated = fixture.evaluations.filter(mark => mark.score != null)
+          .map(mark => ({ id: mark.athleteId, name: fixture.roster.find(p => p.athleteId === mark.athleteId)?.athlete.name ?? 'Atleta', status: mark.status }));
+        return { ...row, replay: mode.replay, highlighted, evaluated, fixture: { ...fixture, competition: summary,
+          ...broadcast, round: broadcast.round ?? mode.round },
           evaluatedCount: coverage.evaluated, remainingCount: coverage.untouched };
       });
   }
@@ -397,6 +399,9 @@ export class ExternalCompetitionService {
     if (!slot || slot.clubId !== body.clubId) throw new BadRequestException('Atleta fora da equipe neste jogo.');
     const participation = body.participation ?? null;
     const score = participation === 'did_not_play' || participation === 'insufficient' ? null : normalizeScore(body.score ?? null);
+    if (body.status === 'completed' && score == null && !['did_not_play', 'insufficient'].includes(participation ?? '')) {
+      throw new BadRequestException('Informe a nota ou a participação antes de concluir o atleta.');
+    }
     const where = {
       fixtureId_athleteId_evaluatorUserId: {
         fixtureId: body.fixtureId,
@@ -419,46 +424,34 @@ export class ExternalCompetitionService {
         participation: existing.participation,
       }) as Prisma.InputJsonValue
       : undefined;
-    const saved = await this.prisma.externalMatchEvaluation.upsert({
-      where,
-      create: {
-        fixtureId: body.fixtureId,
-        athleteId: body.athleteId,
-        clubId: body.clubId,
-        evaluatorUserId: actorId,
-        score,
-        position: body.position ?? null,
-        observation: body.observation ?? null,
-        recommendation: body.recommendation ?? null,
-        technicalNotes: body.technicalNotes ?? null,
-        strengths: body.strengths,
-        improvements: body.improvements,
-        videoRef: body.videoRef ?? null,
-        matchMinute: body.matchMinute ?? null,
-        participation,
-        status: body.status ?? 'draft',
-      },
-      update: {
-        score,
-        position: body.position ?? null,
-        observation: body.observation ?? null,
-        recommendation: body.recommendation ?? null,
-        technicalNotes: body.technicalNotes ?? null,
-        strengths: body.strengths,
-        improvements: body.improvements,
-        videoRef: body.videoRef ?? null,
-        matchMinute: body.matchMinute ?? null,
-        participation,
-        status: body.status ?? 'draft',
-        ...(revisions ? { revisions } : {}),
-      },
-    });
-    if (own && (own.status === 'pending' || own.status === 'reopened')) {
-      await this.prisma.externalMatchAssignment.updateMany({
-        where: { id: own.id, status: { in: ['pending', 'reopened'] } },
-        data: { status: 'in_progress' },
+    const fields = {
+      score,
+      position: body.position ?? null,
+      observation: body.observation ?? null,
+      recommendation: body.recommendation ?? null,
+      technicalNotes: body.technicalNotes ?? null,
+      strengths: body.strengths,
+      improvements: body.improvements,
+      videoRef: body.videoRef ?? null,
+      matchMinute: body.matchMinute ?? null,
+      participation,
+      status: body.status ?? 'draft',
+    };
+    const saved = await this.prisma.$transaction(async tx => {
+      if (own) {
+        // Uma substituição não pode transferir o progresso do avaliador anterior.
+        const claimed = await tx.externalMatchAssignment.updateMany({
+          where: { id: own.id, userId: actorId, status: { in: ['pending', 'reopened', 'in_progress'] } },
+          data: { status: 'in_progress' },
+        });
+        if (!claimed.count) throw new ConflictException('Designação alterada. Atualize a partida.');
+      }
+      return tx.externalMatchEvaluation.upsert({
+        where,
+        create: { ...where.fixtureId_athleteId_evaluatorUserId, clubId: body.clubId, ...fields },
+        update: { ...fields, ...(revisions ? { revisions } : {}) },
       });
-    }
+    });
     return { ...saved, stars: starsFromScore(saved.score) };
   }
 
@@ -541,8 +534,11 @@ export class ExternalCompetitionService {
     });
     const monitors = await this.prisma.talentMonitor.findMany({
       where: { tenantId: fixture.competition.tenantId, athleteId: { in: ids }, status: 'active' },
-      select: { athleteId: true },
+      select: { athleteId: true, history: true },
     });
+    const highlighted = monitors.filter(m => Array.isArray(m.history) && m.history.some(item =>
+      item && typeof item === 'object' && !Array.isArray(item) && item.action === 'highlight' &&
+      item.actorId === actorId && item.fixtureId === fixtureId)).map(m => m.athleteId);
     const broadcast = resolveFixtureBroadcast(fixture.competition.provenance, fixture.sourceKey);
     const previous = fixture.homeClubId || fixture.awayClubId
       ? await this.prisma.externalCompetitionRosterEntry.findMany({
@@ -560,7 +556,7 @@ export class ExternalCompetitionService {
       competition: { id: fixture.competition.id, name: fixture.competition.name, tenantId: fixture.competition.tenantId,
         sourceKey: fixture.competition.sourceKey, federation: fixture.competition.federation, origin: fixture.competition.origin },
       assignments: fixture.assignments.map(({ userId, status, user }) => ({ userId, status, user })),
-      viewerId: actorId, history, monitored: monitors.map(p => p.athleteId),
+      viewerId: actorId, history, highlighted, monitored: monitors.map(p => p.athleteId),
       canUpdateLive: acceptsCoverage(fixture) && (coordinator || fixture.assignments.some(a => a.userId === actorId && a.status !== 'completed')),
       previous: previous.filter((p) => !fixture.roster.some((slot) => slot.athleteId === p.athleteId)),
       reportUrl, officialReportAvailable: !!reportUrl,
@@ -835,7 +831,7 @@ export class ExternalCompetitionService {
     const status = nextAssignmentStatus(assignment.status, action);
     const history = Array.isArray(assignment.history) ? assignment.history : [];
     return this.prisma.externalMatchAssignment.update({
-      where: { id: assignment.id },
+      where: { id: assignment.id, userId: assignment.userId, status: assignment.status },
       data: {
         status,
         history: [...history, { at: new Date().toISOString(), actorId, action }],
