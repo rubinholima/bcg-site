@@ -2,9 +2,10 @@
 
 import { todayBrazil } from "@/lib/competition-center-metrics";
 import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
-import { classifyMatchTransmission, type BroadcastInfo } from "@/lib/match-transmission";
+import { isLive, classifyMatchTransmission, type BroadcastInfo } from "@/lib/match-transmission";
 import { kickoffLabels } from "@/lib/coverage-rotation";
 import type { Substitution } from "./CompetitionCalendar";
+import { CopinhaLibrary } from "./CopinhaLibrary";
 import { ClubCrest } from "./competition-center/ClubCrest";
 
 import { useEffect, useState } from "react";
@@ -109,7 +110,7 @@ function MatchActions({ item, refresh }: { item: Assignment; refresh: () => void
   return <div className="flex min-w-0 flex-col gap-1 sm:w-56">
     {view.recording && view.externalUrl && <p className="text-sm text-emerald-600">{view.label}</p>}
     {!completed && view.externalUrl && <>
-      {!view.recording && <Button variant="outline" className="min-h-11" asChild>
+      {!view.recording && (game.competition.sourceKey !== "fpf:copinha-sil:2027" || isLive(game)) && <Button variant="outline" className="min-h-11" asChild>
         <a target="_blank" rel="noreferrer" href={view.externalUrl}>Assistir ao vivo</a>
       </Button>}
       <Button className="min-h-11" asChild>
@@ -186,12 +187,9 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
     if (filter === "in_progress") return a.status === "in_progress" || a.status === "reopened";
     return filter === "all" || filter === a.status;
   };
-  return (
+  const personal = <>
       <PageSection title={event ? (event.sourceKey === "fpf:copinha-sil:2027" ? "Minha Copinha" : "Minha " + event.name) : "Meus jogos"}>
         <div className="mb-3 flex flex-wrap gap-2">
-        {!competition && events.size > 1 && <NativeSelect className="max-w-sm" aria-label="Competição" value={event?.id ?? ""} onChange={e => { setEventId(e.target.value); setMatchFilter("all"); }}>
-          {[...events.values()].map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </NativeSelect>}
         <NativeSelect className="max-w-xs" aria-label="Filtrar meus jogos" value={matchFilter} onChange={(event) => setMatchFilter(event.target.value)}>
           {FILTERS.map(([value, label]) => <option key={value} value={value}>{label} ({all.filter(a => visible(a, value)).length})</option>)}
         </NativeSelect>
@@ -234,7 +232,16 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
           </div>
         )) : <p className="text-sm text-muted-foreground">Nenhum jogo neste filtro.</p>}
       </PageSection>
-  );
+    </>;
+  return <>
+        <div className="mb-3 flex flex-wrap gap-2">
+        {!competition && events.size > 1 && <NativeSelect className="max-w-sm" aria-label="Competição" value={event?.id ?? ""} onChange={e => { setEventId(e.target.value); setMatchFilter("all"); }}>
+          {[...events.values()].map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </NativeSelect>}
+        </div>
+    {event?.sourceKey === "fpf:copinha-sil:2027" ?
+      <CopinhaLibrary key={event.id} id={event.id}>{personal}</CopinhaLibrary> : personal}
+  </>;
 }
 
 export function MonitoringActivation({ tenantId, refresh }: { tenantId: string; refresh: () => void }) {

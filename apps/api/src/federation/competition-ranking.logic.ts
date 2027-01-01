@@ -1,6 +1,8 @@
 export type RankingMode = 'preliminary' | 'finalized';
 
 export type RankingMark = {
+  highlight?: string;
+  assessmentKind?: 'official' | 'complementary';
   strengths?: string | null;
   improvements?: string | null;
   recommendation?: string | null;
@@ -135,7 +137,10 @@ export function isEligibleMark(mark: RankingMark, mode: RankingMode): boolean {
   if (status === 'cancelled' || status === 'invalid' || status === 'superseded') return false;
   if (mark.participation === 'did_not_play' || mark.participation === 'insufficient') return false;
   if (mark.score == null || !Number.isFinite(mark.score)) return false;
-  if (mode === 'finalized' && mark.assignmentStatus !== 'completed') return false;
+  if (mode === 'finalized') {
+    if (mark.assessmentKind === 'complementary') return status === 'completed';
+    if (mark.assignmentStatus !== 'completed') return false;
+  }
   return true;
 }
 
@@ -164,7 +169,7 @@ export type MatchRating = {
   phase: string | null;
   groupName: string | null;
   average: number;
-  scores: Array<{ strengths?: string | null; improvements?: string | null; recommendation?: string | null; evaluatorUserId: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: RankingMark['observations']; videoNote: string | null; assignmentStatus: string | null; updatedAtMs: number }>;
+  scores: Array<{ highlight?: string; assessmentKind?: RankingMark['assessmentKind']; strengths?: string | null; improvements?: string | null; recommendation?: string | null; evaluatorUserId: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: RankingMark['observations']; videoNote: string | null; assignmentStatus: string | null; updatedAtMs: number }>;
   spread: number | null;
   review: boolean;
 };
@@ -258,6 +263,8 @@ export function aggregateAthletes(roster: RosterAthlete[], marks: RankingMark[],
         groupName: group[0].groupName,
         average,
         scores: group.map((mark) => ({
+          assessmentKind: mark.assessmentKind,
+          highlight: mark.highlight,
           evaluatorUserId: mark.evaluatorUserId,
           evaluatorName: mark.evaluatorName,
           score: mark.score as number,
@@ -468,13 +475,17 @@ export function buildRanking(roster: RosterAthlete[], marks: RankingMark[], fixt
             ? 'partial'
             : 'open',
     })),
-    evaluators: [...new Map(scopedFixtures.flatMap(f => f.assignments.map(a => [a.userId, a.name] as const)))].map(([id, name]) => {
+    evaluators: [...new Map([
+      ...scopedFixtures.flatMap(f => f.assignments.map(a => [a.userId, a.name] as const)),
+      ...eligible.filter(m => m.assessmentKind === 'complementary').map(m => [m.evaluatorUserId, m.evaluatorName] as const),
+    ])].map(([id, name]) => {
       const tasks = scopedFixtures.flatMap(f => f.assignments.filter(a => a.userId === id));
       const completed = tasks.filter(a => a.status === 'completed').length;
       return {
         id, name, assigned: tasks.length, completed, pending: tasks.length - completed,
         athletes: new Set(eligible.filter(m => m.evaluatorUserId === id).map(m => m.athleteId)).size,
-        percentage: Math.round(completed * 100 / tasks.length),
+        complementary: new Set(eligible.filter(m => m.evaluatorUserId === id && m.assessmentKind === 'complementary').map(m => m.fixtureId)).size,
+        percentage: tasks.length ? Math.round(completed * 100 / tasks.length) : 0,
       };
     }),
   };

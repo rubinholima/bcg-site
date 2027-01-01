@@ -1,3 +1,4 @@
+import { CopinhaLibraryService } from './copinha-library.service';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -25,7 +26,7 @@ import { ModuleAccessGuard } from '../auth/module-access.guard';
     S3Module,
   ],
   controllers: [CaptacaoController],
-  providers: [CaptacaoService, ExternalCompetitionService, CompetitionRankingService, TalentMonitorService, CompetitionPlatformService, CompetitionSyncScheduler, ModuleAccessGuard, MailService],
+  providers: [CopinhaLibraryService, CaptacaoService, ExternalCompetitionService, CompetitionRankingService, TalentMonitorService, CompetitionPlatformService, CompetitionSyncScheduler, ModuleAccessGuard, MailService],
   exports: [CaptacaoService, ExternalCompetitionService],
 })
 export class CaptacaoModule {}

@@ -1,6 +1,10 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import {
   PutObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
   S3Client,
   ListObjectsV2Command,
   GetObjectCommand,
@@ -201,6 +205,43 @@ export class S3Service {
       }),
     );
     return { key };
+  }
+
+  private archiveObject(key: string) {
+    if (!key.startsWith(ANALYSIS_PRIVATE_PREFIX) || key.includes('..')) throw new Error('Invalid archive key');
+    return { Bucket: this.bucket, Key: key };
+  }
+
+  async beginMatchVideo(key: string) {
+    const result = await this.client.send(new CreateMultipartUploadCommand({
+      ...this.archiveObject(key), ContentType: 'video/mp4', CacheControl: 'private, no-store',
+    }));
+    if (!result.UploadId) throw new InternalServerErrorException('Falha ao iniciar envio.');
+    return result.UploadId;
+  }
+
+  async putMatchPart(key: string, uploadId: string, part: number, body: Buffer) {
+    const result = await this.client.send(new UploadPartCommand({
+      ...this.archiveObject(key), UploadId: uploadId, PartNumber: part, Body: body,
+    }));
+    if (!result.ETag) throw new InternalServerErrorException('Falha no envio da parte.');
+    return result.ETag;
+  }
+
+  async finishMatchVideo(key: string, uploadId: string, tags: string[]) {
+    await this.client.send(new CompleteMultipartUploadCommand({
+      ...this.archiveObject(key), UploadId: uploadId,
+      MultipartUpload: { Parts: tags.map((ETag, i) => ({ ETag, PartNumber: i + 1 })) },
+    }));
+  }
+
+  async cancelMatchVideo(key: string, uploadId: string) {
+    await this.client.send(new AbortMultipartUploadCommand({ ...this.archiveObject(key), UploadId: uploadId }));
+  }
+
+  async matchVideo(key: string, range?: string) {
+    const result = await this.client.send(new GetObjectCommand({ ...this.archiveObject(key), Range: range }));
+    return { stream: result.Body as Readable, length: result.ContentLength, range: result.ContentRange };
   }
 
   /**

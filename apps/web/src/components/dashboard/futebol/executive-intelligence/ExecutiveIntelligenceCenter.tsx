@@ -75,7 +75,7 @@ type RankingResponse = {
   };
   coverage: Array<{ fixtureId: string; label: string; assigned: number; completed: number; state: string }>;
   reviews: Pick<RankingRow, "athleteId" | "name" | "displayAverage" | "highest" | "lowest">[];
-  evaluators: Array<{ id: string; name: string | null; assigned: number; completed: number; pending: number; athletes: number; percentage: number }>;
+  evaluators: Array<{ id: string; name: string | null; assigned: number; complementary?: number; completed: number; pending: number; athletes: number; percentage: number }>;
   highlights: { position: HighlightGroup[]; club: HighlightGroup[]; age: HighlightGroup[] };
 };
 
@@ -101,6 +101,10 @@ type DossierProfile = {
       spread: number | null;
       scores: Array<{
         evaluatorName: string | null;
+        assessmentKind?: string;
+        highlight?: string;
+        technicalNotes?: string | null;
+        observations?: { minute: number; text: string }[] | null;
         score: number;
         observation: string | null;
         strengths?: string | null;
@@ -517,7 +521,12 @@ export function ExecutiveIntelligenceCenter() {
                     )) : <p className="text-muted-foreground">Sem notas individuais registradas.</p>}
                     {entry.athlete.matchRatings.map(m => m.scores.map((s, i) => (
                       <div key={m.fixtureId + "-" + i} className="space-y-1 break-words border-t border-border py-2">
-                        <strong>{m.matchLabel} · {s.evaluatorName ?? "Avaliador"}</strong>
+                        <strong>{m.matchLabel} · {s.evaluatorName ?? "Avaliador"} · {s.score.toFixed(1)}</strong>
+                        <p>{s.assessmentKind === "complementary" ? "Avaliação complementar" : "Avaliação oficial"} · Média do jogo {m.average.toFixed(2)} · {m.scores.length} avaliadores{m.spread != null && " · Diferença " + m.spread.toFixed(2)}</p>
+                        {s.highlight && <p>Monitoramento · {s.highlight}</p>}
+                        {s.observation && <p>{s.observation}</p>}
+                        {s.technicalNotes && <p>{s.technicalNotes}</p>}
+                        {s.observations?.map((note, index) => <p key={index}>{note.minute} min · {note.text}</p>)}
                         <p>Pontos fortes · {s.strengths || "Não informado"}</p>
                         <p>Melhorias · {s.improvements || "Não informado"}</p>
                         <p>Recomendação · {s.recommendation || "Não informada"}</p>
@@ -562,7 +571,7 @@ export function ExecutiveIntelligenceCenter() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Avaliador</TableHead>
-                  <TableHead>Jogos atribuídos</TableHead><TableHead>Concluídos</TableHead>
+                  <TableHead>Jogos atribuídos</TableHead><TableHead>Jogos complementares</TableHead><TableHead>Concluídos</TableHead>
                   <TableHead>Pendentes</TableHead><TableHead>Atletas avaliados</TableHead>
                   <TableHead>Conclusão</TableHead>
                   <TableHead>Ação</TableHead>
@@ -572,9 +581,9 @@ export function ExecutiveIntelligenceCenter() {
                 {ranking?.evaluators.map((person) => (
                   <TableRow key={person.id}>
                     <TableCell>{person.name ?? "Treinador"}</TableCell>
-                    <TableCell>{person.assigned}</TableCell><TableCell>{person.completed}</TableCell>
+                    <TableCell>{person.assigned}</TableCell><TableCell>{person.complementary ?? 0}</TableCell><TableCell>{person.completed}</TableCell>
                     <TableCell>{person.pending}</TableCell><TableCell>{person.athletes}</TableCell>
-                    <TableCell>{person.percentage}%</TableCell>
+                    <TableCell>{person.assigned ? person.percentage + "%" : "—"}</TableCell>
                     <TableCell>
                       <button type="button" className="underline" onClick={() => patch({ tab: "descoberta", evaluatorId: person.id })}>Ver atletas avaliados</button>
                       {" · "}

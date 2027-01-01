@@ -151,7 +151,7 @@ export function CoverageEditor({
       replay: existing(r)?.replay ?? r.replay,
       userId: r.userId || (rotation ? "vaga/" + r.label : "manual"),
     }));
-  const { pairs, byMatch, suggested } = conflicts(live, official);
+  const { pairs, byMatch, suggested, additional, recommendations } = conflicts(live, official);
   const replays = rows.filter((r) => suggested.has(r.match.id) && !existing(r));
   const invalid =
     appliedStep !== step ||
@@ -413,8 +413,8 @@ export function CoverageEditor({
             <>
               {pairs.filter((p) => p[2] === "direct").length} conflitos diretos ·{" "}
               {pairs.filter((p) => p[2] === "overlap").length} sobreposições prováveis ·{" "}
-              {pairs.filter((p) => p[2] === "attention").length} avisos (105 a 134 min) ·{" "}
-              {live.filter((r) => !r.replay && r.match.kickoffAt).length - suggested.size} jogos possíveis ao vivo
+              {pairs.filter((p) => p[2] === "attention").length} avisos (105 a 134 min) · {additional.size} jogos exigem
+              outro avaliador ou troca
             </>
           ) : (
             <>{pairs.length} pares com intervalo menor que 3 h</>
@@ -520,6 +520,9 @@ export function CoverageEditor({
                       <p key={kind} className={kind === "attention" ? "text-amber-600" : "text-red-500"}>
                         {windowLabels[kind]} · {kind === "attention" ? "não bloqueia" : "reprise ou troca"}
                       </p>
+                    ))}
+                    {recommendations.get(m.id)?.map((note) => (
+                      <p key={note}>{note}</p>
                     ))}
                     {duplicate && existing(r)?.replay && <p>Reprise já programada</p>}
                     {!duplicate && (

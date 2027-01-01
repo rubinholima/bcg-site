@@ -1,3 +1,4 @@
+import { replayRisk } from "./match-transmission";
 import { blocksLive, coverageWindow, type CoverageWindow } from "../../../api/src/federation/coverage-window";
 import type { CalendarMatch } from "@/components/dashboard/futebol/CompetitionCalendar";
 
@@ -171,6 +172,8 @@ export function conflicts(rows: PlanRow[], copinha: boolean) {
     .sort((a, b) => Date.parse(a.match.kickoffAt!) - Date.parse(b.match.kickoffAt!));
   const pairs: [PlanRow, PlanRow, CoverageWindow][] = [];
   const suggested = new Set<string>();
+  const additional = new Set<string>();
+  const recommendations = new Map<string, string[]>();
   const byMatch = new Map<string, Set<CoverageWindow>>();
   for (let i = 0; i < live.length; i++) {
     const next = live[i];
@@ -186,8 +189,51 @@ export function conflicts(rows: PlanRow[], copinha: boolean) {
         kinds.add(kind);
         byMatch.set(key, kinds);
       }
-      if (blocksLive(kind) && !suggested.has(prior.match.id)) suggested.add(next.match.id);
+      if (!blocksLive(kind)) continue;
+      if (!copinha) {
+        if (!suggested.has(prior.match.id)) suggested.add(next.match.id);
+        continue;
+      }
+      const first = replayRisk(prior.match);
+      const second = replayRisk(next.match);
+      const [keep, defer] = second > first ? [next, prior] : [prior, next];
+      const needsHelp = Math.min(first, second) >= 3;
+      const name = (r: PlanRow) => (r.match.matchNumber ? "#" + r.match.matchNumber : fixtureLabel(r.match));
+      const note = needsHelp
+        ? name(prior) + " e " + name(next) + " · dividir entre avaliadores ou reatribuir"
+        : name(keep) +
+          " ao vivo · " +
+          name(defer) +
+          " em reprise" +
+          (Math.min(first, second) === 2 ? " com prazo limitado" : "");
+      for (const r of [prior, next]) {
+        if (needsHelp) additional.add(r.match.id);
+        recommendations.set(r.match.id, [...(recommendations.get(r.match.id) ?? []), note]);
+      }
+      if (!needsHelp && !suggested.has(keep.match.id)) suggested.add(defer.match.id);
     }
   }
-  return { pairs, byMatch, suggested };
+  // A planned replay is not a live conflict, but it can still leave a match uncovered.
+  if (copinha) {
+    for (const row of rows) {
+      if (!row.replay || replayRisk(row.match) < 2 || !row.match.kickoffAt || !row.userId) continue;
+      const blocked = live.filter(
+        (s) =>
+          s.userId === row.userId &&
+          s.match.id !== row.match.id &&
+          blocksLive(coverageWindow(Date.parse(s.match.kickoffAt!) - Date.parse(row.match.kickoffAt!), true)),
+      );
+      if (!blocked.length) continue;
+      const other = blocked.map((s) => "#" + s.match.matchNumber).join(", ");
+      const canSwap = blocked.every((s) => replayRisk(s.match) < replayRisk(row.match) && replayRisk(s.match) < 3);
+      if (!canSwap && replayRisk(row.match) >= 3) additional.add(row.match.id);
+      const note = canSwap
+        ? "Priorizar este jogo ao vivo e revisar a reprise de " + other
+        : replayRisk(row.match) >= 3
+          ? "Concorre com " + other + " · designar outro avaliador ou reatribuir"
+          : "Concorre com " + other + " · confirmar acesso antes de expirar ou reforçar a equipe";
+      recommendations.set(row.match.id, [...(recommendations.get(row.match.id) ?? []), note]);
+    }
+  }
+  return { pairs, byMatch, suggested, additional, recommendations };
 }

@@ -47,7 +47,7 @@ type Profile = {
       average: number;
       spread: number | null;
       review: boolean;
-      scores: Array<{ evaluatorUserId?: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: Array<{ minute: number; text: string }> | null; videoNote: string | null; assignmentStatus: string | null }>;
+      scores: Array<{ highlight?: string; assessmentKind?: string; recommendation?: string | null; evaluatorUserId?: string; evaluatorName: string | null; score: number; observation: string | null; technicalNotes: string | null; observations: Array<{ minute: number; text: string }> | null; videoNote: string | null; assignmentStatus: string | null }>;
     }>;
   };
 };
@@ -164,8 +164,10 @@ export function AthleteScoutingProfile({ athleteId }: { athleteId: string }) {
                 <p>{match.homeScore == null ? "Placar oficial não publicado." : `Placar oficial ${match.homeScore} x ${match.awayScore ?? 0}`}</p>
                 <Link className="underline" href={`/dashboard/futebol/captacao/competicoes/jogos/${match.fixtureId}`}>Abrir avaliação do jogo</Link>
                 {match.scores.map((score) => (
-                  <div key={`${score.evaluatorName}-${score.score}`}>
-                    <p>{score.evaluatorName ?? "Treinador"} · {score.score.toFixed(1)} · {score.assignmentStatus ?? "sem designação"}</p>
+                  <div key={score.evaluatorUserId ?? score.evaluatorName}>
+                    <p>{score.evaluatorName ?? "Treinador"} · {score.score.toFixed(1)} · {score.assessmentKind === "complementary" ? "Avaliação complementar" : "Avaliação oficial"}</p>
+                    {score.highlight && <p>Monitoramento · {score.highlight}</p>}
+                    {score.recommendation && <p>Recomendação · {score.recommendation}</p>}
                     {score.observation ? <p>{score.observation}</p> : null}
                     {score.technicalNotes ? <p>{score.technicalNotes}</p> : null}
                     {score.observations?.map((note) => <p key={`${note.minute}-${note.text}`}>{note.minute} min: {note.text}</p>)}

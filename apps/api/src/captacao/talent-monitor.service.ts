@@ -1,3 +1,4 @@
+import { assessmentKind } from './copinha-access';
 import { liveSlots } from './coverage-plan';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
 import { COPINHA_KEY } from '../federation/fpf/copinha-2027';
@@ -435,6 +436,7 @@ export class TalentMonitorService {
       evaluatorName: evaluation.evaluator.name,
       score: evaluation.score,
       participation: evaluation.participation,
+      assessmentKind: assessmentKind(evaluation.revisions),
       evaluationStatus: evaluation.status,
       assignmentStatus: evaluation.fixture.assignments.find((item) => item.userId === evaluation.evaluatorUserId)?.status ?? null,
       updatedAtMs: evaluation.updatedAt.getTime(),

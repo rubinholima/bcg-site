@@ -33,7 +33,7 @@ export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssist
   const source = manual ? "Manual" : game.competition.origin === "manual" ? "Cadastro manual"
     : game.competition.federation.toUpperCase();
   return (
-    <header className="sticky top-0 z-20 rounded-2xl border border-border bg-background shadow-lg">
+    <header className={cn("rounded-2xl border border-border bg-background shadow-lg", !inAssistir && "sticky top-0 z-20")}>
       <div className="rounded-t-2xl bg-gradient-to-br from-primary/15 via-muted/30 to-background px-3 pt-1">
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="truncate">{game.competition.name} · {game.group?.name ?? game.phase} {game.matchNumber && "#" + game.matchNumber}</span>

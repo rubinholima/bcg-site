@@ -160,6 +160,8 @@ export async function forwardRequest(
   // Prepara headers
   const headers: Record<string, string> = { ...extraHeaders };
   applyBostonTvProxyHeaders(request, cleanPath, headers);
+  const matchVideo = /^\/captacao\/competitions\/fixtures\/[\w-]+\/archive$/.test(cleanPath);
+  if (matchVideo && request.headers.has("range")) headers.Range = request.headers.get("range")!;
 
   // Adiciona Authorization se houver token
   const token = getToken(request);
@@ -253,6 +255,7 @@ export async function forwardRequest(
       "content-range",
       "accept-ranges",
     ];
+    if (matchVideo && res.ok) headersToCopy.push("content-length", "x-content-type-options");
     headersToCopy.forEach((headerName) => {
       const value = res.headers.get(headerName);
       if (value) {

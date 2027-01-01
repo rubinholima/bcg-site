@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
 import { DashboardFilterBar, FilterBarField } from "@/components/dashboard/cup360/DashboardFilterBar";
 import { NativeSelect } from "@/components/ui/native-select";
-import { recordingLabel, recordingLink, validLink } from "@/lib/match-transmission";
+import { recordingLabel, recordingLink, validLink, limited, replayRisk } from "@/lib/match-transmission";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { todayBrazil } from "@/lib/competition-center-metrics";
@@ -43,7 +43,7 @@ function review(competition: CoverageData["competition"]) {
   const rounds = [...new Set(slots.map((s) => s.round ?? 0))].sort((a, b) => a - b);
   const task = (slot: PlanRow) => slot.match.assignments.find((a) => a.userId === slot.userId)!;
   const complete = (slot: PlanRow) => task(slot).status === "completed";
-  const { byMatch, pairs } = conflicts(
+  const { byMatch, pairs, additional, recommendations } = conflicts(
     slots.filter((s) => !complete(s)),
     !!competition.features?.officialTableSync,
   );
@@ -57,7 +57,7 @@ function review(competition: CoverageData["competition"]) {
     );
   };
   const kinds = (s: PlanRow) => byMatch.get(s.userId + "/" + s.match.id);
-  return { slots, people, rounds, task, complete, overdue, pairs, kinds, byMatch };
+  return { slots, people, rounds, task, complete, overdue, pairs, kinds, byMatch, additional, recommendations };
 }
 
 function Matrix({
@@ -200,7 +200,13 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
   const [selected, setSelected] = useState<string[]>([]);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [limit, setLimit] = useState(20);
-  const report = useMemo(() => review(competition), [competition]);
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    if (!official) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [official]);
+  const report = useMemo(() => review(competition), [competition, clock]);
   const { people, slots, task, kinds, pairs, overdue, complete } = report;
   const scope = (focus ?? competition.fixtures).filter(
     (m) => (!date || kickoffLabels(m).date === date) && (!group || m.groupId === group),
@@ -231,6 +237,11 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
     ...tasks(kind, label, (s) => !!kinds(s)?.has(kind)),
     count: pairs.filter(([a, b, k]) => k === kind && (inScope.has(a) || inScope.has(b))).length,
   });
+  const uncovered = (m: CalendarMatch) =>
+    m.assignments.length === 0 ||
+    (m.assignments.every((a) => a.replay) &&
+      !m.assignments.some((a) => a.status === "completed") &&
+      replayRisk(m) >= 2);
   const options = [
     games("all", "Total de jogos", base),
     games(
@@ -251,6 +262,31 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
             "ready",
             "Gravações disponíveis",
             base.filter((m) => recordingLink(m)),
+          ),
+          games(
+            "uncertain",
+            "Sem garantia de reprise",
+            base.filter((m) => replayRisk(m) >= 2),
+          ),
+          games(
+            "limited",
+            "Disponibilidade limitada",
+            base.filter((m) => limited(m)),
+          ),
+          games(
+            "risk",
+            "Risco de perda de cobertura",
+            base.filter((m) => uncovered(m) || report.additional.has(m.id)),
+          ),
+          games(
+            "extra",
+            "Outro avaliador necessário",
+            base.filter((m) => report.additional.has(m.id)),
+          ),
+          games(
+            "requestsVideo",
+            "Pedidos de gravação e falhas",
+            base.filter((m) => m.requests?.broken || m.requests?.missing),
           ),
           tasks("waiting", "Reprises sem gravação", (s) => !complete(s) && s.replay && !recordingLink(s.match)),
           issues("direct", "Conflitos diretos"),
@@ -522,8 +558,16 @@ export function CoveragePanel({ competition, coaches, refresh }: CoverageData & 
             {official && (
               <div className="text-xs">
                 <p>
-                  {m.broadcaster || "Emissora a definir"} · {recordingLabel(m)}
+                  {m.broadcaster || "Emissora a definir"} · {recordingLabel(m, clock)}
                 </p>
+                {m.requests?.missing && <p>Gravação solicitada</p>}
+                {m.requests?.broken && <p>Link informado como indisponível</p>}
+                {uncovered(m) && (
+                  <p className="text-amber-600">Priorizar cobertura ao vivo ou designar outro avaliador</p>
+                )}
+                {report.recommendations.get(m.id)?.map((note) => (
+                  <p key={note}>{note}</p>
+                ))}
                 {recordingLink(m) && (
                   <Link
                     className="underline"

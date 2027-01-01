@@ -1,3 +1,4 @@
+import { assessmentKind } from './copinha-access';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
@@ -42,6 +43,23 @@ export class CompetitionRankingService {
     private readonly prisma: PrismaService,
     private readonly tenants: TenantAccessService,
   ) {}
+
+  private async highlights(tenantId: string, athleteIds: string[]) {
+    const result = new Map<string, string>();
+    if (!athleteIds.length) return result;
+    const records = await this.prisma.talentMonitor.findMany({
+      where: { tenantId, athleteId: { in: [...new Set(athleteIds)] } }, select: { athleteId: true, history: true },
+    });
+    for (const { athleteId, history } of records) {
+      if (!Array.isArray(history)) continue;
+      for (const h of history) {
+        if (!h || typeof h !== 'object' || Array.isArray(h) || h.action !== 'highlight' ||
+            typeof h.fixtureId !== 'string' || typeof h.actorId !== 'string') continue;
+        result.set([h.fixtureId, athleteId, h.actorId].join(':'), typeof h.reason === 'string' && h.reason || 'Monitorar');
+      }
+    }
+    return result;
+  }
 
   async ranking(competitionId: string, input: QueryInput, allowed: string[] | null, coordinator: boolean) {
     const report = await this.report(competitionId, input, allowed, coordinator);
@@ -136,6 +154,7 @@ export class CompetitionRankingService {
     });
     if (!competition) throw new NotFoundException('Competição não encontrada.');
     this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    const recommendations = await this.highlights(competition.tenantId, competition.fixtures.flatMap(f => f.evaluations.map(e => e.athleteId)));
     const assignmentStatus = new Map<string, string>();
     for (const fixture of competition.fixtures) {
       for (const assignment of fixture.assignments) assignmentStatus.set(`${fixture.id}:${assignment.userId}`, assignment.status);
@@ -182,6 +201,8 @@ export class CompetitionRankingService {
           evaluatorName: evaluation.evaluator.name,
           score: evaluation.score,
           participation: evaluation.participation,
+          highlight: recommendations.get([fixture.id, evaluation.athleteId, evaluation.evaluatorUserId].join(':')),
+          assessmentKind: assessmentKind(evaluation.revisions),
           evaluationStatus: evaluation.status,
           assignmentStatus: assignmentStatus.get(`${fixture.id}:${evaluation.evaluatorUserId}`) ?? null,
           updatedAtMs: evaluation.updatedAt.getTime(),
@@ -397,6 +418,7 @@ export class CompetitionRankingService {
     });
     const roster: RosterAthlete[] = [];
     const marks: ScoredMark[] = [];
+    const recommendations = await this.highlights(tenantId, competitions.flatMap(c => c.fixtures.flatMap(f => f.evaluations.map(e => e.athleteId))));
     const fixtures: CoverageFixture[] = [];
     const reportIds = competitions.flatMap((competition) => competition.fixtures.map((fixture) => fixture.fmfMatchReportId).filter((id): id is string => Boolean(id)));
     const operational = reportIds.length
@@ -464,6 +486,8 @@ export class CompetitionRankingService {
             evaluatorName: evaluation.evaluator.name,
             score: evaluation.score,
             participation: evaluation.participation,
+            highlight: recommendations.get([fixture.id, evaluation.athleteId, evaluation.evaluatorUserId].join(':')),
+            assessmentKind: assessmentKind(evaluation.revisions),
             evaluationStatus: evaluation.status,
             assignmentStatus: fixture.assignments.find((item) => item.userId === evaluation.evaluatorUserId)?.status ?? null,
             updatedAtMs: evaluation.updatedAt.getTime(),

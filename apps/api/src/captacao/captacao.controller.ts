@@ -1,3 +1,5 @@
+import { CopinhaLibraryService, PART_BYTES, type UploadAction } from './copinha-library.service';
+import { pipeline } from 'node:stream/promises';
 import {
   Body,
   Controller,
@@ -50,6 +52,7 @@ export class CaptacaoController {
   constructor(
     private readonly service: CaptacaoService,
     private readonly competitions: ExternalCompetitionService,
+    private readonly library: CopinhaLibraryService,
     private readonly ranking: CompetitionRankingService,
     private readonly monitoring: TalentMonitorService,
     private readonly platform: CompetitionPlatformService,
@@ -342,7 +345,7 @@ export class CaptacaoController {
     const allowed = await this.tenantAccess.getAllowedTenantIds(req.user.sub, role);
     const userId = await this.tenantAccess.resolveInternalUserId(req.user.sub);
     const slugs = role === 'super_admin' ? ['futebol_captacao'] : await this.modules.getSlugsForActor(req.user.sub, role);
-    return { allowed, userId, coordinator: role === 'super_admin' || slugs.includes('futebol_captacao') };
+    return { allowed, userId, analysis: role === 'super_admin' || slugs.includes('futebol_analise_desempenho'), coordinator: role === 'super_admin' || slugs.includes('futebol_captacao') };
   }
 
   @Post('competitions/sync-groups')
@@ -597,14 +600,63 @@ export class CaptacaoController {
     return this.competitions.registerCrest(id, club, file, authorized, userId, allowed, coordinator);
   }
 
+  private async viewer(req: Request & { user: CognitoJwtPayload }) {
+    const scope = await this.scope(req);
+    if (!scope.userId) throw new BadRequestException('Usuário não identificado.');
+    return { ...scope, userId: scope.userId };
+  }
+
+  @Get('competitions/:id/library')
+  async competitionLibrary(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    return this.library.library(id, await this.viewer(req));
+  }
+
+  @Post('competitions/fixtures/:id/recording-request')
+  async recordingRequest(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload },
+    @Body() body: { kind: 'broken' | 'missing'; version: string }) {
+    return this.library.request(id, await this.viewer(req), body.kind, body.version);
+  }
+
+  @Get('competitions/fixtures/:id/private-videos')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async privateVideos(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    return this.library.videos(id, await this.viewer(req));
+  }
+
+  @Get('competitions/fixtures/:id/archive')
+  async archive(@Param('id') id: string, @Query('v') version: string, @Req() req: Request & { user: CognitoJwtPayload }, @Res() res: Response) {
+    const file = await this.library.stream(id, await this.viewer(req), version, req.headers.range);
+    res.set({ 'Content-Type': file.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff' });
+    if (file.length != null) res.setHeader('Content-Length', file.length);
+    if (file.range) res.status(206).setHeader('Content-Range', file.range);
+    await pipeline(file.stream, res).catch(error => { if (!res.destroyed) throw error; });
+  }
+
+  @Post('competitions/fixtures/:id/archive')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async uploadRecording(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }, @Body() body: UploadAction) {
+    return this.library.upload(id, await this.viewer(req), body);
+  }
+
+  @Post('competitions/fixtures/:id/archive/:part')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: PART_BYTES + 1, files: 1, fields: 1 } }))
+  async uploadRecordingPart(@Param('id') id: string, @Param('part') part: string, @Req() req: Request & { user: CognitoJwtPayload },
+    @Body('ticket') ticket: string, @UploadedFile() file?: { buffer: Buffer }) {
+    return this.library.part(id, await this.viewer(req), ticket, Number(part), file?.buffer);
+  }
+
   @Post('competitions/fixtures/:fixtureId/transmission')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   async updateTransmission(@Param('fixtureId') id: string, @Body() body: import('../federation/fixture-broadcast').BroadcastEdit,
     @Req() req: Request & { user: CognitoJwtPayload }) {
-    const { allowed, userId, coordinator } = await this.scope(req);
-    if (!userId) throw new BadRequestException('Usuário não identificado.');
-    return this.competitions.updateTransmission(id, body, userId, allowed, coordinator);
+    const { allowed, userId, coordinator, analysis } = await this.viewer(req);
+    return this.competitions.updateTransmission(id, body, userId, allowed, coordinator, analysis);
   }
 
   @Post('competitions/fixtures/:fixtureId/live')

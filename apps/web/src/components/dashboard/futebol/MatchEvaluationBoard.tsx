@@ -69,6 +69,7 @@ export type Workspace = BroadcastInfo & {
   city?: string;
   round?: number;
   myStatus?: string;
+  complementary?: boolean;
   previous?: Array<{ clubId: string; athleteId: string; shirtNumber: number | null; athlete: { name: string } }>;
   transmissionUrl: string | null;
   correction?: string | null;
@@ -528,7 +529,8 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   );
 
   const matchHref = `/dashboard/futebol/captacao/competicoes/jogos/${fixtureId}`;
-  const game = searchParams.get("replay") === "1" ? { ...data, myReplay: true } : data;
+  const game = searchParams.get("replay") === "1" ? { ...data, myReplay: true } :
+    searchParams.get("live") === "1" ? { ...data, myReplay: false } : data;
   const playback = classifyMatchTransmission(game);
   const assistirHref = `${matchHref}?view=assistir&tab=avaliar${game.myReplay ? "&replay=1" : ""}`;
 
@@ -540,6 +542,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         <Button type="button" className="min-h-11" asChild><Link href={assistirHref}>{playback.externalUrl ? "Assistir e avaliar" : "Gerenciar links"}</Link></Button>
       ) : <span className="text-sm">{playback.label}</span>
     }>
+      <p className="text-sm font-medium">{data.complementary ? "Avaliação complementar" : data.myStatus ? "Avaliação oficial" : ""}</p>
       <MatchHeader game={game} tab={tab} select={setTab} refresh={refresh} assistirHref={playback.externalUrl ? assistirHref : undefined} inAssistir={assistir} />
       <div className={assistir ? (videoExpanded ? "space-y-4" : "space-y-4 lg:grid lg:grid-cols-[minmax(260px,2fr)_minmax(0,3fr)] lg:items-start lg:gap-4") : ""}>
         {assistir ? (
@@ -646,7 +649,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
             </fieldset>
           ) : <p className="rounded-xl border border-dashed border-border p-6 text-sm">Selecione um jogador pelo nome ou pela camisa.</p>}
         </div>
-        {!completed && clubId && (data.status !== "finished" || data.canCoordinate) && <details className="rounded-xl border border-border p-3">
+        {!completed && (!data.complementary || data.canCoordinate) && clubId && (data.status !== "finished" || data.canCoordinate) && <details className="rounded-xl border border-border p-3">
           <summary className="min-h-11 cursor-pointer">Incluir atleta provisório · {labels[side]}</summary>
           <fieldset className="space-y-3" disabled={adding || finishing}>
             {!!previous.length && (
@@ -693,8 +696,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
 
       <PageSection title="Fechamento">
         <p className="text-sm">{labels[side]} · {coverage?.evaluated ?? 0} avaliados e {coverage?.untouched ?? 0} sem avaliação. Não é obrigatório avaliar todos.</p>
-        <p className="text-xs text-muted-foreground">Finalizar encerra sua tarefa nos dois times e bloqueia edições até a reabertura. Rascunhos preservados · {draftCount}.</p>
-        {!data.myStatus && <p className="text-sm text-muted-foreground">Somente avaliadores designados podem concluir a própria tarefa.</p>}
+        {data.complementary ? <p className="text-sm">Avaliação complementar · {data.myEvaluations.length - draftCount} avaliações individuais salvas · {draftCount} rascunhos</p> :
+        <p className="text-xs text-muted-foreground">Finalizar encerra sua tarefa nos dois times e bloqueia edições até a reabertura. Rascunhos preservados · {draftCount}.</p>}
+        {!data.complementary && !data.myStatus && <p className="text-sm text-muted-foreground">Somente avaliadores designados podem concluir a própria tarefa.</p>}
         {data.myStatus && !completed && <Button type="button" className="min-h-11" disabled={locked} onClick={() => setConfirm(true)}>Finalizar avaliações da partida</Button>}
         {data?.canCoordinate ? data.assignments.filter((row) => row.status === "completed").map((row) => (
           <Button key={row.userId} type="button" variant="outline" className="min-h-11" onClick={() => void api.post(`/captacao/competitions/fixtures/${fixtureId}/status`, { action: "reopen", userId: row.userId }).then(() => load()).catch(() => setError("Falha ao reabrir. Tente novamente."))}>

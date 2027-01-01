@@ -1,3 +1,5 @@
+import { CopinhaLibraryService } from './copinha-library.service';
+import { assertCompetitionReader, originEvent } from './copinha-access';
 import { randomUUID } from 'node:crypto';
 import { S3Service } from '../s3/s3.service';
 import { acceptsCoverage, nextCoverage, type LiveUpdate, type Coverage } from './match-coverage';
@@ -14,7 +16,6 @@ import { COPINHA_2027_GROUP_BULLETIN } from '../federation/fpf/copinha-2027-bull
 import {
   appendObservation,
   appendRevision,
-  assertCanEvaluate,
   assertSeasonIsolation,
   classifyRating,
   externalAthleteKey,
@@ -54,6 +55,7 @@ export class ExternalCompetitionService {
     private readonly prisma: PrismaService,
     private readonly tenants: TenantAccessService,
     private readonly s3: S3Service,
+    private readonly library: CopinhaLibraryService,
   ) {}
 
   private guard(allowed: string[] | null, tenantId: string) {
@@ -130,8 +132,9 @@ export class ExternalCompetitionService {
     });
     if (!row) throw new NotFoundException('Competição não encontrada.');
     this.guard(allowed, row.tenantId);
+    const broadcast = await this.library.verifiedBroadcasts(row.tenantId, row.provenance);
     const fixtures = row.fixtures.map((fixture) => ({
-      ...fixture, ...resolveFixtureBroadcast(row.provenance, fixture.sourceKey),
+      ...fixture, ...broadcast(fixture.sourceKey),
       competition: { sourceKey: row.sourceKey },
       assignments: fixture.assignments.map(a => ({ ...a, ...assignmentMode(a.history), substitution: substitution(a.history) })),
     })).sort((a, b) => (a.kickoffAt?.getTime() ?? Infinity) - (b.kickoffAt?.getTime() ?? Infinity));
@@ -337,6 +340,9 @@ export class ExternalCompetitionService {
         athleteId: { in: visible.flatMap(row => row.fixture.roster.map(slot => slot.athleteId)) } },
       select: { athleteId: true, history: true, athlete: { select: { name: true } } },
     });
+    const competitions = new Map(visible.map(row => [row.fixture.competitionId, row.fixture.competition]));
+    const broadcasts = new Map(await Promise.all([...competitions.values()].map(async c =>
+      [c.id, await this.library.verifiedBroadcasts(c.tenantId, c.provenance)] as const)));
     return visible
       .filter((row) => matchesAssignmentFilter({
         status: row.status,
@@ -350,7 +356,7 @@ export class ExternalCompetitionService {
         const { competition, ...fixture } = row.fixture;
         const { provenance, ...summary } = competition;
         const mode = assignmentMode(row.history);
-        const broadcast = resolveFixtureBroadcast(provenance, fixture.sourceKey);
+        const broadcast = broadcasts.get(competition.id)!(fixture.sourceKey);
         const highlighted = highlights.filter(h => Array.isArray(h.history) && h.history.some(event =>
           event && typeof event === 'object' && !Array.isArray(event) && event.fixtureId === fixture.id &&
           event.actorId === userId && (event.action === 'highlight' || event.action === 'create')))
@@ -386,10 +392,10 @@ export class ExternalCompetitionService {
     });
     if (!fixture) throw new NotFoundException('Jogo não encontrado.');
     this.guard(allowed, fixture.competition.tenantId);
-    try {
-      assertCanEvaluate({ actorId, assignedIds: fixture.assignments.map((row) => row.userId), coordinator });
-    } catch {
-      throw new ForbiddenException('Sem designação para este jogo.');
+    await assertCompetitionReader(this.prisma, fixture.competition, actorId, coordinator,
+      fixture.assignments.some(row => row.userId === actorId));
+    if (fixture.competition.sourceKey === COPINHA_KEY && body.status !== undefined && body.status !== 'draft' && body.status !== 'completed') {
+      throw new BadRequestException('Estado de avaliação inválido.');
     }
     const own = fixture.assignments.find((row) => row.userId === actorId);
     if (own?.status === 'completed') {
@@ -450,7 +456,8 @@ export class ExternalCompetitionService {
       }
       return tx.externalMatchEvaluation.upsert({
         where,
-        create: { ...where.fixtureId_athleteId_evaluatorUserId, clubId: body.clubId, ...fields },
+        create: { ...where.fixtureId_athleteId_evaluatorUserId, clubId: body.clubId, ...fields,
+          ...(fixture.competition.sourceKey === COPINHA_KEY ? { revisions: [originEvent(!!own)] } : {}) },
         update: { ...fields, ...(revisions ? { revisions } : {}) },
       });
     });
@@ -508,11 +515,8 @@ export class ExternalCompetitionService {
     });
     if (!fixture) throw new NotFoundException('Jogo não encontrado.');
     this.guard(allowed, fixture.competition.tenantId);
-    try {
-      assertCanEvaluate({ actorId, assignedIds: fixture.assignments.map((row) => row.userId), coordinator });
-    } catch {
-      throw new ForbiddenException('Sem designação para este jogo.');
-    }
+    await assertCompetitionReader(this.prisma, fixture.competition, actorId, coordinator,
+      fixture.assignments.some(row => row.userId === actorId));
     const mine = fixture.evaluations.filter((row) => row.evaluatorUserId === actorId);
     const cover = (clubId: string | null) => teamCoverage(
       fixture.roster.filter((row) => row.clubId === clubId).map((row) => row.athleteId),
@@ -541,7 +545,8 @@ export class ExternalCompetitionService {
     const highlighted = monitors.filter(m => Array.isArray(m.history) && m.history.some(item =>
       item && typeof item === 'object' && !Array.isArray(item) && item.action === 'highlight' &&
       item.actorId === actorId && item.fixtureId === fixtureId)).map(m => m.athleteId);
-    const broadcast = resolveFixtureBroadcast(fixture.competition.provenance, fixture.sourceKey);
+    const resolve = await this.library.verifiedBroadcasts(fixture.competition.tenantId, fixture.competition.provenance);
+    const broadcast = resolve(fixture.sourceKey);
     const previous = fixture.homeClubId || fixture.awayClubId
       ? await this.prisma.externalCompetitionRosterEntry.findMany({
           where: {
@@ -558,12 +563,14 @@ export class ExternalCompetitionService {
       competition: { id: fixture.competition.id, name: fixture.competition.name, tenantId: fixture.competition.tenantId,
         sourceKey: fixture.competition.sourceKey, federation: fixture.competition.federation, origin: fixture.competition.origin },
       assignments: fixture.assignments.map(({ userId, status, user }) => ({ userId, status, user })),
-      viewerId: actorId, history, highlighted, monitored: monitors.map(p => p.athleteId),
+      viewerId: actorId, history, highlighted,
+      monitored: !coordinator && fixture.competition.sourceKey === COPINHA_KEY ? highlighted : monitors.map(p => p.athleteId),
       canUpdateLive: acceptsCoverage(fixture) && (coordinator || fixture.assignments.some(a => a.userId === actorId && a.status !== 'completed')),
       previous: previous.filter((p) => !fixture.roster.some((slot) => slot.athleteId === p.athleteId)),
       reportUrl, officialReportAvailable: !!reportUrl,
       reportIndex: fixture.competition.sourceKey === COPINHA_KEY ? FPF_REPORTS : null,
       ...broadcast,
+      complementary: fixture.competition.sourceKey === COPINHA_KEY && !fixture.assignments.some(a => a.userId === actorId),
       myReplay: assignmentMode(fixture.assignments.find(a => a.userId === actorId)?.history ?? null).replay,
       myStatus: fixture.assignments.find((row) => row.userId === actorId)?.status ?? null,
       liveExternalFeed: false,
@@ -593,7 +600,7 @@ export class ExternalCompetitionService {
     });
   }
 
-  async updateTransmission(fixtureId: string, body: BroadcastEdit, actorId: string, allowed: string[] | null, coordinator: boolean) {
+  async updateTransmission(fixtureId: string, body: BroadcastEdit, actorId: string, allowed: string[] | null, coordinator: boolean, analysis = false) {
     if (!coordinator) throw new ForbiddenException('Somente a coordenação pode atualizar o link da transmissão.');
     const fixture = await this.prisma.externalCompetitionFixture.findUnique({
       where: { id: fixtureId }, include: { competition: true },
@@ -610,9 +617,19 @@ export class ExternalCompetitionService {
         (body.transmissionUrl !== undefined && typeof body.transmissionUrl !== 'string')) {
       throw new BadRequestException('Confira a emissora e o link da transmissão.');
     }
+    if (competition.sourceKey !== COPINHA_KEY && [body.live, body.recordingState, body.expiresAt, body.analysisVideoId].some(v => v !== undefined)) {
+      throw new BadRequestException('Biblioteca disponível apenas na Copinha.');
+    }
+    if (body.recordingState === 'internal' && !body.analysisVideoId && !current.archiveAvailable && !current.uploadedArchive) {
+      throw new BadRequestException('Selecione novamente o vídeo privado autorizado.');
+    }
+    if ((body.analysisVideoId !== undefined || body.recordingState === 'internal' || body.recordingState === 'available' || body.recordingState === 'limited' ||
+        !!body.recordingUrl?.trim()) && body.authorized !== true) throw new ForbiddenException('Confirme o uso autorizado.');
+    const archive = body.analysisVideoId !== undefined ?
+      await this.library.authorizeSource(competition.tenantId, body.analysisVideoId, analysis) : undefined;
     let merged: ReturnType<typeof mergeBroadcastOverride>;
     try {
-      merged = mergeBroadcastOverride(competition.provenance, sourceKey, body, actorId);
+      merged = mergeBroadcastOverride(competition.provenance, sourceKey, body, actorId, archive);
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : 'Link inválido.');
     }
@@ -743,7 +760,7 @@ export class ExternalCompetitionService {
     position?: string | null;
   }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     const fixture = await this.workspace(fixtureId, actorId, allowed, coordinator);
-    if (fixture.myStatus === 'completed' || fixture.fmfMatchReportId ||
+    if ((!coordinator && fixture.complementary) || fixture.myStatus === 'completed' || fixture.fmfMatchReportId ||
         (fixture.status === 'finished' && !coordinator)) throw new ForbiddenException('Escalação bloqueada.');
     const club = [fixture.homeClub, fixture.awayClub].find((item) => item?.id === body.clubId);
     if (!club || !body.name?.trim() || !['starter', 'substitute'].includes(body.role) ||
@@ -819,7 +836,8 @@ export class ExternalCompetitionService {
             where: { id: current.id, updatedAt: current.updatedAt }, data: { observations },
           })
         : tx.externalMatchEvaluation.create({
-            data: { fixtureId, athleteId, clubId: roster.clubId, evaluatorUserId: actorId, score: null, observations, status: 'draft' },
+            data: { fixtureId, athleteId, clubId: roster.clubId, evaluatorUserId: actorId, score: null, observations, status: 'draft',
+              ...(workspace.competition.sourceKey === COPINHA_KEY ? { revisions: [originEvent(!workspace.complementary)] } : {}) },
           });
     }).catch(metadataConflict);
   }
