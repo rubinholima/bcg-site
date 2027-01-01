@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Patch,
   Delete,
@@ -34,7 +35,8 @@ import {
 } from '../common/bcg-tv-media-upload-limits';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { MediaAccessService } from './media-access.service';
-import { normalizeStorageKey } from './media-access.config';
+import { ModulesService } from '../modules/modules.service';
+import { mediaFolderSegment, normalizeStorageKey } from './media-access.config';
 
 function assertSuperAdmin(req: Request): void {
   const user = (req as Request & { user?: CognitoJwtPayload }).user;
@@ -55,6 +57,7 @@ export class MediaController {
     private readonly storageAuditService: MediaStorageAuditService,
     private readonly tenantAccess: TenantAccessService,
     private readonly mediaAccess: MediaAccessService,
+    private readonly modules: ModulesService,
   ) {}
 
   private async allowedTenantIds(req: Request): Promise<string[] | null> {
@@ -62,6 +65,18 @@ export class MediaController {
     if (!user?.sub) return [];
     const role = user.role ?? user['cognito:groups']?.[0] ?? 'user';
     return this.tenantAccess.getAllowedTenantIds(user.sub, role);
+  }
+
+  private async authorizeStream(req: Request, key: string) {
+    const allowed = await this.allowedTenantIds(req);
+    const user = (req as Request & { user?: CognitoJwtPayload }).user;
+    if (!user?.sub || mediaFolderSegment(key) !== 'psicologia_apoio') {
+      return this.mediaAccess.assertCanReadKey(key, allowed);
+    }
+    const role = user.role ?? user['cognito:groups']?.[0] ?? 'user';
+    const health = role === 'super_admin' || (await this.modules.getSlugsForActor(user.sub, role)).includes('saude');
+    const learnerId = await this.tenantAccess.resolveInternalUserId(user.sub);
+    return this.mediaAccess.assertCanReadKey(key, allowed, { health, learnerId });
   }
 
   /**
@@ -76,8 +91,13 @@ export class MediaController {
     @Query('sizeKey') sizeKey?: string,
     @Query('slug') slug?: string,
     @Query('all') all?: string,
+    @Query('tenantId') tenantId?: string,
   ) {
     const allowed = await this.allowedTenantIds(req);
+    if (tenantId) {
+      if (typeof tenantId !== 'string' || !tenantId.trim()) throw new BadRequestException('Empresa inválida.');
+      this.tenantAccess.assertCanAccessTenant(allowed, tenantId.trim());
+    }
     let items: Array<{ key: string; url: string; size: number; lastModified: string; folder?: string }>;
     if (all === '1' || all === 'true') {
       items = await this.s3.listAllAssets();
@@ -89,6 +109,7 @@ export class MediaController {
     const accessible = await this.mediaAccess.filterAccessibleKeys(
       items.map((i) => i.key),
       allowed,
+      { target: tenantId?.trim() },
     );
     items = items.filter((i) => accessible.has(i.key));
     const keys = items.map((i) => i.key);
@@ -105,12 +126,15 @@ export class MediaController {
    * Retorna a imagem do S3 (usa credenciais AWS). Para miniaturas na página Mídia.
    */
   @Get('thumbnail')
+  @Header('Content-Security-Policy', 'sandbox')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
   async getThumbnail(@Req() req: Request, @Query('key') key: string) {
     if (!key || typeof key !== 'string' || !key.trim()) {
       throw new BadRequestException('Query "key" é obrigatória.');
     }
     const k = normalizeStorageKey(key);
-    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
+    await this.authorizeStream(req, k);
     const { body, contentType } = await this.s3.getObject(k);
     return new StreamableFile(body, {
       type: contentType,
@@ -119,10 +143,12 @@ export class MediaController {
 
   /** GET /media/download?key= — baixa com o nome original, sem renomear o objeto. */
   @Get('download')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
   async download(@Req() req: Request, @Query('key') key: string) {
     const k = typeof key === 'string' ? normalizeStorageKey(key) : '';
     if (!k) throw new BadRequestException('Query "key" é obrigatória.');
-    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
+    await this.authorizeStream(req, k);
     const { body, contentType } = await this.s3.getObject(k);
     const names = await this.mediaMeta.getDisplayNames([k]);
     let filename = names[k]?.trim() || '';
@@ -168,6 +194,9 @@ export class MediaController {
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('Envie um arquivo (campo "file").');
+    }
+    if ([sizeKey, slug, tenantIdBody].some(value => value !== undefined && typeof value !== 'string')) {
+      throw new BadRequestException('Informe uma única pasta e empresa por envio.');
     }
     const size = typeof sizeKey === 'string' && sizeKey.trim() ? sizeKey.trim() : 'custom';
     const sizeLower = size.toLowerCase();

@@ -29,7 +29,7 @@ import { MediaPicker } from "@/components/dashboard/MediaPicker";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import {
   GUARDIAN_RELATIONSHIP_OPTIONS,
   SOCIAL_PEDAGOGY_DOCUMENT_TYPES,
@@ -43,10 +43,11 @@ import {
 } from "@/lib/assistencia-social-types";
 
 interface Props {
+  tenantId: string;
   playerId: string;
 }
 
-export function PlayerSocialPedagogySection({ playerId }: Props) {
+export function PlayerSocialPedagogySection({ playerId, tenantId }: Props) {
   const [ctx, setCtx] = useState<SocialPedagogyContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [guardianOpen, setGuardianOpen] = useState(false);
@@ -356,7 +357,7 @@ export function PlayerSocialPedagogySection({ playerId }: Props) {
             <p className="text-muted-foreground">Nenhum documento arquivado.</p>
           ) : (
             ctx.documents.map((d: SocialPedagogyDocumentRow) => {
-              const url = getPublicImageUrl(d.fileUrl) || d.fileUrl;
+              const url = getDashboardMediaThumbSrc(d.fileUrl) || d.fileUrl;
               return (
                 <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 p-3">
                   <div>
@@ -436,7 +437,7 @@ export function PlayerSocialPedagogySection({ playerId }: Props) {
               <NativeSelectField value={docType} onChange={(e) => setDocType(e.target.value)} options={SOCIAL_PEDAGOGY_DOCUMENT_TYPES.map((o) => ({ value: o.value, label: o.label }))} />
             </div>
             <div className="grid gap-1"><Label>Nome</Label><Input value={docName} onChange={(e) => setDocName(e.target.value)} /></div>
-            <MediaPicker sizeKey="rh_documentos" allowAllFolders value={docUrl} onChange={setDocUrl} placeholder="PDF ou imagem" />
+            <MediaPicker tenantId={tenantId} sizeKey="rh_documentos" allowAllFolders value={docUrl} onChange={setDocUrl} placeholder="PDF ou imagem" />
           </div>
           <DialogFooter>
             <Button type="button" onClick={handleAddDocument} disabled={saving}>Salvar</Button>

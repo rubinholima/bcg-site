@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { useSaveSuccessFeedback } from "@/hooks/use-save-success-feedback";
@@ -40,6 +42,7 @@ export default function EditarPsicologoPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
+  const photoTenant = useMediaUploadTenant("psicologia", psychologist?.tenantId);
   useEffect(() => {
     if (!pendingPhotoFile) { setPendingPreviewUrl(null); return; }
     const url = URL.createObjectURL(pendingPhotoFile);
@@ -151,6 +154,7 @@ export default function EditarPsicologoPage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "psicologia");
+        appendMediaTenant(formData, "psicologia", photoTenant.tenantId);
         formData.append("displayName", getPhotoDisplayName(psychologist.name, PHOTO_DEPARTMENT_BY_SIZE_KEY.psicologia));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const data = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -268,7 +272,9 @@ export default function EditarPsicologoPage() {
             </div>
             <div className="space-y-2">
               <Label>Foto</Label>
+              {photoTenant.selector}
               <PhotoUploadWithName
+                tenantId={photoTenant.tenantId}
                 sizeKey="psicologia"
                 value={psychologist.photoUrl ?? ""}
                 onChange={(v) => setPsychologist((p) => (p ? { ...p, photoUrl: v || null } : p))}

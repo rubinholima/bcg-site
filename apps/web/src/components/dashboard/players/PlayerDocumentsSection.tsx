@@ -21,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import {
   basenameFromFilename,
   formatDocumentDisplayName,
@@ -231,7 +231,7 @@ export function PlayerDocumentsSection({
 
   const handleView = (doc: PlayerRegistrationDocument) => {
     if (!doc.fileUrl?.trim()) return;
-    const url = getPublicImageUrl(doc.fileUrl);
+    const url = getDashboardMediaThumbSrc(doc.fileUrl);
     window.open(url, "_blank", "noopener,noreferrer");
   };
 

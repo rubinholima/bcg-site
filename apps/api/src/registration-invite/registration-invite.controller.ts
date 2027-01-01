@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { TenantAccessService } from '../auth/tenant-access.service';
+import { JwtAuthGuard, type CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
 import { RequireModule } from '../auth/require-module.decorator';
@@ -15,7 +16,16 @@ class CreateInviteBodyDto {
 @Controller('registration-invites')
 @UseGuards(JwtAuthGuard, DashboardRolesGuard)
 export class RegistrationInviteController {
-  constructor(private readonly service: RegistrationInviteService) {}
+  constructor(
+    private readonly service: RegistrationInviteService,
+    private readonly tenants: TenantAccessService,
+  ) {}
+
+  private async reviewScope(req: Request) {
+    const user = (req as Request & { user?: CognitoJwtPayload }).user;
+    if (!user?.sub) return [];
+    return this.tenants.getAllowedTenantIds(user.sub, user.role ?? user['cognito:groups']?.[0] ?? 'user');
+  }
 
   @Post('player/:playerId')
   @UseGuards(ModuleAccessGuard)
@@ -80,35 +90,37 @@ export class RegistrationInviteController {
   @Get('pending')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('adm_rh')
-  listPending(@Query('tenantId') tenantId?: string) {
-    return this.service.listPendingReviews(tenantId);
+  async listPending(@Req() req: Request, @Query('tenantId') tenantId?: string) {
+    const allowed = await this.reviewScope(req);
+    if (tenantId) this.tenants.assertCanAccessTenant(allowed, tenantId);
+    return this.service.listPendingReviews(tenantId ? [tenantId] : allowed);
   }
 
   @Get('pending/:id')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('adm_rh')
-  getPendingDetail(@Param('id') id: string) {
-    return this.service.getReviewDetail(id);
+  async getPendingDetail(@Req() req: Request, @Param('id') id: string) {
+    return this.service.getReviewDetail(id, await this.reviewScope(req));
   }
 
   @Post('pending/:id/approve')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('adm_rh')
-  approve(
+  async approve(
     @Param('id') id: string,
     @Req() req: Request & { user: { sub?: string } },
   ) {
-    return this.service.approveReview(id, req.user.sub);
+    return this.service.approveReview(id, await this.reviewScope(req), req.user.sub);
   }
 
   @Post('pending/:id/reject')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('adm_rh')
-  reject(
+  async reject(
     @Param('id') id: string,
     @Body() body: RejectRegistrationDto,
     @Req() req: Request & { user: { sub?: string } },
   ) {
-    return this.service.rejectReview(id, body, req.user.sub);
+    return this.service.rejectReview(id, body, await this.reviewScope(req), req.user.sub);
   }
 }

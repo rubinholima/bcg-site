@@ -5,16 +5,13 @@ export const BCG_TV_VIDEO_MAX_BYTES = 30 * 1024 * 1024;
 export const BCG_TV_MEDIA_MULTIPART_MAX_BYTES = 35 * 1024 * 1024;
 
 export const BCG_TV_VIDEO_MAX_MESSAGE =
-  'O vídeo excede o limite de 30 MB por arquivo.';
+  'O vídeo excede o limite de 30 MiB por arquivo.';
 
-/** Vídeo MP4/WebM/MOV — qualquer pasta do /media (BCG TV, treinadores, etc.). */
+/** O upload de treinadores também aceita outros tipos MIME de vídeo. */
 export function isDashboardVideoUpload(
   mimetype: string,
   originalname?: string,
 ): boolean {
   const mime = (mimetype ?? '').toLowerCase();
-  if (mime === 'video/mp4' || mime === 'video/webm' || mime === 'video/quicktime') {
-    return true;
-  }
-  return /\.(mp4|webm|mov)$/i.test(originalname ?? '');
+  return mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|avi|wmv|mpeg|mpg|ogv|3gp|ts)$/i.test(originalname?.trim() ?? '');
 }

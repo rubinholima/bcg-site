@@ -310,6 +310,7 @@ export function PlayerRegistrationSections(props: PlayerRegistrationSectionsProp
           <div className="space-y-2 sm:col-span-4">
             <Label>Foto / Avatar</Label>
             <PhotoUploadWithName
+              tenantId={tenantId ?? ""}
               sizeKey="jogadores"
               value={photoUrl ?? ""}
               onChange={(v) => onPhotoUrlChange(v || null)}

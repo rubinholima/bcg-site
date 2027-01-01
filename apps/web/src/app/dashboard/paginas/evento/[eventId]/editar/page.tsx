@@ -1132,6 +1132,7 @@ export default function EditarEventoPage() {
                     )}
                     {block.type === "imprensa" && (
                       <ImprensaModuleEditor
+                        tenantId={event.tenantId ?? undefined}
                         block={block}
                         index={index}
                         updateBlockConfig={updateBlockConfig}

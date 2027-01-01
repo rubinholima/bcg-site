@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
     const res = await fetch(
       buildBackendUrl(`/media/thumbnail?key=${encodeURIComponent(key.trim())}`),
       {
+        cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       },
     );
@@ -30,7 +31,9 @@ export async function GET(request: NextRequest) {
     return new NextResponse(body, {
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
       },
     });
   } catch {

@@ -51,6 +51,12 @@ export const MEDIA_TENANT_SCOPED_UPLOAD_KEYS = new Set<MediaPlaceholderSizeKey>(
   "imprensa_docs",
 ]);
 
+export function appendMediaTenant(data: FormData, sizeKey: MediaPlaceholderSizeKey, tenantId?: string | null) {
+  if (!MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(sizeKey)) return;
+  if (!tenantId?.trim()) throw new Error("Selecione a empresa do arquivo antes de enviar.");
+  data.set("tenantId", tenantId.trim());
+}
+
 export interface MediaItem {
   key: string;
   url: string;

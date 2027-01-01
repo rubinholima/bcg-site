@@ -236,6 +236,7 @@ export async function forwardRequest(
     // Lê a resposta
     const contentType = res.headers.get("content-type") ?? "";
     const isBinary =
+      (cleanPath === "/media/download" && res.ok) ||
       contentType.includes("application/pdf") ||
       contentType.includes("application/octet-stream") ||
       contentType.includes("image/png") ||

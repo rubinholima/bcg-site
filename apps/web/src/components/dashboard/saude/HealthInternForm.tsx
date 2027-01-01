@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -52,6 +54,7 @@ export function HealthInternForm({
     active: true,
   });
 
+  const photoTenant = useMediaUploadTenant("medico", form.tenantId);
   useEffect(() => {
     api
       .get<Tenant[]>("/tenants?clubsOnly=1")
@@ -112,6 +115,7 @@ export function HealthInternForm({
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", photoSizeKey);
+        appendMediaTenant(formData, photoSizeKey, photoTenant.tenantId);
         formData.append(
           "displayName",
           getPhotoDisplayName(form.name, PHOTO_DEPARTMENT_BY_SIZE_KEY[photoDept]),
@@ -231,7 +235,9 @@ export function HealthInternForm({
 
           <div className="space-y-2 sm:col-span-2">
             <Label>Foto</Label>
+            {photoTenant.selector}
             <PhotoUploadWithName
+              tenantId={photoTenant.tenantId}
               sizeKey={photoSizeKey}
               value={photoUrl}
               onChange={setPhotoUrl}

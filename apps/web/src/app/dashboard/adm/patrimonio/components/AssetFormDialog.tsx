@@ -446,6 +446,7 @@ export function AssetFormDialog({
 
               <DashboardFormSection title="Foto do bem" highlight accent="emerald">
                 <PhotoUploadWithName
+                  tenantId={catTenantId}
                   sizeKey="patrimonio"
                   value={photoUrl}
                   onChange={handlePhotoUrlChange}

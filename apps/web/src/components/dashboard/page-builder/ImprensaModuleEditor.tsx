@@ -307,6 +307,7 @@ export function ImprensaModuleEditor({
 
         <MediaPicker
           label="Manual de marca (PDF)"
+          tenantId={tenantId}
           sizeKey="imprensa_docs"
           value={(block.config?.imprensaManualMarcaUrl as string) ?? ""}
           onChange={(url) => updateBlockConfig(index, "imprensaManualMarcaUrl", url || undefined)}

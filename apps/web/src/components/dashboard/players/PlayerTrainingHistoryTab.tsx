@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import type { PlayerTrainingHistoryItem } from "@/lib/treinadores-types";
 import { ExpandableSection } from "@/components/dashboard/players/ExpandableSection";
 
@@ -64,7 +64,7 @@ export function PlayerTrainingHistoryTab({ playerId }: Props) {
             <TableBody>
               {rows.map((row) => {
                 const attachment = row.attachments[0];
-                const fileUrl = attachment ? getPublicImageUrl(attachment.fileUrl) || attachment.fileUrl : "";
+                const fileUrl = attachment ? getDashboardMediaThumbSrc(attachment.fileUrl) || attachment.fileUrl : "";
                 const time =
                   row.startTime && row.endTime
                     ? `${row.startTime} – ${row.endTime}`

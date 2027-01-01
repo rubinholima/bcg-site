@@ -42,7 +42,7 @@ import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import { Tenant } from "@/types/tenant";
 
 const CATEGORIES = [
@@ -345,7 +345,7 @@ export default function MaterialApoioPage() {
             <ul className="divide-y divide-border">
               {items.map((row) => {
                 const Icon = fileIcon(row);
-                const href = getPublicImageUrl(row.fileUrl);
+                const href = getDashboardMediaThumbSrc(row.fileKey || row.fileUrl);
                 const isImage = (row.mimeType ?? "").startsWith("image/");
                 return (
                   <li

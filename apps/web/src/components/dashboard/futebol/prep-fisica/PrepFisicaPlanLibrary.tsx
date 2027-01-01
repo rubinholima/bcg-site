@@ -158,6 +158,7 @@ export function PrepFisicaPlanLibrary({ tenantId, category, onApplyTemplate }: P
               <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Treino tático 4-3-3" />
             </div>
             <TreinadoresMediaPicker
+              tenantId={tenantId}
               label="Arquivo (PDF preferencial)"
               value={fileUrl}
               onChange={setFileUrl}

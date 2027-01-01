@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { useSaveSuccessFeedback } from "@/hooks/use-save-success-feedback";
@@ -36,6 +38,7 @@ export default function EditarMedicoEquipePage() {
   const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   const [pendingSignatureFile, setPendingSignatureFile] = useState<File | null>(null);
+  const photoTenant = useMediaUploadTenant("medico", staff?.tenantId);
   useEffect(() => {
     if (!pendingPhotoFile) { setPendingPreviewUrl(null); return; }
     const url = URL.createObjectURL(pendingPhotoFile);
@@ -72,6 +75,7 @@ export default function EditarMedicoEquipePage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "medico");
+        appendMediaTenant(formData, "medico", photoTenant.tenantId);
         formData.append("displayName", getPhotoDisplayName(staff.name, PHOTO_DEPARTMENT_BY_SIZE_KEY.medico));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const data = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -90,6 +94,7 @@ export default function EditarMedicoEquipePage() {
         const formData = new FormData();
         formData.append("file", pendingSignatureFile);
         formData.append("sizeKey", "medico");
+        appendMediaTenant(formData, "medico", photoTenant.tenantId);
         formData.append(
           "displayName",
           `${getPhotoDisplayName(staff.name, PHOTO_DEPARTMENT_BY_SIZE_KEY.medico)}-assinatura`,
@@ -218,7 +223,9 @@ export default function EditarMedicoEquipePage() {
             </div>
             <div className="space-y-2">
               <Label>Foto</Label>
+              {photoTenant.selector}
               <PhotoUploadWithName
+                tenantId={photoTenant.tenantId}
                 sizeKey="medico"
                 value={staff.photoUrl ?? ""}
                 onChange={(v) => setStaff((p) => (p ? { ...p, photoUrl: v || null } : p))}

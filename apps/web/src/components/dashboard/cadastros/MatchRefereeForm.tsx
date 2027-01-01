@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,7 @@ export function MatchRefereeForm({
     active: true,
   });
 
+  const photoTenant = useMediaUploadTenant("comissao");
   useEffect(() => {
     if (mode !== "edit" || !refereeId) return;
     api
@@ -71,6 +74,7 @@ export function MatchRefereeForm({
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "comissao");
+        appendMediaTenant(formData, "comissao", photoTenant.tenantId);
         formData.append(
           "displayName",
           getPhotoDisplayName(form.name, "Árbitros"),
@@ -135,7 +139,9 @@ export function MatchRefereeForm({
         <CardContent className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2 sm:col-span-2">
             <Label>Foto</Label>
+            {photoTenant.selector}
             <PhotoUploadWithName
+              tenantId={photoTenant.tenantId}
               sizeKey="comissao"
               value={photoUrl}
               onChange={setPhotoUrl}

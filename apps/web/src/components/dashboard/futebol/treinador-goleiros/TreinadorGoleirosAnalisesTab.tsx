@@ -25,7 +25,7 @@ import type { GkContextResponse, GkMatchAnalysis, GkMatchReportOption } from "@/
 import { GK_ATTACHMENT_KINDS } from "@/lib/treinador-goleiros-types";
 import { distributeGkReport } from "@/lib/treinador-goleiros-distribute";
 import { TreinadoresMediaPicker } from "@/components/dashboard/futebol/treinadores/TreinadoresMediaPicker";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 type AttachmentDraft = { label: string; fileUrl: string; kind: string };
 
@@ -337,6 +337,7 @@ export function TreinadorGoleirosAnalisesTab({ tenantId, category, context }: Pr
                   placeholder="Rótulo do PDF"
                 />
                 <TreinadoresMediaPicker
+                  tenantId={tenantId}
                   label="PDF"
                   value={a.fileUrl}
                   onChange={(url) => {
@@ -347,7 +348,7 @@ export function TreinadorGoleirosAnalisesTab({ tenantId, category, context }: Pr
                 />
                 {a.fileUrl ? (
                   <a
-                    href={getPublicImageUrl(a.fileUrl) || a.fileUrl}
+                    href={getDashboardMediaThumbSrc(a.fileUrl) || a.fileUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="text-xs text-primary underline"

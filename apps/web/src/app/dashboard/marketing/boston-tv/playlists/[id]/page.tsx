@@ -690,11 +690,11 @@ export default function EditBostonTvPlaylistPage() {
             </div>
           ) : ty === "image_url" ? (
             <div className="w-full min-w-[280px] flex-1">
-              <BcgTvS3FilePicker kind="image" value={urlIn} onChange={setUrlIn} />
+              <BcgTvS3FilePicker tenantId={playlist.tenantId} kind="image" value={urlIn} onChange={setUrlIn} />
             </div>
           ) : ty === "video_url" ? (
             <div className="w-full min-w-[280px] flex-1">
-              <BcgTvS3FilePicker kind="video" value={urlIn} onChange={setUrlIn} />
+              <BcgTvS3FilePicker tenantId={playlist.tenantId} kind="video" value={urlIn} onChange={setUrlIn} />
             </div>
           ) : (
           <div className="space-y-2 flex-1 min-w-[240px]">
@@ -912,9 +912,9 @@ export default function EditBostonTvPlaylistPage() {
                 onChange={setEditVmixChannelId}
               />
             ) : editTy === "image_url" ? (
-              <BcgTvS3FilePicker kind="image" value={editUrlIn} onChange={setEditUrlIn} />
+              <BcgTvS3FilePicker tenantId={playlist.tenantId} kind="image" value={editUrlIn} onChange={setEditUrlIn} />
             ) : editTy === "video_url" ? (
-              <BcgTvS3FilePicker kind="video" value={editUrlIn} onChange={setEditUrlIn} />
+              <BcgTvS3FilePicker tenantId={playlist.tenantId} kind="video" value={editUrlIn} onChange={setEditUrlIn} />
             ) : (
               <div className="space-y-2">
                 <Label>URL do YouTube</Label>

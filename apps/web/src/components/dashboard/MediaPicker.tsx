@@ -1,10 +1,12 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
 import { useState, useEffect, useRef } from "react";
 import { Upload, X } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
+  appendMediaTenant,
   MEDIA_PLACEHOLDER_SIZES,
   type MediaItem,
   type MediaPlaceholderSizeKey,
@@ -29,6 +31,7 @@ function validatePickerImageFile(file: File): string | null {
 }
 
 interface MediaPickerProps {
+  tenantId?: string | null;
   value: string;
   onChange: (url: string) => void;
   /** Tamanho do placeholder para filtrar a lista (hero, card, section_bg, etc.). */
@@ -101,6 +104,7 @@ export function MediaPicker({
   value,
   onChange,
   sizeKey,
+  tenantId,
   allowAllFolders = false,
   folder = "all",
   placeholder = "Escolher da mídia…",
@@ -114,6 +118,8 @@ export function MediaPicker({
   hideEmptyFolderHint = false,
   disabled = false,
 }: MediaPickerProps) {
+  const uploadTenant = useMediaUploadTenant(allowUpload && tenantId == null ? sizeKey : "custom", tenantId);
+  const target = tenantId?.trim() ?? uploadTenant.tenantId;
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -133,6 +139,7 @@ export function MediaPicker({
     } else {
       qs = `?sizeKey=${encodeURIComponent(sizeKey)}`;
     }
+    if (target) qs += `${qs ? "&" : "?"}tenantId=${encodeURIComponent(target)}`;
     let cancelled = false;
     queueMicrotask(() => {
       setLoading(true);
@@ -171,7 +178,7 @@ export function MediaPicker({
     return () => {
       cancelled = true;
     };
-  }, [sizeKey, allowAllFolders, folder, galeriaSlug, refreshTrigger]);
+  }, [sizeKey, allowAllFolders, folder, galeriaSlug, refreshTrigger, target]);
 
   const dimensions = folder === "logos" ? "Logo" : MEDIA_PLACEHOLDER_SIZES[sizeKey]?.dimensions ?? "—";
   const validItems = items.filter((item) => item.url?.trim());
@@ -194,6 +201,7 @@ export function MediaPicker({
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", sizeKey);
+      appendMediaTenant(formData, sizeKey, target);
       if (sizeKey === "galeria_clubes" && galeriaSlug?.trim()) {
         formData.append("slug", galeriaSlug.trim());
       }
@@ -215,6 +223,7 @@ export function MediaPicker({
 
   return (
     <div className={className}>
+      {uploadTenant.selector}
       {label ? (
         <Label className="text-muted-foreground">
           {label}

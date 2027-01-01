@@ -263,6 +263,7 @@ export function LogisticaExpenseLinesFields({
                 </div>
 
                 <LogisticaComprovantePicker
+                  tenantId={tenantId ?? ""}
                   value={line.receiptUrl ?? ""}
                   onChange={(url) => updateLine(line.id, { receiptUrl: url || null })}
                   disabled={disabled}

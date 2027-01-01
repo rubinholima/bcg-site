@@ -25,6 +25,8 @@ export const PRIVATE_MEDIA_FOLDER_SEGMENTS = new Set([
   'jogadores',
   'jogadores_apoio',
   'jogadores-documentos',
+  'cadastro-convite',
+  'psicologia_apoio',
   'comissao',
   'medico',
   'psicologia',
@@ -33,19 +35,7 @@ export const PRIVATE_MEDIA_FOLDER_SEGMENTS = new Set([
 ]);
 
 /** sizeKey do POST /media que grava tenantId em MediaMeta (quando aplicável). */
-export const TENANT_SCOPED_UPLOAD_SIZE_KEYS = new Set([
-  'rh',
-  'rh_documentos',
-  'patrimonio',
-  'logistica_comprovantes',
-  'futebol_treinadores',
-  'jogadores',
-  'jogadores_apoio',
-  'comissao',
-  'medico',
-  'psicologia',
-  'imprensa_docs',
-]);
+export const TENANT_SCOPED_UPLOAD_SIZE_KEYS = PRIVATE_MEDIA_FOLDER_SEGMENTS;
 
 const SHARED_LOGO_PREFIXES = [
   'logos/group/',
@@ -84,10 +74,16 @@ export function isPrivateMediaFolderKey(key: string): boolean {
   return seg !== null && PRIVATE_MEDIA_FOLDER_SEGMENTS.has(seg);
 }
 
+/** O serviço S3 também atende outros domínios privados. A biblioteca nunca os gerencia. */
+export function isLibraryKey(key: string): boolean {
+  return /^(media|logos)\/[\s\S]+$/.test(key) && key === normalizeStorageKey(key)
+    && !key.split('/').some(part => !part || part === '.' || /[\x00-\x1f%?#]/.test(part));
+}
+
 /** Chaves que o site público pode streamar em GET /public/media (sem auth). */
 export function isPublicWebsiteStreamKey(key: string): boolean {
   const k = normalizeStorageKey(key);
-  if (!k.startsWith('logos/') && !k.startsWith('media/')) return false;
+  if (!isLibraryKey(k)) return false;
   if (isPrivateMediaFolderKey(k)) return false;
   return true;
 }

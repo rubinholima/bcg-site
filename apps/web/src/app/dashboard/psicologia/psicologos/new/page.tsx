@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { markSaveSuccessForNavigation } from "@/hooks/use-save-success-feedback";
@@ -38,6 +40,7 @@ export default function NovoPsicologoPage() {
     calendarBlocked: false,
   });
 
+  const photoTenant = useMediaUploadTenant("psicologia", form.tenantId);
   useEffect(() => {
     api.get<Tenant[]>("/tenants?clubsOnly=1").then(({ data }) => setTenants(Array.isArray(data) ? data : [])).catch(() => setTenants([]));
   }, []);
@@ -56,6 +59,7 @@ export default function NovoPsicologoPage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "psicologia");
+        appendMediaTenant(formData, "psicologia", photoTenant.tenantId);
         formData.append("displayName", getPhotoDisplayName(form.name, PHOTO_DEPARTMENT_BY_SIZE_KEY.psicologia));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const data = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -162,7 +166,9 @@ export default function NovoPsicologoPage() {
 
             <div className="space-y-2">
               <Label>Foto</Label>
+              {photoTenant.selector}
               <PhotoUploadWithName
+                tenantId={photoTenant.tenantId}
                 sizeKey="psicologia"
                 value={photoUrl}
                 onChange={setPhotoUrl}

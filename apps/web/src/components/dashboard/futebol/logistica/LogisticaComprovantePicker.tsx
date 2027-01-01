@@ -1,11 +1,12 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useRef, useState } from "react";
 import { ExternalLink, Loader2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { MediaPicker } from "@/components/dashboard/MediaPicker";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 const SIZE_KEY = "logistica_comprovantes" as const;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -13,12 +14,13 @@ const ACCEPT =
   "application/pdf,image/png,image/jpeg,image/jpg,image/webp,.pdf,.png,.jpg,.jpeg,.webp";
 
 interface Props {
+  tenantId: string;
   value: string;
   onChange: (url: string) => void;
   disabled?: boolean;
 }
 
-export function LogisticaComprovantePicker({ value, onChange, disabled }: Props) {
+export function LogisticaComprovantePicker({ tenantId, value, onChange, disabled }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -30,6 +32,10 @@ export function LogisticaComprovantePicker({ value, onChange, disabled }: Props)
     if (!file) return;
 
     setUploadError(null);
+    if (!tenantId?.trim()) {
+      setUploadError("Selecione a empresa antes de enviar.");
+      return;
+    }
     if (file.size > MAX_FILE_SIZE) {
       setUploadError("Arquivo muito grande. Máximo 10 MB.");
       return;
@@ -49,6 +55,7 @@ export function LogisticaComprovantePicker({ value, onChange, disabled }: Props)
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", SIZE_KEY);
+      appendMediaTenant(formData, SIZE_KEY, tenantId);
       if (file.name.trim()) formData.append("displayName", file.name.trim());
 
       const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
@@ -66,7 +73,7 @@ export function LogisticaComprovantePicker({ value, onChange, disabled }: Props)
     }
   };
 
-  const publicUrl = value ? getPublicImageUrl(value) || value : "";
+  const fileUrl = value ? getDashboardMediaThumbSrc(value) || value : "";
 
   return (
     <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
@@ -74,6 +81,7 @@ export function LogisticaComprovantePicker({ value, onChange, disabled }: Props)
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <MediaPicker
+            tenantId={tenantId}
             sizeKey={SIZE_KEY}
             allowAllFolders
             uploadFolderHint={SIZE_KEY}
@@ -110,10 +118,10 @@ export function LogisticaComprovantePicker({ value, onChange, disabled }: Props)
               </>
             )}
           </Button>
-          {publicUrl ? (
+          {fileUrl ? (
             <>
               <Button type="button" variant="outline" size="sm" className="min-h-[44px]" asChild>
-                <a href={publicUrl} target="_blank" rel="noopener noreferrer">
+                <a href={fileUrl} target="_blank" rel="noopener noreferrer">
                   <ExternalLink className="mr-1.5 h-4 w-4" />
                   Abrir
                 </a>

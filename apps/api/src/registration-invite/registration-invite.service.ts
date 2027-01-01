@@ -511,11 +511,11 @@ export class RegistrationInviteService {
     return { ok: true, pending: true };
   }
 
-  async listPendingReviews(tenantId?: string) {
+  async listPendingReviews(allowed: string[] | null) {
     return this.prisma.registrationInvite.findMany({
       where: {
         reviewStatus: 'pending',
-        ...(tenantId?.trim() ? { tenantId: tenantId.trim() } : {}),
+        ...(allowed === null ? {} : { tenantId: { in: allowed } }),
       },
       include: {
         tenant: { select: { id: true, name: true } },
@@ -526,9 +526,9 @@ export class RegistrationInviteService {
     });
   }
 
-  async getReviewDetail(id: string) {
+  async getReviewDetail(id: string, allowed: string[] | null) {
     const invite = await this.prisma.registrationInvite.findUnique({
-      where: { id },
+      where: { id, ...(allowed === null ? {} : { tenantId: { in: allowed } }) },
       include: {
         tenant: { select: { id: true, name: true } },
         player: { select: { id: true, name: true, contactEmail: true, contactPhone: true } },
@@ -539,8 +539,10 @@ export class RegistrationInviteService {
     return invite;
   }
 
-  async approveReview(id: string, userId?: string) {
-    const invite = await this.prisma.registrationInvite.findUnique({ where: { id } });
+  async approveReview(id: string, allowed: string[] | null, userId?: string) {
+    const invite = await this.prisma.registrationInvite.findUnique({
+      where: { id, ...(allowed === null ? {} : { tenantId: { in: allowed } }) },
+    });
     if (!invite) throw new NotFoundException('Solicitação não encontrada');
     if (invite.reviewStatus !== 'pending') {
       throw new BadRequestException('Esta solicitação não está pendente');
@@ -568,7 +570,7 @@ export class RegistrationInviteService {
     }
 
     await this.prisma.registrationInvite.update({
-      where: { id },
+      where: { id, ...(allowed === null ? {} : { tenantId: { in: allowed } }) },
       data: {
         reviewStatus: 'approved',
         completedAt: new Date(),
@@ -580,15 +582,17 @@ export class RegistrationInviteService {
     return { ok: true };
   }
 
-  async rejectReview(id: string, dto: RejectRegistrationDto, userId?: string) {
-    const invite = await this.prisma.registrationInvite.findUnique({ where: { id } });
+  async rejectReview(id: string, dto: RejectRegistrationDto, allowed: string[] | null, userId?: string) {
+    const invite = await this.prisma.registrationInvite.findUnique({
+      where: { id, ...(allowed === null ? {} : { tenantId: { in: allowed } }) },
+    });
     if (!invite) throw new NotFoundException('Solicitação não encontrada');
     if (invite.reviewStatus !== 'pending') {
       throw new BadRequestException('Esta solicitação não está pendente');
     }
 
     await this.prisma.registrationInvite.update({
-      where: { id },
+      where: { id, ...(allowed === null ? {} : { tenantId: { in: allowed } }) },
       data: {
         reviewStatus: 'rejected',
         rejectionReason: dto.reason?.trim() || 'Cadastro recusado. Verifique os dados e envie novamente.',

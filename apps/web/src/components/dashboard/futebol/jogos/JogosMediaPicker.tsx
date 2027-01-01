@@ -1,11 +1,13 @@
 "use client";
 
+import { BCG_TV_VIDEO_MAX_HINT, BCG_TV_VIDEO_MAX_MESSAGE, exceedsMediaVideoLimit } from "@/lib/bcg-tv-media-upload-limits";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useRef, useState } from "react";
 import { ExternalLink, Loader2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { MediaPicker } from "@/components/dashboard/MediaPicker";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 const SIZE_KEY = "futebol_treinadores" as const;
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -13,13 +15,14 @@ const ACCEPT =
   "application/pdf,image/png,image/jpeg,image/jpg,image/webp,video/mp4,video/webm,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.webm";
 
 interface Props {
+  tenantId: string;
   value: string;
   onChange: (url: string) => void;
   disabled?: boolean;
   label?: string;
 }
 
-export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" }: Props) {
+export function JogosMediaPicker({ tenantId, value, onChange, disabled, label = "Arquivo" }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -31,8 +34,16 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
     if (!file) return;
 
     setUploadError(null);
+    if (!tenantId?.trim()) {
+      setUploadError("Selecione a empresa antes de enviar.");
+      return;
+    }
+    if (exceedsMediaVideoLimit(file)) {
+      setUploadError(BCG_TV_VIDEO_MAX_MESSAGE);
+      return;
+    }
     if (file.size > MAX_FILE_SIZE) {
-      setUploadError("Arquivo muito grande. Máximo 50 MB.");
+      setUploadError("Máximo de 50 MiB para PDF ou imagem.");
       return;
     }
 
@@ -51,6 +62,7 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", SIZE_KEY);
+      appendMediaTenant(formData, SIZE_KEY, tenantId);
       if (file.name.trim()) formData.append("displayName", file.name.trim());
 
       const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
@@ -68,7 +80,7 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
     }
   };
 
-  const publicUrl = value ? getPublicImageUrl(value) || value : "";
+  const fileUrl = value ? getDashboardMediaThumbSrc(value) || value : "";
 
   return (
     <div className="space-y-1.5">
@@ -76,6 +88,7 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <MediaPicker
+            tenantId={tenantId}
             key={refreshKey}
             sizeKey={SIZE_KEY}
             value={value}
@@ -99,7 +112,7 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
           {value ? (
             <>
               <Button type="button" variant="outline" size="sm" className="min-h-[44px]" asChild>
-                <a href={publicUrl} target="_blank" rel="noopener noreferrer">
+                <a href={fileUrl} target="_blank" rel="noopener noreferrer">
                   <ExternalLink className="mr-2 h-4 w-4" />
                   Abrir
                 </a>
@@ -118,6 +131,7 @@ export function JogosMediaPicker({ value, onChange, disabled, label = "Arquivo" 
           ) : null}
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">{BCG_TV_VIDEO_MAX_HINT}</p>
       {uploadError ? <p className="text-xs text-destructive">{uploadError}</p> : null}
     </div>
   );

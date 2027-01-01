@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
 import type { CoachTrainingSession } from "@/lib/treinadores-types";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 interface Props {
   tenantId: string;
@@ -113,7 +113,7 @@ export function TreinadorGoleirosComissaoTab({ tenantId, category }: Props) {
                   <p className="font-medium">Anexos</p>
                   <ul className="space-y-1">
                     {detail.attachments.map((a) => {
-                      const url = getPublicImageUrl(a.fileUrl) || a.fileUrl;
+                      const url = getDashboardMediaThumbSrc(a.fileUrl) || a.fileUrl;
                       return (
                         <li key={a.id ?? a.fileUrl}>
                           <a href={url} target="_blank" rel="noreferrer" className="text-primary underline">

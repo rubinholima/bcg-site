@@ -662,6 +662,7 @@ export function TreinadorGoleirosTreinosTab({ tenantId, category, context }: Pro
                   />
                 </div>
                 <TreinadoresMediaPicker
+                  tenantId={tenantId}
                   label="Arquivo PDF"
                   value={a.fileUrl}
                   onChange={(url) => {

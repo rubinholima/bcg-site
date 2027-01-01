@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaUploadTenant } from "@/components/dashboard/MediaUploadTenant";
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -54,6 +56,7 @@ export function FisioterapeutaForm({
     tenantId: "",
   });
 
+  const photoTenant = useMediaUploadTenant("medico", form.tenantId);
   useEffect(() => {
     api.get<Tenant[]>("/tenants?clubsOnly=1").then(({ data }) => {
       setTenants(Array.isArray(data) ? data : []);
@@ -103,6 +106,7 @@ export function FisioterapeutaForm({
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "medico");
+        appendMediaTenant(formData, "medico", photoTenant.tenantId);
         formData.append("displayName", getPhotoDisplayName(form.name, PHOTO_DEPARTMENT_BY_SIZE_KEY.medico));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const data = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -189,7 +193,9 @@ export function FisioterapeutaForm({
 
           <div className="space-y-2">
             <Label>Foto</Label>
+            {photoTenant.selector}
             <PhotoUploadWithName
+              tenantId={photoTenant.tenantId}
               sizeKey="medico"
               value={photoUrl}
               onChange={setPhotoUrl}

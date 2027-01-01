@@ -14,7 +14,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { TenantAccessService } from '../auth/tenant-access.service';
+import { JwtAuthGuard, type CognitoJwtPayload } from '../auth/jwt-auth.guard';
 import { DashboardRolesGuard } from '../auth/roles.guard';
 import { ModuleAccessGuard } from '../auth/module-access.guard';
 import { RequireModule } from '../auth/require-module.decorator';
@@ -32,30 +33,43 @@ function isAllowedUpload(mime: string | undefined, filename: string): boolean {
 @Controller('psychology-support-materials')
 @UseGuards(JwtAuthGuard, DashboardRolesGuard)
 export class PsychologySupportMaterialsController {
-  constructor(private readonly service: PsychologySupportMaterialsService) {}
+  constructor(
+    private readonly service: PsychologySupportMaterialsService,
+    private readonly tenants: TenantAccessService,
+  ) {}
+
+  private async allowed(req: Request, tenantId?: string) {
+    const user = (req as Request & { user?: CognitoJwtPayload }).user;
+    if (!user?.sub) throw new BadRequestException('Usuário inválido.');
+    const role = user.role ?? user['cognito:groups']?.[0] ?? 'user';
+    const ids = await this.tenants.getAllowedTenantIds(user.sub, role);
+    if (tenantId) this.tenants.assertCanAccessTenant(ids, tenantId);
+    return ids;
+  }
 
   @Get()
   @UseGuards(ModuleAccessGuard)
   @RequireModule('saude')
-  list(
+  async list(
+    @Req() req: Request,
     @Query('tenantId') tenantId?: string,
     @Query('category') category?: string,
     @Query('search') search?: string,
   ) {
-    return this.service.list({ tenantId, category, search });
+    return this.service.list({ tenantId, category, search }, await this.allowed(req, tenantId));
   }
 
   @Post()
   @UseGuards(ModuleAccessGuard)
   @RequireModule('saude')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024 } }))
-  create(
+  async create(
+    @Req() req: Request & { user?: { sub?: string; name?: string; email?: string; username?: string } },
     @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype?: string; size?: number } | undefined,
     @Body('title') title?: string,
     @Body('description') description?: string,
     @Body('category') category?: string,
     @Body('tenantId') tenantId?: string,
-    @Req() req?: Request & { user?: { sub?: string; name?: string; email?: string; username?: string } },
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('Envie um arquivo (campo "file").');
@@ -70,7 +84,9 @@ export class PsychologySupportMaterialsController {
       );
     }
 
-    const user = req?.user;
+    if (tenantId !== undefined && typeof tenantId !== 'string') throw new BadRequestException('Empresa inválida.');
+    await this.allowed(req, tenantId?.trim());
+    const user = req.user;
     const uploadedBy =
       (user?.name as string | undefined) ||
       (user?.username as string | undefined) ||
@@ -94,7 +110,7 @@ export class PsychologySupportMaterialsController {
   @Delete(':id')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('saude')
-  remove(@Param('id') id: string) {
-    return this.service.remove(id);
+  async remove(@Req() req: Request, @Param('id') id: string) {
+    return this.service.remove(id, await this.allowed(req));
   }
 }

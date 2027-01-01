@@ -1,5 +1,6 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ const ACCEPT =
   "application/pdf,image/png,image/jpeg,image/jpg,image/webp,.pdf,.png,.jpg,.jpeg,.webp";
 
 interface RhInlineDocumentPickerProps {
+  tenantId: string;
   label: string;
   value: string;
   onChange: (url: string) => void;
@@ -22,6 +24,7 @@ interface RhInlineDocumentPickerProps {
 
 /** Picker inline: dropdown da mídia + envio direto aqui (sem ir para outra tela). */
 export function RhInlineDocumentPicker({
+  tenantId,
   label,
   value,
   onChange,
@@ -39,6 +42,10 @@ export function RhInlineDocumentPicker({
     if (!file) return;
 
     setUploadError(null);
+    if (!tenantId?.trim()) {
+      setUploadError("Selecione a empresa antes de enviar.");
+      return;
+    }
     if (file.size > MAX_FILE_SIZE) {
       setUploadError("Arquivo muito grande. Máximo 10 MB.");
       return;
@@ -58,6 +65,7 @@ export function RhInlineDocumentPicker({
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", RH_DOC_SIZE_KEY);
+      appendMediaTenant(formData, RH_DOC_SIZE_KEY, tenantId);
       if (file.name.trim()) formData.append("displayName", file.name.trim());
 
       const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
@@ -81,6 +89,7 @@ export function RhInlineDocumentPicker({
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <MediaPicker
+            tenantId={tenantId}
             sizeKey={RH_DOC_SIZE_KEY}
             allowAllFolders
             uploadFolderHint={RH_DOC_SIZE_KEY}
@@ -123,6 +132,7 @@ export function RhInlineDocumentPicker({
 }
 
 interface RhDateDocumentRowProps {
+  tenantId: string;
   dateLabel: string;
   dateId: string;
   dateValue: string;
@@ -134,6 +144,7 @@ interface RhDateDocumentRowProps {
 
 /** Data e anexo na mesma linha (lado a lado). */
 export function RhDateDocumentRow({
+  tenantId,
   dateLabel,
   dateId,
   dateValue,
@@ -155,7 +166,7 @@ export function RhDateDocumentRow({
         />
       </div>
       <div className="min-w-0 flex-1">
-        <RhInlineDocumentPicker label={fileLabel} value={fileValue} onChange={onFileChange} />
+        <RhInlineDocumentPicker tenantId={tenantId} label={fileLabel} value={fileValue} onChange={onFileChange} />
       </div>
     </div>
   );

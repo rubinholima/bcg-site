@@ -146,10 +146,10 @@ export default function MidiaPage() {
   }, [canAccessModule]);
 
   useEffect(() => {
-    if (tenantIds?.length === 1 && !uploadTenantId) {
+    if (!isSuperAdmin && tenantIds?.length === 1 && !uploadTenantId) {
       setUploadTenantId(tenantIds[0] ?? "");
     }
-  }, [tenantIds, uploadTenantId]);
+  }, [tenantIds, uploadTenantId, isSuperAdmin]);
 
   useEffect(() => {
     if (slugParam?.trim()) setGaleriaSlug(slugParam.trim());
@@ -311,7 +311,7 @@ export default function MidiaPage() {
       setError("Para Galeria fotos clubes, informe o slug do clube (ex: americano-fc).");
       return;
     }
-    if (MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && tenants.length > 1 && !uploadTenantId.trim()) {
+    if (MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && !uploadTenantId.trim()) {
       setError("Selecione a empresa para esta pasta.");
       return;
     }
@@ -722,7 +722,7 @@ export default function MidiaPage() {
                 </SelectContent>
               </Select>
             </div>
-            {MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && tenants.length > 1 && (
+            {MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && (
               <div className="space-y-2">
                 <Label>Empresa</Label>
                 <Select
@@ -734,7 +734,7 @@ export default function MidiaPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__none__">Selecione a empresa</SelectItem>
-                    {tenants.map((t) => (
+                    {tenants.filter(t => isSuperAdmin || tenantIds?.includes(t.id)).map((t) => (
                       <SelectItem key={t.id} value={t.id}>
                         {t.name?.trim() || t.id}
                       </SelectItem>

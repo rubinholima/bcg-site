@@ -22,7 +22,7 @@ import type { GkConsolidatedHistory, GkContextResponse } from "@/lib/treinador-g
 import { printTrainingPeriodReport } from "@/lib/treinadores-treinos-print";
 import type { CoachTrainingPeriodReport } from "@/lib/treinadores-types";
 import { distributeGkReport } from "@/lib/treinador-goleiros-distribute";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 interface Props {
   tenantId: string;
@@ -262,7 +262,7 @@ export function TreinadorGoleirosHistoricoTab({ tenantId, category, context }: P
                           {t.attachments[0] ? (
                             <a
                               className="text-primary underline"
-                              href={getPublicImageUrl(t.attachments[0].fileUrl) || t.attachments[0].fileUrl}
+                              href={getDashboardMediaThumbSrc(t.attachments[0].fileUrl) || t.attachments[0].fileUrl}
                               target="_blank"
                               rel="noreferrer"
                             >
@@ -321,7 +321,7 @@ export function TreinadorGoleirosHistoricoTab({ tenantId, category, context }: P
                           {a.attachments[0] ? (
                             <a
                               className="text-primary underline"
-                              href={getPublicImageUrl(a.attachments[0].fileUrl) || a.attachments[0].fileUrl}
+                              href={getDashboardMediaThumbSrc(a.attachments[0].fileUrl) || a.attachments[0].fileUrl}
                               target="_blank"
                               rel="noreferrer"
                             >

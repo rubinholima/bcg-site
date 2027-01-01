@@ -39,7 +39,7 @@ import { getCategoryLabel } from "@/lib/fixture-categories";
 import { filterPlayersByCategory } from "@/lib/assistencia-social-validation";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import {
   SOCIAL_PEDAGOGY_DOCUMENT_TYPES,
   documentTypeLabel,
@@ -260,7 +260,7 @@ export function AssistenciaSocialDocumentsPanel({ tenantId, tenantCategories, pl
             </TableHeader>
             <TableBody>
               {rows.map((d) => {
-                const url = getPublicImageUrl(d.fileUrl) || d.fileUrl;
+                const url = getDashboardMediaThumbSrc(d.fileUrl) || d.fileUrl;
                 const athleteName = d.player?.name ?? "—";
                 return (
                   <TableRow key={d.id}>
@@ -353,6 +353,7 @@ export function AssistenciaSocialDocumentsPanel({ tenantId, tenantCategories, pl
               <Input value={docName} onChange={(e) => setDocName(e.target.value)} />
             </div>
             <MediaPicker
+              tenantId={tenantId}
               sizeKey="rh_documentos"
               allowAllFolders
               value={docUrl}

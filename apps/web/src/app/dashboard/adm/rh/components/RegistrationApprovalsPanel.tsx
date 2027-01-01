@@ -22,7 +22,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import { getPlayerDocumentTypeLabel } from "@/lib/player-registration-profile";
 
 interface PendingRow {
@@ -294,7 +294,7 @@ export function RegistrationApprovalsPanel({ tenantId }: RegistrationApprovalsPa
                       {parseDocs(detail.submittedDocuments).map((doc) => (
                         <li key={doc.fileUrl}>
                           <a
-                            href={getPublicImageUrl(doc.fileUrl)}
+                            href={getDashboardMediaThumbSrc(doc.fileUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-amber-400 hover:underline"

@@ -686,6 +686,7 @@ export function TreinadoresPosJogoTab({ tenantId, category, contextLoading, cont
                   </div>
                 </div>
                 <TreinadoresMediaPicker
+                  tenantId={tenantId}
                   value={a.fileUrl}
                   onChange={(url) => {
                     const next = [...attachments];

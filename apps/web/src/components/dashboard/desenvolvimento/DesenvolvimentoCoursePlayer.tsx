@@ -1,5 +1,6 @@
 "use client";
 
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight } from "lucide-react";
@@ -233,7 +234,7 @@ export function DesenvolvimentoCoursePlayer({
               activeLesson.mimeType?.startsWith("video/") ? (
                 <video controls className="w-full max-h-[480px] rounded-md bg-black" src={activeLesson.fileUrl} />
               ) : (
-                <a href={activeLesson.fileUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                <a href={getDashboardMediaThumbSrc(activeLesson.fileUrl)} target="_blank" rel="noopener noreferrer" className="text-primary underline">
                   Abrir documento
                 </a>
               )

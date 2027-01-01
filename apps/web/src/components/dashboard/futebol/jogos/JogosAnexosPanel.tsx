@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { FeedbackModal } from "@/components/ui/feedback-modal";
 import { api } from "@/lib/api";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 import {
   COACH_ATTACHMENT_KIND_LABELS,
   encodeGameKey,
@@ -55,7 +55,7 @@ function AttachmentLink({
     <div className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-lg border border-border/60 px-4 py-3 text-sm">
       <FileText className="h-4 w-4 text-[#C8102E]" />
       <a
-        href={getPublicImageUrl(fileUrl)}
+        href={getDashboardMediaThumbSrc(fileUrl)}
         target="_blank"
         rel="noopener noreferrer"
         className="min-w-0 flex-1 font-medium hover:text-primary"
@@ -65,7 +65,7 @@ function AttachmentLink({
       {kind ? (
         <span className="rounded bg-secondary px-2 py-0.5 text-xs">{kindLabels[kind] ?? kind}</span>
       ) : null}
-      <a href={getPublicImageUrl(fileUrl)} target="_blank" rel="noopener noreferrer" className="shrink-0">
+      <a href={getDashboardMediaThumbSrc(fileUrl)} target="_blank" rel="noopener noreferrer" className="shrink-0">
         <ExternalLink className="h-4 w-4 text-muted-foreground" />
       </a>
       {onDelete ? (
@@ -165,7 +165,7 @@ export function JogosAnexosPanel({
                   options={MATCH_ATTACHMENT_KIND_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
                 />
               </div>
-              <JogosMediaPicker value={fileUrl} onChange={setFileUrl} />
+              <JogosMediaPicker tenantId={tenantId} value={fileUrl} onChange={setFileUrl} />
               <div className="flex flex-wrap gap-2">
                 <Button type="button" className="min-h-[44px]" disabled={saving} onClick={() => void handleSave()}>
                   {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}

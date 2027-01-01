@@ -639,6 +639,7 @@ export function PrepFisicaTreinosTab({ tenantId, category, context }: Props) {
                   </div>
                 </div>
                 <TreinadoresMediaPicker
+                  tenantId={tenantId}
                   label="Arquivo"
                   value={a.fileUrl}
                   onChange={(url) => {
@@ -902,6 +903,7 @@ export function PrepFisicaTreinosTab({ tenantId, category, context }: Props) {
                       />
                     </div>
                     <TreinadoresMediaPicker
+                      tenantId={tenantId}
                       label="Vídeo ou foto da atividade"
                       value={a.mediaUrl ?? ""}
                       onChange={(url) => {

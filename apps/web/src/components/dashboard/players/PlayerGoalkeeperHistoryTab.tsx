@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { formatDateDayMonYear } from "@/lib/format-date";
-import { getPublicImageUrl } from "@/lib/media-url";
+import { getDashboardMediaThumbSrc } from "@/lib/media-url";
 
 type GkPlayerHistory = {
   player: { id: string; name: string; category: string | null };
@@ -105,7 +105,7 @@ export function PlayerGoalkeeperHistoryTab({ playerId }: Props) {
                     <TableCell>
                       {row.session.attachments[0] ? (
                         <a
-                          href={getPublicImageUrl(row.session.attachments[0].fileUrl) || row.session.attachments[0].fileUrl}
+                          href={getDashboardMediaThumbSrc(row.session.attachments[0].fileUrl) || row.session.attachments[0].fileUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="text-primary underline"
@@ -162,7 +162,7 @@ export function PlayerGoalkeeperHistoryTab({ playerId }: Props) {
                   <TableCell>
                     {row.analysis.attachments[0] ? (
                       <a
-                        href={getPublicImageUrl(row.analysis.attachments[0].fileUrl) || row.analysis.attachments[0].fileUrl}
+                        href={getDashboardMediaThumbSrc(row.analysis.attachments[0].fileUrl) || row.analysis.attachments[0].fileUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="text-primary underline"

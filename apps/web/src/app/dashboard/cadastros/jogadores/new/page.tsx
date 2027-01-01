@@ -1,5 +1,6 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -66,6 +67,7 @@ export default function NewJogadorPage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "jogadores");
+        appendMediaTenant(formData, "jogadores", tenantId);
         formData.append("displayName", getPhotoDisplayName(name, category || PHOTO_DEPARTMENT_BY_SIZE_KEY.jogadores));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const dataRes = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -197,6 +199,7 @@ export default function NewJogadorPage() {
             <div className="space-y-2">
               <Label>Foto</Label>
               <PhotoUploadWithName
+                tenantId={tenantId}
                 sizeKey="jogadores"
                 value={photoUrl}
                 onChange={setPhotoUrl}

@@ -1,5 +1,6 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect, useRef } from "react";
 import { Loader2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ const SIZE_KEY_TO_LABEL: Record<string, string> = {
 };
 
 interface PhotoUploadWithNameProps {
+  tenantId: string;
   /** Pasta no S3 (media/{sizeKey}/) — cada departamento sua pasta */
   sizeKey: MediaPlaceholderSizeKey;
   value: string;
@@ -72,6 +74,7 @@ interface PhotoUploadWithNameProps {
 
 export function PhotoUploadWithName({
   sizeKey,
+  tenantId,
   value,
   onChange,
   onPhotoKeyChange,
@@ -186,6 +189,7 @@ export function PhotoUploadWithName({
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", sizeKey);
+      appendMediaTenant(formData, sizeKey, tenantId);
       const displayName = displayNameAuto?.trim() || photoDisplayName?.trim();
       if (displayName) {
         formData.append("displayName", displayName);
@@ -287,6 +291,7 @@ export function PhotoUploadWithName({
         )}
         <div className="flex-1 space-y-2 min-w-0">
           <MediaPicker
+            tenantId={tenantId}
             sizeKey={sizeKey}
             allowAllFolders={allowAllFolders}
             uploadFolderHint={uploadFolderHint}

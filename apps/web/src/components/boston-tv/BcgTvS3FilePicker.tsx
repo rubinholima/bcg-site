@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ModalNativeSelect } from "@/components/ui/modal-native-select";
 import {
+  appendMediaTenant,
   MEDIA_PLACEHOLDER_KEYS,
   MEDIA_PLACEHOLDER_SIZES,
   type MediaItem,
@@ -37,6 +38,7 @@ const SKIP_FOLDERS = new Set<MediaPlaceholderSizeKey>([
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 
 interface BcgTvS3FilePickerProps {
+  tenantId: string;
   kind: MediaFileKind;
   value: string;
   onChange: (url: string) => void;
@@ -67,7 +69,7 @@ function folderOptions(): Array<{ value: string; label: string }> {
   return [{ value: ALL_FOLDERS, label: "Todas as pastas" }, ...opts];
 }
 
-export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3FilePickerProps) {
+export function BcgTvS3FilePicker({ tenantId, kind, value, onChange, className }: BcgTvS3FilePickerProps) {
   const [folder, setFolder] = useState<string>(DEFAULT_FOLDER);
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,7 +99,7 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
       folder === ALL_FOLDERS
         ? "?all=1"
         : `?sizeKey=${encodeURIComponent(folder)}`;
-    fetch(`/api/media${qs}`, { credentials: "include", cache: "no-store" })
+    fetch(`/api/media${qs}&tenantId=${encodeURIComponent(tenantId)}`, { credentials: "include", cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { items: [] }))
       .then((data: { items: MediaItem[] }) => {
         if (cancelled) return;
@@ -110,7 +112,7 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
     return () => {
       cancelled = true;
     };
-  }, [folder, kind, openNonce]);
+  }, [folder, kind, openNonce, tenantId]);
 
   const matchedItem = useMemo(
     () => items.find((item) => itemMatchesValue(item, value)),
@@ -175,6 +177,7 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
       const formData = new FormData();
       formData.append("file", file);
       formData.append("sizeKey", uploadFolder);
+      appendMediaTenant(formData, uploadFolder as MediaPlaceholderSizeKey, tenantId);
       const autoName = displayNameFromUploadFilename(file.name);
       if (autoName) formData.append("displayName", autoName);
       const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });

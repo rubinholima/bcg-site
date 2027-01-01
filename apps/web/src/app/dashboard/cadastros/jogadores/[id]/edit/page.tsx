@@ -1,5 +1,6 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -405,6 +406,7 @@ export default function EditJogadorPage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "jogadores");
+        appendMediaTenant(formData, "jogadores", player.tenantId);
         formData.append("displayName", getPhotoDisplayName(player.name, player.category || PHOTO_DEPARTMENT_BY_SIZE_KEY.jogadores));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const data = (await res.json()) as { url?: string; key?: string; message?: string; error?: string };
@@ -720,7 +722,7 @@ export default function EditJogadorPage() {
       )}
 
       {activeTab === "assistencia_social" && player && (
-        <PlayerSocialPedagogySection playerId={player.id} />
+        <PlayerSocialPedagogySection tenantId={player.tenantId} playerId={player.id} />
       )}
 
       {activeTab === "treinos" && player && (
@@ -1056,6 +1058,7 @@ export default function EditJogadorPage() {
                   />
                   <div className="flex gap-1">
                     <MediaPicker
+                      tenantId={player.tenantId}
                       sizeKey="jogadores_apoio"
                       uploadFolderHint="jogadores_apoio"
                       showUploadHint={false}

@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MediaAccessService } from '../media/media-access.service';
 import { S3Service } from '../s3/s3.service';
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -33,6 +34,7 @@ export class PsychologySupportMaterialsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly s3: S3Service,
+    private readonly mediaAccess: MediaAccessService,
   ) {}
 
   private mapRow(
@@ -77,11 +79,13 @@ export class PsychologySupportMaterialsService {
     tenantId?: string;
     category?: string;
     search?: string;
-  }): Promise<PsychologySupportMaterialRow[]> {
+  }, allowed: string[] | null): Promise<PsychologySupportMaterialRow[]> {
     const search = params.search?.trim();
     const rows = await this.prisma.psychologySupportMaterial.findMany({
       where: {
-        ...(params.tenantId ? { tenantId: params.tenantId } : {}),
+        ...(params.tenantId
+          ? { tenantId: params.tenantId }
+          : allowed === null ? {} : { AND: [{ OR: [{ tenantId: { in: allowed } }, { tenantId: null }] }] }),
         ...(params.category ? { category: params.category } : {}),
         ...(search
           ? {
@@ -96,7 +100,10 @@ export class PsychologySupportMaterialsService {
       include: { tenant: { select: { name: true } } },
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((row) => this.mapRow(row));
+    const visible = await this.mediaAccess.filterAccessibleKeys(
+      rows.map(row => row.fileKey), allowed, { group: { health: true } },
+    );
+    return rows.filter(row => visible.has(row.fileKey)).map(row => this.mapRow(row));
   }
 
   async createFromUpload(input: {
@@ -135,11 +142,13 @@ export class PsychologySupportMaterialsService {
     return this.mapRow(row);
   }
 
-  async remove(id: string): Promise<{ ok: true }> {
+  async remove(id: string, allowed: string[] | null): Promise<{ ok: true }> {
     const row = await this.prisma.psychologySupportMaterial.findUnique({ where: { id } });
     if (!row) {
       throw new NotFoundException('Material não encontrado.');
     }
+    if (row.tenantId && allowed && !allowed.includes(row.tenantId)) throw new ForbiddenException();
+    await this.mediaAccess.assertCanReadKey(row.fileKey, allowed, { health: true });
     try {
       await this.s3.deleteObject(row.fileKey);
     } catch {

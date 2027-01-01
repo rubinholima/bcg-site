@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ModulesModule } from '../modules/modules.module';
 import { AuthModule } from '../auth/auth.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { S3Module } from '../s3/s3.module';
@@ -10,7 +11,7 @@ import { MediaStorageAuditService } from './media-storage-audit.service';
 import { MediaAccessService } from './media-access.service';
 
 @Module({
-  imports: [PrismaModule, AuthModule, S3Module],
+  imports: [PrismaModule, AuthModule, ModulesModule, S3Module],
   controllers: [MediaController],
   providers: [
     MediaMetaService,

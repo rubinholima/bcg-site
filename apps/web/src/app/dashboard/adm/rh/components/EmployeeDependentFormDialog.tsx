@@ -16,6 +16,7 @@ import { type EmployeeDependentRow, isMinorUnder14 } from "@/lib/employee-types"
 import { RhInlineDocumentPicker } from "./RhInlineDocumentPicker";
 
 interface EmployeeDependentFormDialogProps {
+  tenantId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   edit?: EmployeeDependentRow | null;
@@ -23,6 +24,7 @@ interface EmployeeDependentFormDialogProps {
 }
 
 export function EmployeeDependentFormDialog({
+  tenantId,
   open,
   onOpenChange,
   edit,
@@ -98,6 +100,7 @@ export function EmployeeDependentFormDialog({
               </div>
               <div className="grid min-w-0 gap-2 sm:col-span-2">
                 <RhInlineDocumentPicker
+                  tenantId={tenantId}
                   label="Certidão de nascimento"
                   value={birthCertificateFileUrl}
                   onChange={setBirthCertificateFileUrl}
@@ -105,6 +108,7 @@ export function EmployeeDependentFormDialog({
               </div>
               <div className="grid min-w-0 gap-2 sm:col-span-2">
                 <RhInlineDocumentPicker
+                  tenantId={tenantId}
                   label="Declaração de frequência escolar"
                   value={schoolAttendanceFileUrl}
                   onChange={setSchoolAttendanceFileUrl}
@@ -112,6 +116,7 @@ export function EmployeeDependentFormDialog({
               </div>
               <div className="grid min-w-0 gap-2 sm:col-span-2">
                 <RhInlineDocumentPicker
+                  tenantId={tenantId}
                   label="Cartão de vacina"
                   value={vaccinationCardFileUrl}
                   onChange={setVaccinationCardFileUrl}

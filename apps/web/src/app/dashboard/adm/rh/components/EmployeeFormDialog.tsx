@@ -228,7 +228,7 @@ export function EmployeeFormDialog({
       })();
     } else {
       setPersistedEmployeeId(null);
-      setTenantId(tenants[0]?.id ?? "");
+      setTenantId(tenants.length === 1 ? tenants[0].id : "");
       setType("staff");
       setName("");
       setCpf("");
@@ -559,6 +559,7 @@ export function EmployeeFormDialog({
                   <div className="grid min-w-0 gap-2 sm:col-span-2">
                     <div className="min-w-0 max-w-full overflow-hidden">
                       <PhotoUploadWithName
+                        tenantId={tenantId}
                         sizeKey="rh"
                         value={photoUrl}
                         onChange={setPhotoUrl}
@@ -642,6 +643,7 @@ export function EmployeeFormDialog({
                       />
                     </div>
                     <RhDateDocumentRow
+                      tenantId={tenantId}
                       dateId="emp-adm-exam-date"
                       dateLabel="Data exame médico admissional"
                       dateValue={admissionMedicalExamDate}
@@ -651,6 +653,7 @@ export function EmployeeFormDialog({
                       onFileChange={setAdmissionMedicalExamFileUrl}
                     />
                     <RhDateDocumentRow
+                      tenantId={tenantId}
                       dateId="emp-dismiss-exam-date"
                       dateLabel="Data exame médico demissional"
                       dateValue={dismissalMedicalExamDate}
@@ -704,6 +707,7 @@ export function EmployeeFormDialog({
         </form>
 
         <EmployeeDependentFormDialog
+          tenantId={tenantId}
           open={depDialogOpen}
           onOpenChange={(open) => {
             setDepDialogOpen(open);

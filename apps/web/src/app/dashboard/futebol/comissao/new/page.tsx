@@ -1,5 +1,6 @@
 "use client";
 
+import { appendMediaTenant } from "@/lib/media-placeholders";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { markSaveSuccessForNavigation } from "@/hooks/use-save-success-feedback";
@@ -105,6 +106,7 @@ export default function NewComissaoPage() {
         const formData = new FormData();
         formData.append("file", pendingPhotoFile);
         formData.append("sizeKey", "comissao");
+        appendMediaTenant(formData, "comissao", tenantId);
         formData.append("displayName", getPhotoDisplayName(name, PHOTO_DEPARTMENT_BY_SIZE_KEY.comissao));
         const res = await fetch("/api/media", { method: "POST", credentials: "include", body: formData });
         const dataRes = (await res.json()) as { url?: string; message?: string; error?: string };
@@ -180,6 +182,7 @@ export default function NewComissaoPage() {
             <div className="space-y-2">
               <Label>Foto</Label>
               <PhotoUploadWithName
+                tenantId={tenantId}
                 sizeKey="comissao"
                 value={photoUrl}
                 onChange={setPhotoUrl}
