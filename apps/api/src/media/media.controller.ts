@@ -30,7 +30,11 @@ import {
 import {
   BCG_TV_VIDEO_MAX_BYTES,
   BCG_TV_VIDEO_MAX_MESSAGE,
+  isDashboardVideoUpload,
 } from '../common/bcg-tv-media-upload-limits';
+import { TenantAccessService } from '../auth/tenant-access.service';
+import { MediaAccessService } from './media-access.service';
+import { normalizeStorageKey } from './media-access.config';
 
 function assertSuperAdmin(req: Request): void {
   const user = (req as Request & { user?: CognitoJwtPayload }).user;
@@ -49,7 +53,16 @@ export class MediaController {
     private readonly mediaMeta: MediaMetaService,
     private readonly externalLogosMigration: ExternalLogosMigrationService,
     private readonly storageAuditService: MediaStorageAuditService,
+    private readonly tenantAccess: TenantAccessService,
+    private readonly mediaAccess: MediaAccessService,
   ) {}
+
+  private async allowedTenantIds(req: Request): Promise<string[] | null> {
+    const user = (req as Request & { user?: CognitoJwtPayload }).user;
+    if (!user?.sub) return [];
+    const role = user.role ?? user['cognito:groups']?.[0] ?? 'user';
+    return this.tenantAccess.getAllowedTenantIds(user.sub, role);
+  }
 
   /**
    * GET /media?sizeKey=hero
@@ -59,10 +72,12 @@ export class MediaController {
    */
   @Get()
   async list(
+    @Req() req: Request,
     @Query('sizeKey') sizeKey?: string,
     @Query('slug') slug?: string,
     @Query('all') all?: string,
   ) {
+    const allowed = await this.allowedTenantIds(req);
     let items: Array<{ key: string; url: string; size: number; lastModified: string; folder?: string }>;
     if (all === '1' || all === 'true') {
       items = await this.s3.listAllAssets();
@@ -71,6 +86,11 @@ export class MediaController {
       const subfolder = typeof slug === 'string' && slug.trim() ? slug.trim() : undefined;
       items = await this.s3.listMedia(key, subfolder);
     }
+    const accessible = await this.mediaAccess.filterAccessibleKeys(
+      items.map((i) => i.key),
+      allowed,
+    );
+    items = items.filter((i) => accessible.has(i.key));
     const keys = items.map((i) => i.key);
     const displayNames = await this.mediaMeta.getDisplayNames(keys);
     const withNames = items.map((item) => ({
@@ -85,11 +105,13 @@ export class MediaController {
    * Retorna a imagem do S3 (usa credenciais AWS). Para miniaturas na página Mídia.
    */
   @Get('thumbnail')
-  async getThumbnail(@Query('key') key: string) {
+  async getThumbnail(@Req() req: Request, @Query('key') key: string) {
     if (!key || typeof key !== 'string' || !key.trim()) {
       throw new BadRequestException('Query "key" é obrigatória.');
     }
-    const { body, contentType } = await this.s3.getObject(key.trim());
+    const k = normalizeStorageKey(key);
+    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
+    const { body, contentType } = await this.s3.getObject(k);
     return new StreamableFile(body, {
       type: contentType,
     });
@@ -97,9 +119,10 @@ export class MediaController {
 
   /** GET /media/download?key= — baixa com o nome original, sem renomear o objeto. */
   @Get('download')
-  async download(@Query('key') key: string) {
-    const k = typeof key === 'string' ? key.trim() : '';
+  async download(@Req() req: Request, @Query('key') key: string) {
+    const k = typeof key === 'string' ? normalizeStorageKey(key) : '';
     if (!k) throw new BadRequestException('Query "key" é obrigatória.');
+    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
     const { body, contentType } = await this.s3.getObject(k);
     const names = await this.mediaMeta.getDisplayNames([k]);
     let filename = names[k]?.trim() || '';
@@ -133,6 +156,7 @@ export class MediaController {
     FileInterceptor('file', { limits: { fileSize: 100 * 1024 * 1024 } }),
   )
   async upload(
+    @Req() req: Request,
     @UploadedFile()
     file:
       | { buffer: Buffer; mimetype: string; originalname?: string }
@@ -140,22 +164,27 @@ export class MediaController {
     @Body('sizeKey') sizeKey?: string,
     @Body('slug') slug?: string,
     @Body('displayName') displayName?: string,
+    @Body('tenantId') tenantIdBody?: string,
   ) {
     if (!file?.buffer) {
       throw new BadRequestException('Envie um arquivo (campo "file").');
     }
     const size = typeof sizeKey === 'string' && sizeKey.trim() ? sizeKey.trim() : 'custom';
     const sizeLower = size.toLowerCase();
-    const videoMimeEarly = file.mimetype.toLowerCase();
-    const isVideoFileEarly =
-      videoMimeEarly === 'video/mp4' ||
-      videoMimeEarly === 'video/webm' ||
-      videoMimeEarly === 'video/quicktime' ||
-      /\.(mp4|webm|mov)$/i.test(file.originalname || '');
-    const isBcgTvEarly = sizeLower === 'bcg_tv';
-    if (isBcgTvEarly && isVideoFileEarly && file.buffer.length > BCG_TV_VIDEO_MAX_BYTES) {
+    if (
+      isDashboardVideoUpload(file.mimetype, file.originalname) &&
+      file.buffer.length > BCG_TV_VIDEO_MAX_BYTES
+    ) {
       throw new BadRequestException(BCG_TV_VIDEO_MAX_MESSAGE);
     }
+    const allowed = await this.allowedTenantIds(req);
+    const slugTrim = typeof slug === 'string' && slug.trim() ? slug.trim() : undefined;
+    const uploadTenantId = await this.mediaAccess.resolveUploadTenantId(
+      allowed,
+      sizeLower,
+      tenantIdBody,
+      slugTrim,
+    );
     const isExternalLogos = sizeLower === 'external_logos';
     const isCompetitions = sizeLower === 'competitions' || sizeLower === 'competitions_logos';
     const isRhDocumentos = sizeLower === 'rh_documentos';
@@ -240,7 +269,9 @@ export class MediaController {
       typeof displayName === 'string' && displayName.trim()
         ? displayName.trim()
         : originalFilename ?? null;
-    if (name) await this.mediaMeta.setDisplayName(key, name);
+    if (name || uploadTenantId) {
+      await this.mediaMeta.setDisplayName(key, name ?? null, uploadTenantId ?? undefined);
+    }
     return { url, key };
   }
 
@@ -248,9 +279,10 @@ export class MediaController {
    * DELETE /media?key=media/hero/xxx.jpg — remove imagem ou logo do S3.
    */
   @Delete()
-  async delete(@Query('key') key?: string) {
-    const k = typeof key === 'string' ? key.trim() : '';
+  async delete(@Req() req: Request, @Query('key') key?: string) {
+    const k = typeof key === 'string' ? normalizeStorageKey(key) : '';
     if (!k) throw new BadRequestException('Query "key" é obrigatória.');
+    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
     await this.s3.deleteObject(k);
     await this.mediaMeta.removeByKey(k);
     return { ok: true };
@@ -262,11 +294,13 @@ export class MediaController {
    */
   @Patch()
   async updateDisplayName(
+    @Req() req: Request,
     @Body('key') key?: string,
     @Body('displayName') displayName?: string | null,
   ) {
-    const k = typeof key === 'string' ? key.trim() : '';
+    const k = typeof key === 'string' ? normalizeStorageKey(key) : '';
     if (!k) throw new BadRequestException('Campo "key" é obrigatório.');
+    await this.mediaAccess.assertCanReadKey(k, await this.allowedTenantIds(req));
     const name = displayName === null || displayName === undefined ? null : String(displayName);
     await this.mediaMeta.setDisplayName(k, name);
     return { ok: true };

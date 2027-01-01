@@ -27,6 +27,7 @@ import {
 import {
   MEDIA_PLACEHOLDER_SIZES,
   MEDIA_PLACEHOLDER_KEYS,
+  MEDIA_TENANT_SCOPED_UPLOAD_KEYS,
   type MediaItem,
   type MediaPlaceholderSizeKey,
 } from "@/lib/media-placeholders";
@@ -54,7 +55,7 @@ function thumbSrc(key: string): string {
 }
 
 export default function MidiaPage() {
-  const { canAccessModule, isSuperAdmin } = useAuth();
+  const { canAccessModule, isSuperAdmin, tenantIds } = useAuth();
   const searchParams = useSearchParams();
   const folderParam = searchParams.get("folder");
   const slugParam = searchParams.get("slug");
@@ -73,6 +74,7 @@ export default function MidiaPage() {
   const [uploadSizeKey, setUploadSizeKey] = useState<MediaPlaceholderSizeKey>(initialFolder ?? "hero");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadDisplayName, setUploadDisplayName] = useState("");
+  const [uploadTenantId, setUploadTenantId] = useState("");
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
@@ -142,6 +144,12 @@ export default function MidiaPage() {
       .then((list: Array<{ id: string; name?: string; slug?: string }>) => setTenants(Array.isArray(list) ? list : []))
       .catch(() => setTenants([]));
   }, [canAccessModule]);
+
+  useEffect(() => {
+    if (tenantIds?.length === 1 && !uploadTenantId) {
+      setUploadTenantId(tenantIds[0] ?? "");
+    }
+  }, [tenantIds, uploadTenantId]);
 
   useEffect(() => {
     if (slugParam?.trim()) setGaleriaSlug(slugParam.trim());
@@ -303,12 +311,19 @@ export default function MidiaPage() {
       setError("Para Galeria fotos clubes, informe o slug do clube (ex: americano-fc).");
       return;
     }
+    if (MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && tenants.length > 1 && !uploadTenantId.trim()) {
+      setError("Selecione a empresa para esta pasta.");
+      return;
+    }
     setUploading(true);
     setError(null);
     const formData = new FormData();
     formData.append("file", uploadFile);
     formData.append("sizeKey", uploadSizeKey);
     if (uploadSizeKey === "galeria_clubes" && galeriaSlug.trim()) formData.append("slug", galeriaSlug.trim());
+    if (MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && uploadTenantId.trim()) {
+      formData.append("tenantId", uploadTenantId.trim());
+    }
     const chosenName = uploadDisplayName.trim() || uploadFile.name.trim();
     if (chosenName) formData.append("displayName", chosenName);
     fetch("/api/media", {
@@ -707,6 +722,27 @@ export default function MidiaPage() {
                 </SelectContent>
               </Select>
             </div>
+            {MEDIA_TENANT_SCOPED_UPLOAD_KEYS.has(uploadSizeKey) && tenants.length > 1 && (
+              <div className="space-y-2">
+                <Label>Empresa</Label>
+                <Select
+                  value={uploadTenantId || "__none__"}
+                  onValueChange={(v) => setUploadTenantId(v === "__none__" ? "" : v)}
+                >
+                  <SelectTrigger className="w-[220px]">
+                    <SelectValue placeholder="Selecione a empresa" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Selecione a empresa</SelectItem>
+                    {tenants.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name?.trim() || t.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {uploadSizeKey === "galeria_clubes" && (
               <div className="space-y-2">
                 <Label>Clube (slug)</Label>

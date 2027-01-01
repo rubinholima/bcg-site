@@ -20,14 +20,23 @@ export class MediaMetaService {
   }
 
   /** Define ou remove o nome exibido de um item (key = caminho S3). */
-  async setDisplayName(key: string, displayName: string | null): Promise<void> {
+  async setDisplayName(
+    key: string,
+    displayName: string | null,
+    tenantId?: string | null,
+  ): Promise<void> {
     const k = key?.trim();
     if (!k) return;
     const name = displayName?.trim() || null;
+    const tid =
+      tenantId === undefined ? undefined : tenantId === null ? null : tenantId.trim() || null;
     await this.prisma.mediaMeta.upsert({
       where: { key: k },
-      create: { key: k, displayName: name },
-      update: { displayName: name },
+      create: { key: k, displayName: name, tenantId: tid ?? null },
+      update: {
+        displayName: name,
+        ...(tid !== undefined ? { tenantId: tid } : {}),
+      },
     });
   }
 

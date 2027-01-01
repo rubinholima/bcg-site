@@ -7,16 +7,18 @@ import { MediaMetaService } from './media-meta.service';
 import { ExternalLogosMigrationService } from './external-logos-migration.service';
 import { MediaUrlReplaceService } from './media-url-replace.service';
 import { MediaStorageAuditService } from './media-storage-audit.service';
+import { MediaAccessService } from './media-access.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, S3Module],
   controllers: [MediaController],
   providers: [
     MediaMetaService,
+    MediaAccessService,
     ExternalLogosMigrationService,
     MediaUrlReplaceService,
     MediaStorageAuditService,
   ],
-  exports: [MediaMetaService],
+  exports: [MediaMetaService, MediaAccessService],
 })
 export class MediaModule {}

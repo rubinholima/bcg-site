@@ -36,6 +36,21 @@ export const MEDIA_PLACEHOLDER_KEYS = Object.keys(
   MEDIA_PLACEHOLDER_SIZES,
 ) as MediaPlaceholderSizeKey[];
 
+/** Pastas de upload que exigem tenantId no POST /media (alinhado à API). */
+export const MEDIA_TENANT_SCOPED_UPLOAD_KEYS = new Set<MediaPlaceholderSizeKey>([
+  "rh",
+  "rh_documentos",
+  "patrimonio",
+  "logistica_comprovantes",
+  "futebol_treinadores",
+  "jogadores",
+  "jogadores_apoio",
+  "comissao",
+  "medico",
+  "psicologia",
+  "imprensa_docs",
+]);
+
 export interface MediaItem {
   key: string;
   url: string;

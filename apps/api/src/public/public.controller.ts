@@ -17,6 +17,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { BostonTvInstallGuard } from '../auth/boston-tv-install.guard';
+import { isPublicWebsiteStreamKey } from '../media/media-access.config';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -589,6 +590,9 @@ export class PublicController {
     const lower = safe.toLowerCase();
     if (!lower.startsWith('logos/') && !lower.startsWith('media/')) {
       throw new BadRequestException('Key de mídia pública inválida.');
+    }
+    if (!isPublicWebsiteStreamKey(safe)) {
+      throw new ForbiddenException('Mídia não disponível publicamente.');
     }
     const { body, contentType } = await this.s3.getObject(safe);
     return new StreamableFile(body, {

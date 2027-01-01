@@ -2640,8 +2640,11 @@ model MediaMeta {
   id          String   @id @default(cuid())
   key         String   @unique // ex: media/hero/uuid.jpg
   displayName String?  // nome para exibir no menu e listagem
+  tenantId    String?  // escopo opcional (uploads novos em pastas privadas)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([tenantId])
 }
 
 // Módulos do dashboard (Grupo Master, Empresas, Usuários, etc.)
