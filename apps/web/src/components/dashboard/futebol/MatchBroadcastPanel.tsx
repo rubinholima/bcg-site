@@ -16,6 +16,7 @@ type GameBroadcast = BroadcastInfo & {
   status: string;
   broadcastVersion: string;
   canCoordinate?: boolean;
+  canEditMatch?: boolean;
 };
 
 export function MatchBroadcastPanel({
@@ -152,11 +153,11 @@ export function MatchBroadcastPanel({
 
       {game.competition?.sourceKey === "fpf:copinha-sil:2027" && <>
         <RecordingActions game={game} refresh={() => onTransmissionSaved?.()} />
-        {game.canCoordinate && <RecordingManager key={game.broadcastVersion} game={game} refresh={() => onTransmissionSaved?.()} />}
+        {game.canEditMatch && game.canCoordinate && <RecordingManager key={game.broadcastVersion} game={game} refresh={() => onTransmissionSaved?.()} />}
       </>}
       {quickObservation}
 
-      {game.canCoordinate ? (
+      {game.canEditMatch && game.canCoordinate ? (
         <details className="rounded-lg border border-border p-3 text-sm">
           <summary className="min-h-11 cursor-pointer font-medium">Link da transmissão ao vivo</summary>
           <div className="mt-2 space-y-2">

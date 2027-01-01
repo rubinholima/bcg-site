@@ -20,6 +20,12 @@ const TYPE_STYLES: Record<
   danger: { icon: XCircle, className: "border-red-500/30 bg-red-500/10 text-red-100" },
 };
 
+function noticeDestination(item: UserAnnouncement) {
+  if (!item.id.startsWith("schedule_")) return destinationFromTryoutNotice(item);
+  const path = item.message.split("\n").at(-1);
+  return path && /^\/dashboard\/futebol\/captacao\/competicoes\/jogos\/[A-Za-z0-9_-]+$/.test(path) ? path : null;
+}
+
 export function PlatformAnnouncementBanner() {
   const router = useRouter();
   const { canAccessDashboard, loading } = useAuth();
@@ -33,11 +39,18 @@ export function PlatformAnnouncementBanner() {
 
   useEffect(() => {
     if (loading || !canAccessDashboard) return;
-    void load();
+    const refresh = () => { if (!document.hidden) void load().catch(() => undefined); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
   }, [loading, canAccessDashboard, load]);
 
   const openNotice = async (item: UserAnnouncement) => {
-    const destination = destinationFromTryoutNotice(item);
+    const destination = noticeDestination(item);
     if (!destination) return;
     await authFetch(`/api/me/announcements/${item.id}/read`, { method: "POST" });
     setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, readAt: new Date().toISOString() } : row)));
@@ -61,7 +74,7 @@ export function PlatformAnnouncementBanner() {
       {items.map((item) => {
         const style = TYPE_STYLES[item.type] ?? TYPE_STYLES.info;
         const Icon = style.icon;
-        const destination = destinationFromTryoutNotice(item);
+        const destination = noticeDestination(item);
         return (
           <div
             key={item.id}
@@ -79,7 +92,10 @@ export function PlatformAnnouncementBanner() {
                   className="mt-1 text-left text-sm text-muted-foreground whitespace-pre-wrap underline-offset-2 hover:underline"
                   onClick={() => void openNotice(item)}
                 >
-                  {item.message}
+                  {item.id.startsWith("schedule_") ? <>
+                    {item.message.slice(0, item.message.lastIndexOf("\n"))}
+                    <span className="mt-1 block font-medium text-primary underline">Abrir partida</span>
+                  </> : item.message}
                 </button>
               ) : (
                 <p className="mt-1 text-sm text-muted-foreground whitespace-pre-wrap">{item.message}</p>

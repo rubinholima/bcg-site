@@ -21,6 +21,7 @@ import {
 } from '../federation/fixture-broadcast';
 import { competitionVersion, metadataConflict, metadataJson, metadataObject } from './competition-metadata';
 import { assertCompetitionReader, assessmentKind } from './copinha-access';
+import { CompetitionMatchEditAccessService } from './competition-match-edit-access.service';
 import { assignmentMode } from './coverage-plan';
 
 export const PART_BYTES = 8 * 1024 * 1024;
@@ -73,6 +74,7 @@ export class CopinhaLibraryService {
     private readonly tenants: TenantAccessService,
     private readonly s3: S3Service,
     private readonly jwt: JwtService,
+    private readonly editors: CompetitionMatchEditAccessService,
   ) {}
 
   private async game(id: string, scope: Scope, management = false) {
@@ -83,6 +85,9 @@ export class CopinhaLibraryService {
     });
     if (!fixture || fixture.competition.sourceKey !== COPINHA_KEY) throw new NotFoundException();
     this.tenants.assertCanAccessTenant(scope.allowed, fixture.competition.tenantId);
+    if (management && !(await this.editors.resolveAuth(
+      scope.userId, fixture.competition.tenantId, scope.coordinator, fixture.competition.coordinatorUserId,
+    )).canEdit) throw new ForbiddenException();
     await assertCompetitionReader(this.db, fixture.competition, scope.userId, scope.coordinator);
     return fixture;
   }

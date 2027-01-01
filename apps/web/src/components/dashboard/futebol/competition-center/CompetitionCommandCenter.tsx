@@ -219,7 +219,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
 
       {tab === "overview" ? (
         <PageSection title="Painel executivo">
-          <div className="mb-4 flex flex-wrap items-center gap-2">
+          {detail.capabilities?.canEditMatch && <div className="mb-4 flex flex-wrap items-center gap-2">
             <NativeSelect className="max-w-sm" aria-label="Coordenador responsável" value={coordinator} onChange={e => setCoordinator(e.target.value)}>
               <option value="">Sem coordenador</option>
               {coaches.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -229,7 +229,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
             <Button variant="outline" onClick={() => void api.post(`/captacao/competitions/${detail.id}/fixtures/knockout`, { label: "Fase eliminatória" })
               .then(() => { setNotice("Vaga reservada."); refresh(); }).catch(() => setNotice("Falha ao reservar a vaga. Tente novamente."))}>Reservar mata-mata</Button>
             {notice && <p role="status">{notice}</p>}
-          </div>
+          </div>}
           <CompetitionOverviewPanel
             competitionId={competitionId}
             tenantId={tenantId}
@@ -237,7 +237,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
             summary={summary}
             onFilterTab={setTab}
           />
-          {detail.features?.officialTableSync ? (
+          {detail.capabilities?.canEditMatch && detail.features?.officialTableSync ? (
             <div className="mt-6">
               <CopinhaSync id={detail.id} onApplied={refresh} />
             </div>

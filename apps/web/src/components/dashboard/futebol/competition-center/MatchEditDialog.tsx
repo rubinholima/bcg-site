@@ -30,6 +30,7 @@ type Snapshot = {
 
 type Preview = {
   expectedVersion: number;
+  broadcastVersion: string;
   before: Snapshot;
   after: Snapshot;
   affectedEvaluators: Array<{ userId: string; name: string | null; status: string; replay: boolean }>;
@@ -46,7 +47,7 @@ const STATUS_OPTIONS = [
   { value: "cancelled", label: "Cancelado" },
 ] as const;
 
-function labels(m: Pick<CalendarMatch, "dateLabel" | "timeLabel" | "kickoffAt" | "venue" | "city" | "broadcaster" | "transmissionUrl" | "recordingUrl" | "status">) {
+function labels(m: EditableMatch) {
   const kick = kickoffLabels(m);
   return {
     dateLabel: kick.date ?? m.dateLabel ?? "",
@@ -57,14 +58,20 @@ function labels(m: Pick<CalendarMatch, "dateLabel" | "timeLabel" | "kickoffAt" |
     transmissionUrl: m.transmissionUrl ?? "",
     recordingUrl: m.recordingUrl ?? "",
     status: (STATUS_OPTIONS.some((s) => s.value === m.status) ? m.status : "scheduled") as Preview["before"]["status"],
-    adminNotes: "",
+    adminNotes: m.adminNotes ?? "",
+    recordingAuthorized: false,
   };
 }
 
 type Form = ReturnType<typeof labels> & { adminNotes: string };
 
+export type EditableMatch = Pick<CalendarMatch,
+  "id" | "matchNumber" | "homeLabel" | "awayLabel" | "adminNotes" | "editVersion" | "broadcastVersion" |
+  "dateLabel" | "timeLabel" | "kickoffAt" | "venue" | "city" | "broadcaster" | "transmissionUrl" | "recordingUrl" | "status"
+>;
+
 type Props = {
-  match: CalendarMatch | null;
+  match: EditableMatch | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
@@ -88,12 +95,18 @@ export function MatchEditDialog({ match, open, onOpenChange, onSaved }: Props) {
   if (!match || !form) return null;
 
   async function runPreview() {
+    if (!match || !form || busy) return;
+    if (form.recordingUrl.trim() && form.recordingUrl.trim() !== match.recordingUrl && !form.recordingAuthorized) {
+      setError("Confirme o uso autorizado da gravação.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const { data } = await api.post<Preview>(`/captacao/competitions/fixtures/${match.id}/match-edit/preview`, {
         ...form,
-        expectedVersion: preview?.expectedVersion ?? 0,
+        expectedVersion: match.editVersion ?? 0,
+        broadcastVersion: match.broadcastVersion,
       });
       setPreview(data);
       setStep("review");
@@ -105,13 +118,14 @@ export function MatchEditDialog({ match, open, onOpenChange, onSaved }: Props) {
   }
 
   async function confirmSave() {
-    if (!preview) return;
+    if (!preview || !match || !form || busy) return;
     setBusy(true);
     setError("");
     try {
       await api.patch(`/captacao/competitions/fixtures/${match.id}/match-edit`, {
         ...form,
         expectedVersion: preview.expectedVersion,
+        broadcastVersion: preview.broadcastVersion,
         confirm: true,
       });
       onSaved();
@@ -133,7 +147,7 @@ export function MatchEditDialog({ match, open, onOpenChange, onSaved }: Props) {
           <p className="text-sm text-muted-foreground">{title}</p>
         </DialogHeader>
         {step === "form" ? (
-          <div className="grid gap-3 text-sm">
+          <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm">
             <label className="grid gap-1">
               Data
               <Input type="date" className="text-foreground" value={form.dateLabel} onChange={(e) => setForm({ ...form, dateLabel: e.target.value })} />
@@ -160,8 +174,15 @@ export function MatchEditDialog({ match, open, onOpenChange, onSaved }: Props) {
             </label>
             <label className="grid gap-1">
               URL gravação
-              <Input value={form.recordingUrl} onChange={(e) => setForm({ ...form, recordingUrl: e.target.value })} />
+              <Input value={form.recordingUrl} onChange={(e) => setForm({ ...form, recordingUrl: e.target.value, recordingAuthorized: false })} />
             </label>
+            {form.recordingUrl.trim() && form.recordingUrl.trim() !== match.recordingUrl && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={form.recordingAuthorized}
+                  onChange={e => setForm({ ...form, recordingAuthorized: e.target.checked })} />
+                Confirmo a disponibilidade e o uso autorizado da gravação.
+              </label>
+            )}
             <label className="grid gap-1">
               Status
               <NativeSelect value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
@@ -174,7 +195,7 @@ export function MatchEditDialog({ match, open, onOpenChange, onSaved }: Props) {
               Observações administrativas
               <Input value={form.adminNotes} onChange={(e) => setForm({ ...form, adminNotes: e.target.value })} />
             </label>
-          </div>
+          </fieldset>
         ) : preview ? (
           <div className="space-y-3 text-sm">
             <div className="rounded-lg border border-border p-3">

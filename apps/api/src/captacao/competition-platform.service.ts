@@ -62,6 +62,7 @@ export class CompetitionPlatformService {
     this.tenants.assertCanAccessTenant(allowed, body.tenantId);
     const sourceKey = competitionSourceKey('internal', String(body.season), body.competition);
     const existing = await this.prisma.externalCompetition.findUnique({ where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } } });
+    if (existing) await this.competitions.assertMatchEdit(actorId, coordinator, existing);
     const provided = Object.prototype.hasOwnProperty.call(body, 'coordinatorUserId');
     const decision = decideCoordinator({ provided, value: body.coordinatorUserId, existing: existing?.coordinatorUserId ?? null, operatorId: actorId });
     if (provided && decision.next) await this.assertEligibleCoordinator(decision.next, body.tenantId, allowed);
@@ -127,6 +128,7 @@ export class CompetitionPlatformService {
     this.tenants.assertCanAccessTenant(allowed, body.tenantId);
     const sourceKey = competitionSourceKey('manual', body.season, body.name);
     const existing = await this.prisma.externalCompetition.findUnique({ where: { tenantId_sourceKey: { tenantId: body.tenantId, sourceKey } } });
+    if (existing) await this.competitions.assertMatchEdit(actorId, coordinator, existing);
     const provided = Object.prototype.hasOwnProperty.call(body, 'coordinatorUserId');
     const decision = decideCoordinator({ provided, value: body.coordinatorUserId, existing: existing?.coordinatorUserId ?? null, operatorId: actorId });
     if (provided && decision.next) await this.assertEligibleCoordinator(decision.next, body.tenantId, allowed);
@@ -476,13 +478,14 @@ export class CompetitionPlatformService {
     return deliverScoutingNotice({ ...input, alreadySent: input.alreadySent ?? [], inApp: true, email: false, transport: 'mock' });
   }
 
-  async manualSync(competitionId: string, allowed: string[] | null, coordinator: boolean, token?: string, correction?: ScheduleCorrection) {
+  async manualSync(competitionId: string, allowed: string[] | null, coordinator: boolean, actorId: string, token?: string, correction?: ScheduleCorrection) {
     this.guard(coordinator);
     const competition = await this.prisma.externalCompetition.findUnique({ where: { id: competitionId } });
     if (!competition) throw new BadRequestException('Competição não encontrada.');
     this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    await this.competitions.assertMatchEdit(actorId, coordinator, competition);
     if (competition.sourceKey === COPINHA_KEY) {
-      return this.competitions.syncCopinha(competitionId, allowed, token, undefined, correction);
+      return this.competitions.syncCopinha(competitionId, allowed, token, undefined, correction, actorId);
     }
     try {
       syncPlan({ enabled: competition.syncEnabled, manual: true });
@@ -508,6 +511,7 @@ export class CompetitionPlatformService {
     const competition = await this.prisma.externalCompetition.findUnique({ where: { id: competitionId } });
     if (!competition) throw new BadRequestException('Competição não encontrada.');
     this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    await this.competitions.assertMatchEdit(actorId, coordinator, competition);
     const decision = decideCoordinator({ provided: true, value: coordinatorUserId, existing: competition.coordinatorUserId, operatorId: actorId });
     if (decision.next) await this.assertEligibleCoordinator(decision.next, competition.tenantId, allowed);
     if (!decision.changed) return { competitionId, coordinatorUserId: decision.next, changed: false };

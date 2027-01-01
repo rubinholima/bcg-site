@@ -494,9 +494,9 @@ export class CaptacaoController {
   @RequireModule('futebol_captacao')
   async manualSync(@Param('id') id: string, @Body() body: { confirm?: boolean; token?: string; correction?: import('../federation/fpf/copinha-2027').ScheduleCorrection },
     @Req() req: Request & { user: CognitoJwtPayload }) {
-    const { allowed, coordinator } = await this.scope(req);
+    const { allowed, coordinator, userId } = await this.viewer(req);
     if (body?.confirm === true && !body.token) throw new BadRequestException('Gere uma prévia antes de confirmar.');
-    return this.platform.manualSync(id, allowed, coordinator, body?.confirm === true ? body.token : undefined, body?.correction);
+    return this.platform.manualSync(id, allowed, coordinator, userId, body?.confirm === true ? body.token : undefined, body?.correction);
   }
 
   @Post('competitions/athletes/:id/link-player')
@@ -523,18 +523,21 @@ export class CaptacaoController {
     return this.competitions.myAssignments(userId, allowed, filter ?? 'all');
   }
 
+  @Get('competitions/editable-schedule')
+  async editableSchedule(@Query('tenantId') tenantId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.viewer(req);
+    return this.competitions.editableSchedule(tenantId, allowed, userId, coordinator);
+  }
+
   @Get('competitions/:id')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   async competitionDetail(@Param('id') id: string, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
-    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
-    return this.competitions.detail(id, allowed, userId, coordinator, role);
+    return this.competitions.detail(id, allowed, userId, coordinator);
   }
 
   @Post('competitions/fixtures/:fixtureId/match-edit/preview')
-  @UseGuards(ModuleAccessGuard)
-  @RequireModule('futebol_captacao')
   async previewMatchEdit(
     @Param('fixtureId') fixtureId: string,
     @Body() body: import('./competition-match-edit.util').MatchEditInput & { expectedVersion?: number },
@@ -542,13 +545,10 @@ export class CaptacaoController {
   ) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Sessão inválida.');
-    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
-    return this.competitions.previewMatchEdit(fixtureId, body, userId, allowed, coordinator, role);
+    return this.competitions.previewMatchEdit(fixtureId, body, userId, allowed, coordinator);
   }
 
   @Patch('competitions/fixtures/:fixtureId/match-edit')
-  @UseGuards(ModuleAccessGuard)
-  @RequireModule('futebol_captacao')
   async applyMatchEdit(
     @Param('fixtureId') fixtureId: string,
     @Body() body: import('./competition-match-edit.util').MatchEditInput & { expectedVersion?: number; confirm?: boolean },
@@ -556,24 +556,23 @@ export class CaptacaoController {
   ) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Sessão inválida.');
-    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
-    return this.competitions.applyMatchEdit(fixtureId, body, userId, allowed, coordinator, role);
+    return this.competitions.applyMatchEdit(fixtureId, body, userId, allowed, coordinator);
   }
 
   @Post('competitions/:id/fixtures/document')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   async importFixtures(@Param('id') id: string, @Body() body: { text: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
-    const { allowed } = await this.scope(req);
-    return this.competitions.importFixtureDocument(id, body.text, allowed);
+    const { allowed, userId } = await this.viewer(req);
+    return this.competitions.importFixtureDocument(id, body.text, allowed, userId);
   }
 
   @Post('competitions/:id/fixtures/knockout')
   @UseGuards(ModuleAccessGuard)
   @RequireModule('futebol_captacao')
   async openFixture(@Param('id') id: string, @Body() body: { label: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
-    const { allowed } = await this.scope(req);
-    return this.competitions.createOpenFixture(id, body, allowed);
+    const { allowed, userId } = await this.viewer(req);
+    return this.competitions.createOpenFixture(id, body, allowed, userId);
   }
 
   @Post('competitions/fixtures/:fixtureId/assignments')
@@ -614,8 +613,7 @@ export class CaptacaoController {
   async fixtureWorkspace(@Param('fixtureId') fixtureId: string, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
-    const role = req.user.role ?? req.user['cognito:groups']?.[0] ?? null;
-    return this.competitions.workspace(fixtureId, userId, allowed, coordinator, role);
+    return this.competitions.workspace(fixtureId, userId, allowed, coordinator);
   }
 
   @Post('competitions/:id/clubs/:clubId/crest')

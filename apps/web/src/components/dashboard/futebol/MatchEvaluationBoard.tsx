@@ -15,7 +15,6 @@ import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup3
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ScoutingScoreControl } from "./ScoutingScoreControl";
 import { MatchEditDialog } from "./competition-center/MatchEditDialog";
-import type { CalendarMatch } from "./CompetitionCalendar";
 
 export type Player = {
   id: string;
@@ -86,6 +85,8 @@ export type Workspace = BroadcastInfo & {
   assignments: Array<{ userId: string; status: string; user?: { name: string | null } }>;
   canCoordinate?: boolean;
   canEditMatch?: boolean;
+  editVersion?: number;
+  adminNotes?: string | null;
 };
 
 type Note = { minute: string; text: string };
@@ -542,7 +543,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     <Cup360PageShell actions={
       assistir ? (
         <Button type="button" variant="outline" className="min-h-11" asChild><Link href={matchHref}>Modo partida</Link></Button>
-      ) : playback.externalUrl || data.canCoordinate ? (
+      ) : playback.externalUrl || (data.canCoordinate && data.canEditMatch) ? (
         <Button type="button" className="min-h-11" asChild><Link href={assistirHref}>{playback.externalUrl ? "Assistir e avaliar" : "Gerenciar links"}</Link></Button>
       ) : <span className="text-sm">{playback.label}</span>
     }>
@@ -557,7 +558,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         onEditMatch={game.canEditMatch ? () => setEditMatchOpen(true) : undefined}
       />
       <MatchEditDialog
-        match={data as CalendarMatch | null}
+        match={data}
         open={editMatchOpen && !!data}
         onOpenChange={setEditMatchOpen}
         onSaved={() => void load()}
@@ -624,7 +625,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         {data.reportIndex ? <a href={data.reportUrl ?? data.reportIndex} className="block underline" target="_blank" rel="noreferrer">
           {data.reportUrl ? "Súmula FPF conferida pela coordenação" : "Consultar súmulas da FPF"}
         </a> : <p>Sem súmula individual vinculada.</p>}
-        {data.canCoordinate && data.reportIndex && <>
+        {data.canEditMatch && data.canCoordinate && data.reportIndex && <>
           {switcher}
           {clubId && <FpfReportReview key={clubId + data.liveVersion} fixtureId={fixtureId} clubId={clubId}
             roster={data.roster} reportUrl={data.reportUrl} reload={load} version={data.liveVersion}
@@ -667,7 +668,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
             </fieldset>
           ) : <p className="rounded-xl border border-dashed border-border p-6 text-sm">Selecione um jogador pelo nome ou pela camisa.</p>}
         </div>
-        {!completed && (!data.complementary || data.canCoordinate) && clubId && (data.status !== "finished" || data.canCoordinate) && <details className="rounded-xl border border-border p-3">
+        {!completed && (data.myStatus || (data.canEditMatch && data.canCoordinate)) && clubId && (data.status !== "finished" || (data.canEditMatch && data.canCoordinate)) && <details className="rounded-xl border border-border p-3">
           <summary className="min-h-11 cursor-pointer">Incluir atleta provisório · {labels[side]}</summary>
           <fieldset className="space-y-3" disabled={adding || finishing}>
             {!!previous.length && (

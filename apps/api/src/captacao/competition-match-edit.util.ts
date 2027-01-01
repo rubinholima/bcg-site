@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { validateTransmissionUrl } from '../federation/transmission-url';
 import { metadataObject } from './competition-metadata';
@@ -27,6 +28,8 @@ export type SupervisorMatchRecord = {
 };
 
 export type MatchEditInput = {
+  broadcastVersion?: string;
+  recordingAuthorized?: boolean;
   dateLabel: string;
   timeLabel: string;
   venue: string;
@@ -98,33 +101,37 @@ export function kickoffFromLabels(dateLabel: string, timeLabel: string, timeZone
     return new Date(`${date}T${time}:00-03:00`);
   }
   const utc = new Date(`${date}T${time}:00Z`);
-  if (!Number.isFinite(utc.getTime())) throw new Error('Data ou horário inválidos.');
+  if (!Number.isFinite(utc.getTime())) throw new BadRequestException('Data ou horário inválidos.');
   return utc;
 }
 
-function normalizeUrl(value: string | null | undefined, required: boolean): string | null {
+function normalizeUrl(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim();
-  if (!trimmed) return required ? null : null;
-  return validateTransmissionUrl(trimmed);
+  if (!trimmed) return null;
+  try { return validateTransmissionUrl(trimmed); }
+  catch { throw new BadRequestException('Informe um link de transmissão autorizado.'); }
 }
 
 export function validateMatchEditInput(input: MatchEditInput): MatchEditInput {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dateLabel.trim())) throw new Error('Informe a data no formato AAAA-MM-DD.');
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.timeLabel.trim())) throw new Error('Informe o horário no formato HH:MM.');
-  if (!(MATCH_EDIT_STATUSES as readonly string[]).includes(input.status)) throw new Error('Status inválido.');
+  if (!input || [input.dateLabel, input.timeLabel, input.venue, input.city, input.broadcaster].some(v => typeof v !== 'string') ||
+    [input.adminNotes, input.transmissionUrl, input.recordingUrl].some(v => v != null && typeof v !== 'string')) {
+    throw new BadRequestException('Confira os campos da partida.');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dateLabel.trim())) throw new BadRequestException('Informe a data no formato AAAA-MM-DD.');
+  const day = new Date(input.dateLabel.trim() + 'T00:00:00Z');
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== input.dateLabel.trim())
+    throw new BadRequestException('Data inválida.');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.timeLabel.trim())) throw new BadRequestException('Informe o horário no formato HH:MM.');
+  if (!(MATCH_EDIT_STATUSES as readonly string[]).includes(input.status)) throw new BadRequestException('Status inválido.');
   for (const [label, value] of [
     ['estádio', input.venue],
     ['cidade', input.city],
     ['emissora', input.broadcaster],
   ] as const) {
-    if (!value.trim() || value.length > 200) throw new Error(`Preencha o campo ${label}.`);
+    if (!value.trim() || value.length > 200) throw new BadRequestException(`Preencha o campo ${label}.`);
   }
-  const transmissionUrl = input.transmissionUrl?.trim()
-    ? normalizeUrl(input.transmissionUrl, true)
-    : null;
-  const recordingUrl = input.recordingUrl?.trim()
-    ? normalizeUrl(input.recordingUrl, true)
-    : null;
+  const transmissionUrl = normalizeUrl(input.transmissionUrl);
+  const recordingUrl = normalizeUrl(input.recordingUrl);
   return {
     dateLabel: input.dateLabel.trim(),
     timeLabel: input.timeLabel.trim(),
@@ -164,8 +171,8 @@ export function snapshotFromFixture(
     venue: fixture.venue,
     city: broadcast.city ?? supervisor?.city ?? null,
     broadcaster: broadcast.broadcaster ?? supervisor?.broadcaster ?? null,
-    transmissionUrl: broadcast.transmissionUrl ?? supervisor?.transmissionUrl ?? null,
-    recordingUrl: broadcast.recordingUrl ?? supervisor?.recordingUrl ?? null,
+    transmissionUrl: broadcast.transmissionUrl ?? null,
+    recordingUrl: broadcast.recordingUrl ?? null,
     status: fixture.status,
     adminNotes: supervisor?.adminNotes ?? null,
   };
@@ -230,10 +237,10 @@ export function appendSupervisorHistory(
   const prior = historyRoot[sourceKey];
   const list = Array.isArray(prior) ? [...prior] : [];
   list.push(entry);
-  const trimmed = list.slice(-30);
+
   return {
     ...root,
-    [HISTORY_KEY]: { ...historyRoot, [sourceKey]: trimmed },
+    [HISTORY_KEY]: { ...historyRoot, [sourceKey]: list },
   };
 }
 
@@ -249,6 +256,7 @@ export function applySupervisorMatchToProvenance(
     ...root,
     [PROVENANCE_KEY]: { ...supervisorBucket, [sourceKey]: record },
   };
+  if (!root.copinha) return root;
   const copinha = metadataObject(root.copinha);
   const copinhaMatches = metadataObject(copinha.matches);
   const prev = metadataObject(copinhaMatches[sourceKey]);
@@ -276,13 +284,16 @@ export function mergeMatchEditBroadcast(
   sourceKey: string,
   input: MatchEditInput,
   actorId: string,
+  before: MatchEditSnapshot,
 ): Prisma.JsonObject {
-  const edit: BroadcastEdit = {
-    broadcaster: input.broadcaster,
-    transmissionUrl: input.transmissionUrl ?? undefined,
-    recordingUrl: input.recordingUrl ?? undefined,
-    recordingState: input.recordingUrl ? 'available' : input.recordingUrl === null ? 'unavailable' : undefined,
-  };
+  const edit: BroadcastEdit = {};
+  if (input.broadcaster !== before.broadcaster) edit.broadcaster = input.broadcaster;
+  if (input.transmissionUrl !== before.transmissionUrl) edit.transmissionUrl = input.transmissionUrl ?? '';
+  if (input.recordingUrl !== before.recordingUrl) {
+    edit.recordingUrl = input.recordingUrl ?? '';
+    edit.recordingState = input.recordingUrl ? 'available' : 'unavailable';
+  }
+  if (!Object.keys(edit).length) return metadataObject(provenance);
   return mergeBroadcastOverride(provenance ?? {}, sourceKey, edit, actorId).provenance as Prisma.JsonObject;
 }
 

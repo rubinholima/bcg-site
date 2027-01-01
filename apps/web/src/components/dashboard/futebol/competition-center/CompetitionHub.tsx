@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { MatchEditDialog, type EditableMatch } from "./MatchEditDialog";
+import { kickoffLabels } from "@/lib/coverage-rotation";
 import { AssignedMatches, MonitoringActivation } from "../CompetitionMonitor";
 import Link from "next/link";
 import { Loader2, Star, Trophy } from "lucide-react";
@@ -48,6 +50,42 @@ function competitionPhase(row: CompetitionRow, today: string): "upcoming" | "act
   if (end && end < today) return "completed";
   if (start && start > today) return "upcoming";
   return "active";
+}
+
+type EditableEvent = { id: string; name: string; fixtures: EditableMatch[] };
+
+function SupervisorSchedule({ tenantId }: { tenantId: string }) {
+  const [events, setEvents] = useState<EditableEvent[]>([]);
+  const [selected, setSelected] = useState<EditableMatch | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setFailed(false);
+    void api.get<EditableEvent[]>('/captacao/competitions/editable-schedule?tenantId=' + encodeURIComponent(tenantId),
+      { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setEvents(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [tenantId, revision]);
+  if (failed) return <Button variant="outline" onClick={() => setRevision(r => r + 1)}>Recarregar agenda</Button>;
+  if (!events.length) return null;
+  return <PageSection title="Supervisão de partidas">
+    {events.map(event => (
+      <details key={event.id}>
+        <summary className="min-h-11 cursor-pointer">{event.name} · {event.fixtures.length} jogos</summary>
+        {event.fixtures.map(game => {
+          const kick = kickoffLabels(game);
+          return <div key={game.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+            <span>{kick.date?.split("-").reverse().join("/")} {kick.time} · {game.homeLabel} × {game.awayLabel}</span>
+            <Button variant="outline" className="min-h-11" onClick={() => setSelected(game)}>Editar partida</Button>
+          </div>;
+        })}
+      </details>
+    ))}
+    <MatchEditDialog match={selected} open={!!selected} onOpenChange={open => !open && setSelected(null)}
+      onSaved={() => setRevision(r => r + 1)} />
+  </PageSection>;
 }
 
 export function CompetitionHub() {
@@ -140,8 +178,13 @@ export function CompetitionHub() {
   }
 
   if (!canManage) return <Cup360PageShell>
+    {!authLoading && tenantId && <>
+      {tenants.length > 1 && <NativeSelect aria-label="Clube" value={tenantId} onChange={e => setTenantId(e.target.value)}>
+        {tenants.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+      </NativeSelect>}
+      <SupervisorSchedule key={tenantId} tenantId={tenantId} />
+    </>}
     <AssignedMatches />
-    {!authLoading && <p className="text-sm text-muted-foreground">A gestão da cobertura exige acesso à Captação. Seus jogos designados ficam disponíveis aqui.</p>}
   </Cup360PageShell>;
   return (
     <Cup360PageShell

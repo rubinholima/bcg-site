@@ -119,6 +119,11 @@ export class AnnouncementsService {
     const rows = await this.prisma.platformAnnouncement.findMany({
       where: {
         OR: [{ targetMode: 'all' }, { targetMode: 'user', targetUserId: userId }],
+        AND: [
+          { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+          { OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] },
+        ],
+        receipts: { none: { userId, dismissedAt: { not: null } } },
       },
       include: {
         receipts: { where: { userId } },
@@ -127,7 +132,6 @@ export class AnnouncementsService {
       take: 20,
     });
 
-    const active = rows.filter((r) => this.isActiveWindow(r, now));
     const result: Array<{
       id: string;
       title: string;
@@ -139,13 +143,8 @@ export class AnnouncementsService {
       deliveredAt: string;
       readAt: string | null;
     }> = [];
-    for (const row of active) {
-      let receipt = row.receipts[0];
-      if (!receipt) {
-        receipt = await this.prisma.platformAnnouncementReceipt.create({
-          data: { announcementId: row.id, userId },
-        });
-      }
+    for (const row of rows) {
+      const receipt = row.receipts[0] ?? await this.ensureReceipt(userId, row.id);
       if (receipt.dismissedAt) continue;
       result.push({
         id: row.id,
@@ -193,12 +192,10 @@ export class AnnouncementsService {
   }
 
   private async ensureReceipt(userId: string, announcementId: string) {
-    const existing = await this.prisma.platformAnnouncementReceipt.findUnique({
+    return this.prisma.platformAnnouncementReceipt.upsert({
       where: { announcementId_userId: { announcementId, userId } },
-    });
-    if (existing) return existing;
-    return this.prisma.platformAnnouncementReceipt.create({
-      data: { announcementId, userId },
+      create: { announcementId, userId },
+      update: { userId },
     });
   }
 }

@@ -17,6 +17,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 type EventInfo = { id: string; name: string; sourceKey: string; tenantId: string };
 type Assignment = {
+  notice?: { scheduleChange?: { before: string; after: string; announcementId?: string } } | null;
   replay?: boolean;
   substitution?: Substitution | null;
   evaluated: Array<{ id: string; name: string; status: string }>;
@@ -101,6 +102,15 @@ function ReplacementRequest({ item, refresh }: { item: Assignment; refresh: () =
   </details></div>;
 }
 
+function ScheduleUpdate({ item }: { item: Assignment }) {
+  const change = item.notice?.scheduleChange;
+  if (!change?.announcementId) return null;
+  return <p className="text-sm text-amber-600">
+    Agenda alterada · Antes {change.before} · Agora {change.after}{" "}
+    <Link className="underline" href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}`}>Abrir partida</Link>
+  </p>;
+}
+
 function MatchActions({ item, refresh }: { item: Assignment; refresh: () => void }) {
   const game = item.fixture;
   const view = classifyMatchTransmission({ ...game, myReplay: item.replay });
@@ -156,13 +166,17 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
     return pending.length ? (
       <section className="space-y-2 rounded-xl border border-border p-4">
         <h3 className="font-semibold">Jogos designados para avaliação</h3>
-        {pending.map(({ id, fixture, targetAthlete }) => (
-          <Link key={id} className="flex min-h-11 items-center text-sm text-primary underline"
+        {pending.map(item => {
+          const { id, fixture, targetAthlete } = item;
+          return <div key={id}>
+          <ScheduleUpdate item={item} />
+          <Link className="flex min-h-11 items-center text-sm text-primary underline"
             href={`/dashboard/futebol/captacao/competicoes/jogos/${fixture.id}?view=assistir&tab=avaliar`}>
             {kickoffLabels(fixture).date?.split("-").reverse().join("/")} {kickoffLabels(fixture).time} · {fixture.homeLabel} × {fixture.awayLabel}
             {targetAthlete && " · Observar " + targetAthlete.name}
           </Link>
-        ))}
+          </div>;
+        })}
       </section>
     ) : null;
   }
@@ -217,6 +231,7 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
           .sort((a,b) => Number(visible(b, "today")) - Number(visible(a, "today"))).map((item) => (
           <div key={item.id} className="mb-2 flex flex-col gap-2 rounded border border-border p-3 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 text-sm">
+              <ScheduleUpdate item={item} />
               <p className="font-medium">{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{visible(item, "today") ? "Hoje · " : ""}{kickoffLabels(item.fixture).date?.split("-").reverse().join("/") ?? "Sem data"} · {kickoffLabels(item.fixture).time ?? "Horário pendente"} (Brasília)</p>
               <p className="flex flex-wrap items-center gap-1 py-2 font-semibold">
                 <ClubCrest url={item.fixture.homeClub?.crestUrl} />{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} ×
