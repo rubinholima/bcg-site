@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { S3Service } from '../s3/s3.service';
 import { acceptsCoverage, nextCoverage, type LiveUpdate, type Coverage } from './match-coverage';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
@@ -24,7 +25,7 @@ import {
   starsFromScore,
   teamCoverage,
 } from '../federation/competition-monitor.logic';
-import { assignmentMode, makeAssignmentNotice } from './coverage-plan';
+import { assignmentMode, makeAssignmentNotice, liveSlots, substitution } from './coverage-plan';
 
 export type FpfReview = {
   reportUrl: string;
@@ -131,7 +132,8 @@ export class ExternalCompetitionService {
     this.guard(allowed, row.tenantId);
     const fixtures = row.fixtures.map((fixture) => ({
       ...fixture, ...resolveFixtureBroadcast(row.provenance, fixture.sourceKey),
-      assignments: fixture.assignments.map(a => ({ ...a, ...assignmentMode(a.history) })),
+      competition: { sourceKey: row.sourceKey },
+      assignments: fixture.assignments.map(a => ({ ...a, ...assignmentMode(a.history), substitution: substitution(a.history) })),
     })).sort((a, b) => (a.kickoffAt?.getTime() ?? Infinity) - (b.kickoffAt?.getTime() ?? Infinity));
     return {
       ...row,
@@ -272,44 +274,43 @@ export class ExternalCompetitionService {
   }
 
   async assign(fixtureId: string, body: { userId: string; deadlineAt?: string | null }, actorId: string, allowed: string[] | null) {
-    const fixture = await this.prisma.externalCompetitionFixture.findUnique({
-      where: { id: fixtureId },
-      include: { competition: true },
-    });
-    if (!fixture) throw new NotFoundException('Jogo não encontrado.');
-    this.guard(allowed, fixture.competition.tenantId);
-    if (fixture.competition.sourceKey === COPINHA_KEY && (!body.userId || !await this.prisma.userTenant.findFirst({
-      where: { userId: body.userId, tenantId: fixture.competition.tenantId, user: { blocked: false } },
-    }))) throw new BadRequestException('Avaliador indisponível para o clube.');
-    const existing = await this.prisma.externalMatchAssignment.findMany({
-      where: { userId: body.userId },
-      include: { fixture: true },
-    });
-    const conflict = scheduleConflict(
-      existing.filter(a => !assignmentMode(a.history).replay).map((row) => ({ userId: row.userId, fixtureId: row.fixtureId, kickoffMs: row.fixture.kickoffAt?.getTime() ?? null })),
-      { userId: body.userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null },
-    );
-    if (conflict) throw new BadRequestException('O avaliador já tem outro jogo nesse horário.');
-    const current = existing.find((row) => row.fixtureId === fixtureId);
-    if (current && (current.deadlineAt?.getTime() ?? null) === (body.deadlineAt ? Date.parse(body.deadlineAt) : null)) return current;
-    const history = Array.isArray(current?.history) ? current.history : [];
-    const notice = makeAssignmentNotice(fixture, body.userId, body.deadlineAt ?? null, current);
-    return this.prisma.externalMatchAssignment.upsert({
-      where: { fixtureId_userId: { fixtureId, userId: body.userId } },
-      create: {
-        fixtureId,
-        userId: body.userId,
-        deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
-        status: 'pending',
-        history: [{ at: new Date().toISOString(), actorId, action: 'assigned' }],
-        notice,
-      },
-      update: {
-        deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
-        history: [...history, { at: new Date().toISOString(), actorId, action: 'reassigned' }],
-        notice,
-      },
-    });
+    return this.prisma.$transaction(async tx => {
+      const fixture = await tx.externalCompetitionFixture.findUnique({
+        where: { id: fixtureId },
+        include: { competition: true },
+      });
+      if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+      this.guard(allowed, fixture.competition.tenantId);
+      if (fixture.competition.sourceKey === COPINHA_KEY && (!body.userId || !await tx.userTenant.findFirst({
+        where: { userId: body.userId, tenantId: fixture.competition.tenantId, user: { blocked: false } },
+      }))) throw new BadRequestException('Avaliador indisponível para o clube.');
+      const current = await tx.externalMatchAssignment.findUnique({
+        where: { fixtureId_userId: { fixtureId, userId: body.userId } },
+      });
+      if (!current && scheduleConflict(await liveSlots(tx, [body.userId], { includeLegacyCompleted: true }), {
+        userId: body.userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null,
+        copinha: fixture.competition.sourceKey === COPINHA_KEY,
+      })) throw new BadRequestException('Há conflito na agenda. Planeje uma reprise ou troque o avaliador.');
+      if (current && (current.deadlineAt?.getTime() ?? null) === (body.deadlineAt ? Date.parse(body.deadlineAt) : null)) return current;
+      const history = Array.isArray(current?.history) ? current.history : [];
+      const notice = makeAssignmentNotice(fixture, body.userId, body.deadlineAt ?? null, current ?? undefined);
+      return tx.externalMatchAssignment.upsert({
+        where: { fixtureId_userId: { fixtureId, userId: body.userId } },
+        create: {
+          fixtureId,
+          userId: body.userId,
+          deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
+          status: 'pending',
+          history: [{ at: new Date().toISOString(), actorId, action: 'assigned' }],
+          notice,
+        },
+        update: {
+          deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
+          history: [...history, { at: new Date().toISOString(), actorId, action: 'reassigned' }],
+          notice,
+        },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(metadataConflict);
   }
 
   async myAssignments(userId: string, allowed: string[] | null, filter = 'all') {
@@ -356,7 +357,8 @@ export class ExternalCompetitionService {
           .map(h => ({ id: h.athleteId, name: h.athlete.name }));
         const evaluated = fixture.evaluations.filter(mark => mark.score != null)
           .map(mark => ({ id: mark.athleteId, name: fixture.roster.find(p => p.athleteId === mark.athleteId)?.athlete.name ?? 'Atleta', status: mark.status }));
-        return { ...row, replay: mode.replay, highlighted, evaluated, fixture: { ...fixture, competition: summary,
+        const { history, ...assignment } = row;
+        return { ...assignment, substitution: substitution(history), replay: mode.replay, highlighted, evaluated, fixture: { ...fixture, competition: summary,
           ...broadcast, round: broadcast.round ?? mode.round },
           evaluatedCount: coverage.evaluated, remainingCount: coverage.untouched };
       });
@@ -562,6 +564,7 @@ export class ExternalCompetitionService {
       reportUrl, officialReportAvailable: !!reportUrl,
       reportIndex: fixture.competition.sourceKey === COPINHA_KEY ? FPF_REPORTS : null,
       ...broadcast,
+      myReplay: assignmentMode(fixture.assignments.find(a => a.userId === actorId)?.history ?? null).replay,
       myStatus: fixture.assignments.find((row) => row.userId === actorId)?.status ?? null,
       liveExternalFeed: false,
       canCoordinate: coordinator,
@@ -603,6 +606,7 @@ export class ExternalCompetitionService {
       throw new ConflictException('A transmissão mudou. Atualize a partida antes de editar o link.');
     }
     if ((body.broadcaster !== undefined && (typeof body.broadcaster !== 'string' || body.broadcaster.length > 200)) ||
+        (body.recordingUrl !== undefined && (competition.sourceKey !== COPINHA_KEY || typeof body.recordingUrl !== 'string')) ||
         (body.transmissionUrl !== undefined && typeof body.transmissionUrl !== 'string')) {
       throw new BadRequestException('Confira a emissora e o link da transmissão.');
     }
@@ -820,6 +824,36 @@ export class ExternalCompetitionService {
     }).catch(metadataConflict);
   }
 
+  async changeSubstitution(id: string, body: { action: 'request' | 'approve' | 'reject'; reason?: string; requestId?: string },
+    actorId: string, allowed: string[] | null, coordinator: boolean) {
+    const row = await this.prisma.externalMatchAssignment.findUnique({
+      where: { id }, include: { fixture: { select: { competition: { select: { tenantId: true, sourceKey: true } } } } },
+    });
+    if (!row || row.fixture.competition.sourceKey !== COPINHA_KEY) throw new NotFoundException('Designação não encontrada.');
+    this.guard(allowed, row.fixture.competition.tenantId);
+    const requesting = body?.action === 'request';
+    if (requesting ? actorId !== row.userId : !coordinator) throw new ForbiddenException('Ação indisponível.');
+    if (row.status === 'completed') throw new ConflictException('Avaliação já concluída.');
+    const prior = substitution(row.history);
+    const reason = requesting ? (typeof body.reason === 'string' ? body.reason.trim() : '') : prior?.reason;
+    if (requesting) {
+      if (prior && prior.state !== 'rejected') throw new ConflictException('Já existe uma solicitação aberta.');
+      if (!reason || reason.length > 500) throw new BadRequestException('Informe o motivo em até 500 caracteres.');
+    } else if (!['approve', 'reject'].includes(body?.action) || !prior || prior.state !== 'requested' || prior.requestId !== body.requestId) {
+      throw new ConflictException('Solicitação alterada. Atualize a cobertura.');
+    }
+    const event = {
+      action: 'substitution', actorId, userId: row.userId, at: new Date().toISOString(),
+      state: requesting ? 'requested' : body.action === 'approve' ? 'approved' : 'rejected',
+      requestId: requesting ? randomUUID() : prior!.requestId, reason,
+    };
+    await this.prisma.externalMatchAssignment.update({
+      where: { id, userId: row.userId, status: row.status, history: { equals: row.history ?? Prisma.AnyNull } },
+      data: { history: [...(Array.isArray(row.history) ? row.history : []), event] },
+    }).catch(metadataConflict);
+    return { state: event.state };
+  }
+
   async setAssignmentStatus(fixtureId: string, action: 'start' | 'complete' | 'reopen', actorId: string, allowed: string[] | null, coordinator: boolean, targetUserId?: string) {
     if (action === 'reopen' && !coordinator) throw new ForbiddenException('Só a coordenação reabre a avaliação.');
     const assignment = await this.prisma.externalMatchAssignment.findFirst({
@@ -831,12 +865,13 @@ export class ExternalCompetitionService {
     const status = nextAssignmentStatus(assignment.status, action);
     const history = Array.isArray(assignment.history) ? assignment.history : [];
     return this.prisma.externalMatchAssignment.update({
-      where: { id: assignment.id, userId: assignment.userId, status: assignment.status },
+      where: { id: assignment.id, userId: assignment.userId, status: assignment.status, history: { equals: assignment.history ?? Prisma.AnyNull } },
       data: {
         status,
         history: [...history, { at: new Date().toISOString(), actorId, action }],
       },
-    });
+      select: { id: true, status: true, userId: true, fixtureId: true },
+    }).catch(metadataConflict);
   }
 
   async evaluationSummary(competitionId: string, allowed: string[] | null) {

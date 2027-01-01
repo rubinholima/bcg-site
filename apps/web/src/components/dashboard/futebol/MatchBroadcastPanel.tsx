@@ -31,8 +31,8 @@ export function MatchBroadcastPanel({
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [edit, setEdit] = useState<{ url: string; broadcaster: string; version: string } | null>(null);
-  const fields = edit ?? { url: game.transmissionUrl ?? "", broadcaster: game.broadcaster ?? "", version: game.broadcastVersion };
+  const [edit, setEdit] = useState<{ url: string; recording: string; unavailable: boolean; broadcaster: string; version: string } | null>(null);
+  const fields = edit ?? { unavailable: !!game.recordingUnavailable, recording: game.recordingUrl ?? "", url: game.transmissionUrl ?? "", broadcaster: game.broadcaster ?? "", version: game.broadcastVersion };
   const stale = fields.version !== game.broadcastVersion;
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ open: false, title: "", message: "" });
@@ -143,10 +143,23 @@ export function MatchBroadcastPanel({
 
       {game.canCoordinate ? (
         <details className="rounded-lg border border-border p-3 text-sm">
-          <summary className="min-h-11 cursor-pointer font-medium">Link individual da transmissão</summary>
+          <summary className="min-h-11 cursor-pointer font-medium">Links autorizados da partida</summary>
           <div className="mt-2 space-y-2">
             <Input value={fields.broadcaster} disabled={saving} onChange={(e) => setEdit({ ...fields, broadcaster: e.target.value })} placeholder="Emissora (texto)" className="h-11 text-foreground" />
-            <Input type="url" value={fields.url} disabled={saving} onChange={(e) => setEdit({ ...fields, url: e.target.value })} placeholder="https://www.youtube.com/watch?v=…" className="h-11 text-foreground" />
+            <label>Transmissão ao vivo<Input type="url" value={fields.url} disabled={saving} onChange={(e) => setEdit({ ...fields, url: e.target.value })} placeholder="https://www.youtube.com/watch?v=…" className="h-11 text-foreground" />
+            </label>
+            {game.competition?.sourceKey === "fpf:copinha-sil:2027" && (
+              <div>
+                <label className="block">Gravação autorizada
+                  <Input type="url" value={fields.recording} disabled={saving} className="h-11 text-foreground"
+                    placeholder="Link individual verificado" onChange={e => setEdit({ ...fields, recording: e.target.value, unavailable: false })} />
+                </label>
+                <Button type="button" variant="ghost" disabled={saving || fields.unavailable}
+                  onClick={() => setEdit({ ...fields, recording: "", unavailable: true })}>
+                  {fields.unavailable ? "Gravação indisponível" : "Marcar gravação indisponível"}
+                </Button>
+              </div>
+            )}
             {stale && <p role="alert">A transmissão mudou. <Button type="button" variant="outline" onClick={() => setEdit(null)}>Usar dados atualizados</Button></p>}
             <Button
               type="button"
@@ -158,11 +171,13 @@ export function MatchBroadcastPanel({
                   .post(`/captacao/competitions/fixtures/${game.id}/transmission`, {
                     broadcastVersion: fields.version,
                     broadcaster: fields.broadcaster.trim() || undefined,
+                    recordingUrl: fields.unavailable && !game.recordingUnavailable ? ""
+                      : fields.recording.trim() === (game.recordingUrl ?? "") ? undefined : fields.recording.trim(),
                     transmissionUrl: fields.url.trim() === (game.transmissionUrl ?? "") ? undefined : fields.url.trim(),
                   })
                   .then(() => {
                     setEdit(null);
-                    setFeedback({ open: true, title: "Transmissão", message: "Link registrado para este jogo." });
+                    setFeedback({ open: true, title: "Transmissão", message: "Dados de reprodução atualizados." });
                     onTransmissionSaved?.();
                   })
                   .catch((reason: Error) => {
@@ -172,7 +187,7 @@ export function MatchBroadcastPanel({
                   .finally(() => setSaving(false));
               }}
             >
-              Salvar link verificado
+              Salvar alterações
             </Button>
           </div>
         </details>

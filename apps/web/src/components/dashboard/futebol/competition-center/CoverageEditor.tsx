@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import {
   fixtureLabel,
   conflicts,
+  windowLabels,
   COPINHA_PRESET,
   groupCodes,
   planRotation,
@@ -22,7 +23,13 @@ import type { CoverageData, Edit } from "./CoveragePanel";
 type Preview = {
   version: string;
   changed: number;
-  rows: { fixtureId: string; duplicate: boolean; conflict: boolean; existing: string[] }[];
+  rows: {
+    fixtureId: string;
+    duplicate: boolean;
+    conflict: boolean;
+    issues: (keyof typeof windowLabels)[];
+    existing: string[];
+  }[];
 };
 
 function Account({
@@ -93,9 +100,16 @@ export function CoverageEditor({
   );
   const [step, setStep] = useState(official ? COPINHA_PRESET.step : 1);
   const [appliedStep, setAppliedStep] = useState(step);
-  const [team, setTeam] = useState(() => rotate(official ? COPINHA_PRESET.labels : ["Avaliador 1"], count, rounds, step));
+  const [team, setTeam] = useState(() =>
+    rotate(official ? COPINHA_PRESET.labels : ["Avaliador 1"], count, rounds, step),
+  );
   const [userId, setUserId] = useState(edit.replaceId ?? "");
   const original = edit.matches[0]?.assignments.find((a) => a.userId === edit.replaceId);
+  const modeOnly =
+    official &&
+    original &&
+    original.substitution?.state !== "approved" &&
+    (original.status !== "pending" || !!original.targetAthleteId);
   const [exceptions, setExceptions] = useState<Record<string, Exception>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,7 +142,8 @@ export function CoverageEditor({
         ),
         issues: [],
       };
-  const existing = (r: PlanRow) => r.match.assignments.find((a) => a.userId === r.userId && a.userId !== edit.replaceId);
+  const existing = (r: PlanRow) =>
+    r.match.assignments.find((a) => a.userId === r.userId && a.userId !== edit.replaceId);
   const live = rows
     .filter((r) => !r.problem && existing(r)?.status !== "completed")
     .map((r) => ({
@@ -136,7 +151,7 @@ export function CoverageEditor({
       replay: existing(r)?.replay ?? r.replay,
       userId: r.userId || (rotation ? "vaga/" + r.label : "manual"),
     }));
-  const { pairs, byMatch, suggested } = conflicts(live);
+  const { pairs, byMatch, suggested } = conflicts(live, official);
   const replays = rows.filter((r) => suggested.has(r.match.id) && !existing(r));
   const invalid =
     appliedStep !== step ||
@@ -235,7 +250,10 @@ export function CoverageEditor({
               <Button
                 variant="outline"
                 onClick={() => {
-                  setTeam([...team, { userId: "", label: "Avaliador " + (team.length + 1), cells: Array(rounds).fill("") }]);
+                  setTeam([
+                    ...team,
+                    { userId: "", label: "Avaliador " + (team.length + 1), cells: Array(rounds).fill("") },
+                  ]);
                   resetPreview();
                 }}
               >
@@ -266,7 +284,9 @@ export function CoverageEditor({
               </p>
             )}
             {!official && (
-              <p>{competition.groups.map((g) => codes.get(g.id) + " = " + g.name).join(" · ") || "1 = jogos sem grupo"}</p>
+              <p>
+                {competition.groups.map((g) => codes.get(g.id) + " = " + g.name).join(" · ") || "1 = jogos sem grupo"}
+              </p>
             )}
             <Table>
               <TableHeader>
@@ -310,7 +330,9 @@ export function CoverageEditor({
                             className="min-w-24"
                             aria-label={person.label + " grupos da rodada " + (i + 1)}
                             value={cell}
-                            onChange={(e) => patch({ cells: person.cells.map((c, j) => (i === j ? e.target.value : c)) })}
+                            onChange={(e) =>
+                              patch({ cells: person.cells.map((c, j) => (i === j ? e.target.value : c)) })
+                            }
                           />
                         </TableCell>
                       ))}
@@ -341,22 +363,33 @@ export function CoverageEditor({
           </>
         ) : (
           <div className="max-w-md">
-            {edit.replaceId && <p>Atual · {account(edit.replaceId)}. Troque a conta ou altere a opção de reprise.</p>}
-            <Account
-              coaches={
-                edit.replaceId
-                  ? coaches.filter(
-                      (c) => c.id === edit.replaceId || !edit.matches[0].assignments.some((a) => a.userId === c.id),
-                    )
-                  : coaches
-              }
-              value={userId}
-              label="avaliador"
-              change={(value) => {
-                setUserId(value);
-                resetPreview();
-              }}
-            />
+            {modeOnly ? (
+              <p>
+                {account(edit.replaceId!)} · Para trocar o responsável, aprove a solicitação de substituição. O modo de
+                cobertura pode ser alterado.
+              </p>
+            ) : (
+              <>
+                {edit.replaceId && (
+                  <p>Atual · {account(edit.replaceId)}. Troque a conta ou altere a opção de reprise.</p>
+                )}
+                <Account
+                  coaches={
+                    edit.replaceId
+                      ? coaches.filter(
+                          (c) => c.id === edit.replaceId || !edit.matches[0].assignments.some((a) => a.userId === c.id),
+                        )
+                      : coaches
+                  }
+                  value={userId}
+                  label="avaliador"
+                  change={(value) => {
+                    setUserId(value);
+                    resetPreview();
+                  }}
+                />
+              </>
+            )}
           </div>
         )}
         <h3 className="font-semibold">
@@ -376,20 +409,35 @@ export function CoverageEditor({
           </p>
         )}
         <p>
-          {pairs.length} pares com intervalo menor que 3 h · {rows.filter((r) => r.replay).length} reprises selecionadas ·{" "}
+          {official ? (
+            <>
+              {pairs.filter((p) => p[2] === "direct").length} conflitos diretos ·{" "}
+              {pairs.filter((p) => p[2] === "overlap").length} sobreposições prováveis ·{" "}
+              {pairs.filter((p) => p[2] === "attention").length} avisos (105 a 134 min) ·{" "}
+              {live.filter((r) => !r.replay && r.match.kickoffAt).length - suggested.size} jogos possíveis ao vivo
+            </>
+          ) : (
+            <>{pairs.length} pares com intervalo menor que 3 h</>
+          )}{" "}
+          · {rows.filter((r) => r.replay).length} reprises selecionadas ·{" "}
           {Object.keys(exceptions).filter((id) => exceptions[id].userId).length} trocas individuais
         </p>
-        {pairs
-          .filter(([a, b]) => a.match.kickoffAt === b.match.kickoffAt)
-          .map(([a, b]) => (
-            <p key={a.match.id + b.match.id} className="text-orange-600">
-              Mesmo horário · {a.label} · {fixtureLabel(a.match)} e {fixtureLabel(b.match)}
-            </p>
-          ))}
+        {official && pairs.length > 0 && (
+          <details>
+            <summary className="min-h-11 cursor-pointer">Conferir pares de jogos ({pairs.length})</summary>
+            {pairs.map(([a, b, kind]) => (
+              <p key={a.match.id + b.match.id} className="text-orange-600">
+                {windowLabels[kind]} ·{" "}
+                {a.userId.startsWith("vaga/") || a.userId === "manual" ? a.label : account(a.userId)} ·{" "}
+                {fixtureLabel(a.match)} e {fixtureLabel(b.match)}
+              </p>
+            ))}
+          </details>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <label>
-            <input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> Só pendências e
-            conflitos
+            <input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} /> Só
+            pendências e conflitos
           </label>
           {!!replays.length && (
             <Button
@@ -402,7 +450,7 @@ export function CoverageEditor({
                 setOnlyIssues(false);
               }}
             >
-              Marcar {replays.length} jogos posteriores para reprise
+              Marcar {replays.length} reprises sugeridas na prévia
             </Button>
           )}
         </div>
@@ -421,8 +469,9 @@ export function CoverageEditor({
               const m = r.match;
               const check = checks.get(m.id);
               const clash = byMatch.get((r.userId || (rotation ? "vaga/" + r.label : "manual")) + "/" + m.id);
+              const issues = check && !check.duplicate ? check.issues : [...(clash ?? [])];
               const duplicate = check?.duplicate ?? !!existing(r);
-              if (onlyIssues && !clash && !check?.conflict && !r.problem && r.userId && !duplicate && !m.assignments.length)
+              if (onlyIssues && !issues.length && !r.problem && r.userId && !duplicate && !m.assignments.length)
                 return null;
               const current = check?.existing ?? m.assignments.map((a) => a.userId);
               return (
@@ -467,9 +516,11 @@ export function CoverageEditor({
                     )}
                     {r.problem && <p className="text-red-500">{r.problem}</p>}
                     {!m.kickoffAt && <p>Horário a confirmar</p>}
-                    {(clash || check?.conflict) && (
-                      <p className="text-orange-600">Conflito {clash?.join(", ") ?? "com a agenda"} · reprise ou troca</p>
-                    )}
+                    {issues.map((kind) => (
+                      <p key={kind} className={kind === "attention" ? "text-amber-600" : "text-red-500"}>
+                        {windowLabels[kind]} · {kind === "attention" ? "não bloqueia" : "reprise ou troca"}
+                      </p>
+                    ))}
                     {duplicate && existing(r)?.replay && <p>Reprise já programada</p>}
                     {!duplicate && (
                       <label>
@@ -509,7 +560,8 @@ export function CoverageEditor({
         )}
         {preview && (
           <p role="status">
-            {preview.changed} alterações · {preview.rows.filter((r) => r.conflict).length} jogos com conflito na agenda ·{" "}
+            {preview.changed} alterações · {preview.rows.filter((r) => r.conflict).length} jogos com conflito na agenda
+            · {official && <>{preview.rows.filter((r) => r.issues.includes("attention")).length} jogos com aviso · </>}
             {rows.length - preview.changed} duplicadas preservadas
           </p>
         )}

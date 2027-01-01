@@ -1,6 +1,7 @@
 "use client";
 
-import { broadcastLabel } from "@/lib/match-transmission";
+import { kickoffLabels } from "@/lib/coverage-rotation";
+import { broadcastLabel, classifyMatchTransmission } from "@/lib/match-transmission";
 
 import { ClubCrest } from "./ClubCrest";
 import Link from "next/link";
@@ -35,6 +36,8 @@ export function CompetitionMatchCard({
   onToggleSelect,
   canAssign,
 }: Props) {
+  const kickoff = kickoffLabels(match);
+  const playback = classifyMatchTransmission(match);
   const manual = match.homeScore == null ? match.manualLive : null;
   const score =
     match.homeScore != null && match.awayScore != null
@@ -71,14 +74,14 @@ export function CompetitionMatchCard({
             <ClubCrest url={match.awayClub?.crestUrl} /> {match.awayLabel ?? "A definir"}
           </p>
           <p className="text-sm text-muted-foreground">
-            {match.dateLabel ?? "Data a definir"} {match.timeLabel ?? ""}
+            {kickoff.date?.split("-").reverse().join("/") ?? "Data a definir"} {kickoff.time ?? ""}
             {score ? ` · ${score}` : ""}
             {" · "}
             {manual ? "Manual · " + (LIVE[manual.stage] ?? "Atualizado") : STATUS_LABEL[match.status] ?? match.status}
           </p>
           <p className="text-xs text-muted-foreground">
             {[match.venue, match.city].filter(Boolean).join(" · ") || "Local não publicado"}
-            · {broadcastLabel(match)}
+            · {playback.recording ? playback.label : broadcastLabel(match)}
           </p>
           <p className="text-xs text-foreground/80">
             {coverageLabel}
@@ -87,9 +90,9 @@ export function CompetitionMatchCard({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" size="sm" className="min-h-9" asChild>
+        {playback.externalUrl && <Button type="button" size="sm" className="min-h-9" asChild>
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
-        </Button>
+        </Button>}
         <Button type="button" size="sm" variant="outline" className="min-h-9" asChild>
           <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${match.id}`}>Abrir partida</Link>
         </Button>

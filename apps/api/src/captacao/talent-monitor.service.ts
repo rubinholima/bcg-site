@@ -1,3 +1,7 @@
+import { liveSlots } from './coverage-plan';
+import { scheduleConflict } from '../federation/competition-monitor.logic';
+import { COPINHA_KEY } from '../federation/fpf/copinha-2027';
+import { metadataConflict } from './competition-metadata';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { deliverScoutingNotice } from '../federation/competition-intelligence.logic';
@@ -237,35 +241,40 @@ export class TalentMonitorService {
 
   async requestSecondEvaluation(id: string, body: { userId: string; fixtureId: string; objectives: string; deadlineAt?: string | null }, actorId: string, allowed: string[] | null, coordinator: boolean) {
     const row = await this.load(id, allowed, coordinator);
-    const fixture = await this.prisma.externalCompetitionFixture.findUnique({ where: { id: body.fixtureId }, include: { competition: true } });
-    if (!fixture || fixture.competition.tenantId !== row.tenantId || fixture.status === 'pending_teams') {
-      throw new BadRequestException('Selecione um jogo oficial disponível.');
-    }
-    const current = await this.prisma.externalMatchAssignment.findUnique({ where: { fixtureId_userId: { fixtureId: body.fixtureId, userId: body.userId } } });
-    const history = appendHistory(current?.history, { at: new Date().toISOString(), actorId, action: 'targeted', athleteId: row.athleteId }) as Prisma.InputJsonValue;
-    const saved = current
-      ? await this.prisma.externalMatchAssignment.update({
-        where: { id: current.id },
-        data: { targetAthleteId: row.athleteId, objectives: body.objectives, deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : current.deadlineAt, history },
-      })
-      : await this.prisma.externalMatchAssignment.create({
-        data: {
-          fixtureId: body.fixtureId,
-          userId: body.userId,
-          targetAthleteId: row.athleteId,
-          objectives: body.objectives,
-          deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
-          status: 'pending',
-          history,
-          notice: { ...deliverScoutingNotice({ recipientUserId: body.userId, kind: 'second-evaluation', subjectId: body.fixtureId, alreadySent: [], inApp: true, email: false, transport: 'mock' }),
-            href: '/dashboard/futebol/captacao/competicoes/jogos/' + body.fixtureId },
-        },
+    return this.prisma.$transaction(async tx => {
+      const fixture = await tx.externalCompetitionFixture.findUnique({ where: { id: body.fixtureId }, include: { competition: true } });
+      if (!fixture || fixture.competition.tenantId !== row.tenantId || fixture.status === 'pending_teams') {
+        throw new BadRequestException('Selecione um jogo oficial disponível.');
+      }
+      const current = await tx.externalMatchAssignment.findUnique({ where: { fixtureId_userId: { fixtureId: body.fixtureId, userId: body.userId } } });
+      if (!current && fixture.competition.sourceKey === COPINHA_KEY && scheduleConflict(await liveSlots(tx, [body.userId]), {
+        userId: body.userId, fixtureId: fixture.id, kickoffMs: fixture.kickoffAt?.getTime() ?? null, copinha: true,
+      })) throw new BadRequestException('Há conflito na agenda. Planeje a reprise na cobertura antes de solicitar a avaliação.');
+      const history = appendHistory(current?.history, { at: new Date().toISOString(), actorId, action: 'targeted', athleteId: row.athleteId }) as Prisma.InputJsonValue;
+      const saved = current
+        ? await tx.externalMatchAssignment.update({
+          where: { id: current.id },
+          data: { targetAthleteId: row.athleteId, objectives: body.objectives, deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : current.deadlineAt, history },
+        })
+        : await tx.externalMatchAssignment.create({
+          data: {
+            fixtureId: body.fixtureId,
+            userId: body.userId,
+            targetAthleteId: row.athleteId,
+            objectives: body.objectives,
+            deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
+            status: 'pending',
+            history,
+            notice: { ...deliverScoutingNotice({ recipientUserId: body.userId, kind: 'second-evaluation', subjectId: body.fixtureId, alreadySent: [], inApp: true, email: false, transport: 'mock' }),
+              href: '/dashboard/futebol/captacao/competicoes/jogos/' + body.fixtureId },
+          },
+        });
+      await tx.talentMonitor.update({
+        where: { id: row.id },
+        data: { evaluatorUserId: body.userId, history: appendHistory(row.history, { at: new Date().toISOString(), actorId, action: 'second_evaluation', fixtureId: body.fixtureId }) as Prisma.InputJsonValue },
       });
-    await this.prisma.talentMonitor.update({
-      where: { id: row.id },
-      data: { evaluatorUserId: body.userId, history: appendHistory(row.history, { at: new Date().toISOString(), actorId, action: 'second_evaluation', fixtureId: body.fixtureId }) as Prisma.InputJsonValue },
-    });
-    return saved;
+      return saved;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(metadataConflict);
   }
 
   async upcoming(id: string, allowed: string[] | null, coordinator: boolean) {

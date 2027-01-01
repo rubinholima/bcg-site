@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 
+export type Substitution = { state: "requested" | "approved" | "rejected"; reason: string; requestId: string };
+
 export type CalendarMatch = import("@/lib/match-transmission").BroadcastInfo & {
   homeClub?: { name?: string; crestUrl?: string | null } | null;
   awayClub?: { name?: string; crestUrl?: string | null } | null;
@@ -20,7 +22,7 @@ export type CalendarMatch = import("@/lib/match-transmission").BroadcastInfo & {
   homeLabel?: string | null; awayLabel?: string | null;
   homeScore?: number | null; awayScore?: number | null;
   correction?: string | null;
-  assignments: Array<{ userId: string; status: string; deadlineAt?: string | null; replay?: boolean; round?: number; targetAthleteId?: string | null; user?: { name: string | null } }>;
+  assignments: Array<{ id: string; substitution?: Substitution | null; userId: string; status: string; deadlineAt?: string | null; replay?: boolean; round?: number; targetAthleteId?: string | null; user?: { name: string | null } }>;
 };
 type Correction = {
   number: number; date: string; time: string; venue: string; city: string; broadcaster: string;

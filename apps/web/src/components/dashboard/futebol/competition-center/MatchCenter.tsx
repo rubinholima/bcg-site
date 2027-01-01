@@ -10,6 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import type { Workspace, Player } from "../MatchEvaluationBoard";
 import { ClubCrest } from "./ClubCrest";
+import { kickoffLabels } from "@/lib/coverage-rotation";
 import { LIVE } from "./CompetitionMatchCard";
 
 export const tabs = ["Resumo", "Escalações", "Avaliar", "Eventos", "Súmula"] as const;
@@ -23,6 +24,7 @@ export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssist
   game: Workspace; tab: Tab; select: (tab: Tab) => void; refresh: () => void;
   assistirHref?: string; inAssistir?: boolean;
 }) {
+  const kickoff = kickoffLabels(game);
   const manual = game.homeScore == null ? game.manualLive : null;
   const home = game.homeScore ?? manual?.home;
   const away = game.awayScore ?? manual?.away;
@@ -51,13 +53,11 @@ export function MatchHeader({ game, tab, select, refresh, assistirHref, inAssist
           </div>
         </div>
         <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-          <span className="truncate">{game.dateLabel ?? "Data pendente"} {game.timeLabel} · {game.venue ?? "Local pendente"} {game.city}</span>
+          <span className="truncate">{kickoff.date?.split("-").reverse().join("/") ?? "Data pendente"} {kickoff.time} (Brasília) · {game.venue ?? "Local pendente"} {game.city}</span>
           {assistirHref ? (
             <Link className="flex min-h-11 items-center gap-1 text-primary underline" href={assistirHref}>
               <Radio size={16} /> {inAssistir ? "Assistindo" : "Assistir e avaliar"}
             </Link>
-          ) : game.transmissionUrl ? (
-            <a className="flex min-h-11 items-center gap-1 text-primary" href={game.transmissionUrl} target="_blank" rel="noreferrer"><Radio size={16} /> Canal oficial</a>
           ) : null}
         </div>
       </div>

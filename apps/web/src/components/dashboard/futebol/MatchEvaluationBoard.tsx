@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { MatchHeader, Pitch, LivePanel, type Live, type Tab } from "./competition-center/MatchCenter";
-import { broadcastLabel, type BroadcastInfo } from "@/lib/match-transmission";
+import { broadcastLabel, classifyMatchTransmission, type BroadcastInfo } from "@/lib/match-transmission";
 import { MatchBroadcastPanel } from "./MatchBroadcastPanel";
 import { FpfReportReview } from "./FpfReportReview";
 import { api } from "@/lib/api";
@@ -73,7 +73,7 @@ export type Workspace = BroadcastInfo & {
   transmissionUrl: string | null;
   correction?: string | null;
   kickoffAt?: string | null;
-  competition: { name: string; tenantId: string; federation: string; origin: string };
+  competition: { sourceKey: string; name: string; tenantId: string; federation: string; origin: string };
   group: { name: string; city: string | null } | null;
   homeClub: { id: string; name: string; crestUrl: string | null } | null;
   awayClub: { id: string; name: string; crestUrl: string | null } | null;
@@ -528,21 +528,23 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   );
 
   const matchHref = `/dashboard/futebol/captacao/competicoes/jogos/${fixtureId}`;
-  const assistirHref = `${matchHref}?view=assistir&tab=avaliar`;
+  const game = searchParams.get("replay") === "1" ? { ...data, myReplay: true } : data;
+  const playback = classifyMatchTransmission(game);
+  const assistirHref = `${matchHref}?view=assistir&tab=avaliar${game.myReplay ? "&replay=1" : ""}`;
 
   return (
     <Cup360PageShell actions={
       assistir ? (
         <Button type="button" variant="outline" className="min-h-11" asChild><Link href={matchHref}>Modo partida</Link></Button>
-      ) : (
-        <Button type="button" className="min-h-11" asChild><Link href={assistirHref}>Assistir e avaliar</Link></Button>
-      )
+      ) : playback.externalUrl || data.canCoordinate ? (
+        <Button type="button" className="min-h-11" asChild><Link href={assistirHref}>{playback.externalUrl ? "Assistir e avaliar" : "Gerenciar links"}</Link></Button>
+      ) : <span className="text-sm">{playback.label}</span>
     }>
-      <MatchHeader game={data} tab={tab} select={setTab} refresh={refresh} assistirHref={assistirHref} inAssistir={assistir} />
+      <MatchHeader game={game} tab={tab} select={setTab} refresh={refresh} assistirHref={playback.externalUrl ? assistirHref : undefined} inAssistir={assistir} />
       <div className={assistir ? (videoExpanded ? "space-y-4" : "space-y-4 lg:grid lg:grid-cols-[minmax(260px,2fr)_minmax(0,3fr)] lg:items-start lg:gap-4") : ""}>
         {assistir ? (
           <MatchBroadcastPanel
-            game={data}
+            game={game}
             expanded={videoExpanded}
             onToggleExpand={() => setVideoExpanded((v) => !v)}
             onTransmissionSaved={refresh}
@@ -581,7 +583,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         <Button variant="outline" onClick={() => setRecovery(null)}>Descartar rascunhos locais</Button>
       </div>}
       {tab === "Resumo" && <PageSection title="Cobertura da partida">
-        <p className="text-sm">{data.round && "Rodada " + data.round + " · "}{data.venue} {data.city} · {broadcastLabel(data)}</p>
+        <p className="text-sm">{data.round && "Rodada " + data.round + " · "}{data.venue} {data.city} · {playback.recording ? playback.label : broadcastLabel(data)}</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {(["home", "away"] as const).map(key => (
             <button key={key} className="space-y-2 rounded-xl border border-border bg-muted/20 p-4 text-left hover:bg-muted" onClick={() => { changeSide(key); setTab("Avaliar"); }}>

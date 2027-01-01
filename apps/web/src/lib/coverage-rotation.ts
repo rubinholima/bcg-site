@@ -1,10 +1,26 @@
+import { blocksLive, coverageWindow, type CoverageWindow } from "../../../api/src/federation/coverage-window";
 import type { CalendarMatch } from "@/components/dashboard/futebol/CompetitionCalendar";
 
+const brazilDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
+const brazilTime = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export function kickoffLabels(m: Pick<CalendarMatch, "kickoffAt" | "dateLabel" | "timeLabel">) {
+  const ms = Date.parse(m.kickoffAt ?? "");
+  return Number.isFinite(ms)
+    ? { date: brazilDate.format(ms), time: brazilTime.format(ms) }
+    : { date: m.dateLabel, time: m.timeLabel };
+}
+
 export function fixtureLabel(m: CalendarMatch) {
+  const { date, time } = kickoffLabels(m);
   return [
     m.matchNumber && "#" + m.matchNumber,
-    m.dateLabel?.split("-").reverse().join("/") ?? "Sem data",
-    m.timeLabel || "Sem horário",
+    date?.split("-").reverse().join("/") ?? "Sem data",
+    time || "Sem horário",
     (m.homeLabel || m.homeClub?.name || "Mandante") + " × " + (m.awayLabel || m.awayClub?.name || "Visitante"),
   ]
     .filter(Boolean)
@@ -141,32 +157,36 @@ export function planRotation(
   return { rows, issues };
 }
 
-// Mesma janela operacional de scheduleConflict na API. Não estima a duração da partida.
-export function conflicts(rows: PlanRow[]) {
+export const windowLabels = {
+  direct: "Conflito direto",
+  overlap: "Sobreposição provável",
+  attention: "Atenção",
+  consecutive: "Cobertura consecutiva",
+  conflict: "Conflito de agenda",
+};
+
+export function conflicts(rows: PlanRow[], copinha: boolean) {
   const live = rows
     .filter((r) => !r.replay && r.match.kickoffAt && r.userId)
     .sort((a, b) => Date.parse(a.match.kickoffAt!) - Date.parse(b.match.kickoffAt!));
-  const pairs: [PlanRow, PlanRow][] = [];
+  const pairs: [PlanRow, PlanRow, CoverageWindow][] = [];
   const suggested = new Set<string>();
-  const byMatch = new Map<string, string[]>();
+  const byMatch = new Map<string, Set<CoverageWindow>>();
   for (let i = 0; i < live.length; i++) {
     const next = live[i];
     for (let j = i - 1; j >= 0; j--) {
       const prior = live[j];
-      if (Date.parse(next.match.kickoffAt!) - Date.parse(prior.match.kickoffAt!) >= 10800000) break;
+      const kind = coverageWindow(Date.parse(next.match.kickoffAt!) - Date.parse(prior.match.kickoffAt!), copinha);
+      if (kind === "consecutive") break;
       if (next.userId !== prior.userId || next.match.id === prior.match.id) continue;
-      pairs.push([prior, next]);
-      for (const [a, b] of [
-        [prior, next],
-        [next, prior],
-      ]) {
-        const key = a.userId + "/" + a.match.id;
-        byMatch.set(key, [
-          ...(byMatch.get(key) ?? []),
-          b.match.matchNumber ? "#" + b.match.matchNumber : (b.match.timeLabel ?? "outro jogo"),
-        ]);
+      pairs.push([prior, next, kind]);
+      for (const row of [prior, next]) {
+        const key = row.userId + "/" + row.match.id;
+        const kinds = byMatch.get(key) ?? new Set<CoverageWindow>();
+        kinds.add(kind);
+        byMatch.set(key, kinds);
       }
-      if (!suggested.has(prior.match.id)) suggested.add(next.match.id);
+      if (blocksLive(kind) && !suggested.has(prior.match.id)) suggested.add(next.match.id);
     }
   }
   return { pairs, byMatch, suggested };

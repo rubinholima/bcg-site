@@ -18,7 +18,7 @@ import {
 } from '../federation/competition-platform.logic';
 import { COPINHA_KEY, type ScheduleCorrection } from '../federation/fpf/copinha-2027';
 import { isDashboardRole } from '../roles/roles.cache';
-import { assignmentMode, coveragePlan, type CoverageRequest } from './coverage-plan';
+import { makeAssignmentNotice, liveSlots, coveragePlan, type CoverageRequest } from './coverage-plan';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
 import { assertGroupScope, deliverScoutingNotice, groupIndicators, scheduledSyncDecision, selectDueNotices, type GroupFact } from '../federation/competition-intelligence.logic';
 import { assertCanManageOpportunity } from '../federation/talent-monitor.logic';
@@ -285,50 +285,46 @@ export class CompetitionPlatformService {
     const fixtureIds = [...new Set(body.fixtureIds)];
     const userIds = [...new Set(body.userIds)];
     if (!fixtureIds.length || !userIds.length) throw new BadRequestException('Selecione jogos e avaliadores.');
-    const existing = await this.prisma.externalMatchAssignment.findMany({
-      where: { userId: { in: userIds } },
-      include: { fixture: true },
-    });
-    const conflicts: string[] = [];
-    const slots = existing.filter(a => !assignmentMode(a.history).replay).map(({ userId, fixtureId, fixture }) => ({
-      userId, fixtureId, kickoffMs: fixture.kickoffAt?.getTime() ?? null,
-    }));
-    const fixtures = await this.prisma.externalCompetitionFixture.findMany({
-      where: { id: { in: fixtureIds } }, include: { competition: true },
-    });
-    if (fixtures.length !== fixtureIds.length) throw new BadRequestException('Jogo não encontrado.');
-    for (const tenantId of new Set(fixtures.map((item) => item.competition.tenantId))) {
-      this.tenants.assertCanAccessTenant(allowed, tenantId);
-      const eligible = await this.prisma.userTenant.count({
-        where: { tenantId, userId: { in: userIds }, user: { blocked: false } },
+    return this.prisma.$transaction(async tx => {
+      const existing = await tx.externalMatchAssignment.findMany({
+        where: { userId: { in: userIds }, fixtureId: { in: fixtureIds } },
+        select: { userId: true, fixtureId: true },
       });
-      if (eligible !== userIds.length) throw new BadRequestException('Avaliador indisponível para o clube.');
-    }
-    for (const fixture of fixtures) {
-      for (const userId of userIds) {
-        if (existing.some((row) => row.userId === userId && row.fixtureId === fixture.id)) continue;
-        const slot = { userId, fixtureId: fixture.id, kickoffMs: fixture.kickoffAt?.getTime() ?? null };
-        if (scheduleConflict(slots, slot)) conflicts.push(userId + ':' + fixture.id);
-        slots.push(slot);
-      }
-    }
-    try {
-      planBulkAssignment({ confirm: body.confirm, coordinator, conflicts });
-    } catch (error) {
-      throw new BadRequestException(error instanceof Error ? error.message : 'Designação recusada.');
-    }
-    let created = 0;
-    for (const fixtureId of fixtureIds) {
-      for (const userId of userIds) {
-        const current = await this.prisma.externalMatchAssignment.findUnique({
-          where: { fixtureId_userId: { fixtureId, userId } },
+      const conflicts: string[] = [];
+      const pending: Prisma.ExternalMatchAssignmentCreateManyInput[] = [];
+      const at = new Date().toISOString();
+      const slots = await liveSlots(tx, userIds, { includeLegacyCompleted: true });
+      const fixtures = await tx.externalCompetitionFixture.findMany({
+        where: { id: { in: fixtureIds } }, include: { competition: { select: { tenantId: true, sourceKey: true } } },
+      });
+      if (fixtures.length !== fixtureIds.length) throw new BadRequestException('Jogo não encontrado.');
+      for (const tenantId of new Set(fixtures.map((item) => item.competition.tenantId))) {
+        this.tenants.assertCanAccessTenant(allowed, tenantId);
+        const eligible = await tx.userTenant.count({
+          where: { tenantId, userId: { in: userIds }, user: { blocked: false } },
         });
-        if (current) continue;
-        await this.competitions.assign(fixtureId, { userId, deadlineAt: null }, actorId, allowed);
-        created += 1;
+        if (eligible !== userIds.length) throw new BadRequestException('Avaliador indisponível para o clube.');
       }
-    }
-    return { created, notifications: 0 };
+      for (const fixture of fixtures) {
+        for (const userId of userIds) {
+          if (existing.some((row) => row.userId === userId && row.fixtureId === fixture.id)) continue;
+          const slot = { userId, fixtureId: fixture.id, copinha: fixture.competition.sourceKey === COPINHA_KEY, kickoffMs: fixture.kickoffAt?.getTime() ?? null };
+          if (scheduleConflict(slots, slot)) conflicts.push(userId + ':' + fixture.id);
+          slots.push(slot);
+          pending.push({
+            userId, fixtureId: fixture.id, history: [{ at, actorId, action: 'assigned' }],
+            notice: makeAssignmentNotice(fixture, userId, null),
+          });
+        }
+      }
+      try {
+        planBulkAssignment({ confirm: body.confirm, coordinator, conflicts });
+      } catch (error) {
+        throw new BadRequestException(error instanceof Error ? error.message : 'Designação recusada.');
+      }
+      if (pending.length) await tx.externalMatchAssignment.createMany({ data: pending });
+      return { created: pending.length, notifications: 0 };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 }).catch(metadataConflict);
   }
 
   async dailyPlan(tenantId: string, date: string, allowed: string[] | null, coordinator: boolean) {

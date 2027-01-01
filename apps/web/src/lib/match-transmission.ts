@@ -1,7 +1,13 @@
+import { validateTransmissionUrl } from "../../../api/src/federation/transmission-url";
 import { extractYoutubeVideoId } from "@/lib/youtube-iframe-player";
 
 export type BroadcastInfo = {
   broadcaster?: string;
+  recordingUrl?: string | null;
+  recordingUnavailable?: boolean;
+  myReplay?: boolean;
+  manualLive?: { stage: string } | null;
+  competition?: { sourceKey?: string };
   broadcastStatus?: "linked" | "missing" | "unavailable";
   transmissionUrl?: string | null;
   officialChannelUrl?: string | null;
@@ -13,16 +19,32 @@ export function broadcastLabel(input: BroadcastInfo) {
   return [input.broadcaster, state].filter(Boolean).join(" · ");
 }
 
-// A API resolve as fontes autorizadas. O cliente escolhe somente a apresentação.
-export function classifyMatchTransmission(game: BroadcastInfo & { status: string }) {
-  const externalUrl = game.transmissionUrl ?? null;
+export function validLink(value?: string | null) {
+  if (!value) return null;
+  try { return validateTransmissionUrl(value); } catch { return null; }
+}
+
+export function recordingLink(game: BroadcastInfo) {
+  return game.recordingUnavailable ? null : validLink(game.recordingUrl);
+}
+
+export function recordingLabel(game: BroadcastInfo) {
+  return recordingLink(game) ? "Gravação disponível"
+    : game.recordingUnavailable ? "Gravação indisponível" : "Aguardando gravação";
+}
+
+export function classifyMatchTransmission(game: BroadcastInfo & { status?: string }) {
+  const copinha = game.competition?.sourceKey === "fpf:copinha-sil:2027";
+  const recording = copinha && (game.myReplay || game.status === "finished" || game.manualLive?.stage === "finished");
+  const externalUrl = recording ? recordingLink(game)
+    : game.broadcastStatus === "unavailable" ? null : validLink(game.transmissionUrl);
   const embedYoutubeId = externalUrl?.startsWith("https://www.youtube.com/watch?v=")
     ? extractYoutubeVideoId(externalUrl) : null;
-  const label = externalUrl
+  const label = recording ? recordingLabel(game) : externalUrl
     ? game.status === "finished" ? "Link da partida encerrada" : "Link da transmissão"
     : game.broadcastStatus === "unavailable" ? "Transmissão indisponível" : "Aguardando link individual";
   return {
-    label, externalUrl, embedYoutubeId, officialChannelUrl: game.officialChannelUrl ?? null,
+    label, recording, externalUrl, embedYoutubeId, officialChannelUrl: recording ? null : game.officialChannelUrl ?? null,
     detail: externalUrl && !embedYoutubeId ? "Reprodução externa na emissora" : game.broadcaster,
   };
 }

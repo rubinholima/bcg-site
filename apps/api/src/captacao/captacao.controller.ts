@@ -655,6 +655,14 @@ export class CaptacaoController {
     return this.competitions.addObservation(fixtureId, body.athleteId, body, userId, allowed, coordinator);
   }
 
+  @Post('competitions/assignments/:id/substitution')
+  async changeSubstitution(@Param('id') id: string, @Body() body: Parameters<ExternalCompetitionService['changeSubstitution']>[1],
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.scope(req);
+    if (!userId) throw new BadRequestException('Usuário não identificado.');
+    return this.competitions.changeSubstitution(id, body, userId, allowed, coordinator);
+  }
+
   @Post('competitions/fixtures/:fixtureId/status')
   async assignmentStatus(@Param('fixtureId') fixtureId: string, @Body() body: { action: 'start' | 'complete' | 'reopen'; userId?: string }, @Req() req: Request & { user: CognitoJwtPayload }) {
     const { allowed, userId, coordinator } = await this.scope(req);

@@ -2,7 +2,10 @@
 
 import { todayBrazil } from "@/lib/competition-center-metrics";
 import { KpiCard } from "@/components/dashboard/cup360/KpiCard";
-import { broadcastLabel } from "@/lib/match-transmission";
+import { classifyMatchTransmission, type BroadcastInfo } from "@/lib/match-transmission";
+import { kickoffLabels } from "@/lib/coverage-rotation";
+import type { Substitution } from "./CompetitionCalendar";
+import { ClubCrest } from "./competition-center/ClubCrest";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -14,6 +17,7 @@ import { PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 type EventInfo = { id: string; name: string; sourceKey: string; tenantId: string };
 type Assignment = {
   replay?: boolean;
+  substitution?: Substitution | null;
   evaluated: Array<{ id: string; name: string; status: string }>;
   highlighted: Array<{ id: string; name: string }>;
   id: string;
@@ -23,12 +27,9 @@ type Assignment = {
   evaluatedCount?: number;
   remainingCount?: number;
   targetAthlete?: { id: string; name: string } | null;
-  fixture: {
+  fixture: BroadcastInfo & {
     id: string;
     matchNumber?: string | null;
-    broadcaster?: string;
-    broadcastStatus?: "linked" | "unavailable" | "missing";
-    transmissionUrl?: string | null;
     city?: string;
     round?: number;
     phase?: string;
@@ -38,8 +39,8 @@ type Assignment = {
     timeLabel?: string | null;
     homeLabel?: string | null;
     awayLabel?: string | null;
-    homeClub?: { name: string } | null;
-    awayClub?: { name: string } | null;
+    homeClub?: { name: string; crestUrl?: string | null } | null;
+    awayClub?: { name: string; crestUrl?: string | null } | null;
     group?: { name?: string | null } | null;
     competition: EventInfo;
     kickoffAt?: string | null;
@@ -56,7 +57,7 @@ function assignmentLabel(status: string) {
 
 function actionLabel(status: string) {
   if (status === "in_progress" || status === "reopened") return "Continuar avaliação";
-  if (status === "completed") return "Ver avaliação";
+  if (status === "completed") return "Avaliação concluída";
   return "Iniciar avaliação";
 }
 
@@ -67,10 +68,69 @@ const FILTERS = [
   ["in_progress", "Em avaliação"],
   ["pending", "Pendentes"],
   ["completed", "Concluídos"],
+  ["replay", "Reprises pendentes"],
 ] as const;
 
 
+function ReplacementRequest({ item, refresh }: { item: Assignment; refresh: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (item.substitution?.state === "requested") return <p role="status">Substituição solicitada</p>;
+  if (item.substitution?.state === "approved") return <p role="status">Aprovada · aguardando novo avaliador</p>;
+  return <div className="text-sm">
+    {item.substitution?.state === "rejected" && <p>Solicitação recusada</p>}
+    <details>
+    <summary className="min-h-11 cursor-pointer py-3">Solicitar substituição</summary>
+    <form className="space-y-2" onSubmit={async e => {
+      e.preventDefault();
+      if (busy || !reason.trim()) return;
+      setBusy(true);
+      try {
+        await api.post(`/captacao/competitions/assignments/${item.id}/substitution`, { action: "request", reason: reason.trim() });
+        refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Não foi possível enviar a solicitação.");
+      } finally { setBusy(false); }
+    }}>
+      <label>Motivo<Input required value={reason} maxLength={500} onChange={e => setReason(e.target.value)} /></label>
+      <Button className="min-h-11" disabled={busy || !reason.trim()}>Enviar solicitação</Button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details></div>;
+}
+
+function MatchActions({ item, refresh }: { item: Assignment; refresh: () => void }) {
+  const game = item.fixture;
+  const view = classifyMatchTransmission({ ...game, myReplay: item.replay });
+  const href = `/dashboard/futebol/captacao/competicoes/jogos/${game.id}`;
+  const completed = item.status === "completed";
+  const started = item.status === "in_progress" || item.status === "reopened";
+  return <div className="flex min-w-0 flex-col gap-1 sm:w-56">
+    {view.recording && view.externalUrl && <p className="text-sm text-emerald-600">{view.label}</p>}
+    {!completed && view.externalUrl && <>
+      {!view.recording && <Button variant="outline" className="min-h-11" asChild>
+        <a target="_blank" rel="noreferrer" href={view.externalUrl}>Assistir ao vivo</a>
+      </Button>}
+      <Button className="min-h-11" asChild>
+        <Link href={href + "?view=assistir&tab=avaliar"}>{view.recording ? "Assistir posteriormente" : "Assistir e avaliar"}</Link>
+      </Button>
+    </>}
+    {!completed && !view.externalUrl && <p className="py-2 text-sm text-muted-foreground">{view.label}</p>}
+    <Button variant="outline" className="min-h-11" asChild>
+      <Link href={href + (started && view.externalUrl ? "?view=assistir&tab=avaliar" : "?tab=avaliar")}>{actionLabel(item.status)}</Link>
+    </Button>
+    {!completed && game.competition.sourceKey === "fpf:copinha-sil:2027" && <ReplacementRequest item={item} refresh={refresh} />}
+  </div>;
+}
+
 export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxTenant?: string; tenantId?: string; competition?: EventInfo }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (inboxTenant !== undefined) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [inboxTenant]);
   const [eventId, setEventId] = useState("");
   const [revision, setRevision] = useState(0);
   const [mine, setMine] = useState<Assignment[] | null>(null);
@@ -98,7 +158,7 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
         {pending.map(({ id, fixture, targetAthlete }) => (
           <Link key={id} className="flex min-h-11 items-center text-sm text-primary underline"
             href={`/dashboard/futebol/captacao/competicoes/jogos/${fixture.id}?view=assistir&tab=avaliar`}>
-            {fixture.dateLabel} {fixture.timeLabel} · {fixture.homeLabel} × {fixture.awayLabel}
+            {kickoffLabels(fixture).date?.split("-").reverse().join("/")} {kickoffLabels(fixture).time} · {fixture.homeLabel} × {fixture.awayLabel}
             {targetAthlete && " · Observar " + targetAthlete.name}
           </Link>
         ))}
@@ -108,16 +168,20 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
   const events = new Map(mine.map(a => [a.fixture.competition.id, a.fixture.competition]));
   const event = competition ?? events.get(eventId) ?? mine[0]?.fixture.competition;
   const all = mine.filter(a => a.fixture.competition.id === event?.id).sort((a, b) =>
-    (a.fixture.round ?? Infinity) - (b.fixture.round ?? Infinity) ||
-    (a.fixture.dateLabel ?? "9999").localeCompare(b.fixture.dateLabel ?? "9999") ||
-    (a.fixture.timeLabel ?? "99").localeCompare(b.fixture.timeLabel ?? "99"));
+    (a.fixture.kickoffAt ? Date.parse(a.fixture.kickoffAt) : Infinity) -
+    (b.fixture.kickoffAt ? Date.parse(b.fixture.kickoffAt) : Infinity));
+  const next = all.find(a => a.status !== "completed" && a.fixture.status === "scheduled" &&
+    a.fixture.kickoffAt && Date.parse(a.fixture.kickoffAt) > now);
+  const nextKickoff = next && kickoffLabels(next.fixture);
+  const minutes = next ? Math.ceil((Date.parse(next.fixture.kickoffAt!) - now) / 60000) : 0;
   const done = all.filter(a => a.status === "completed").length;
   const athletes = new Map(all.flatMap(a => a.evaluated.map(p => [p.id, p.name] as const)));
   const highlights = new Map(all.flatMap(a => a.highlighted.map(p => [p.id, p.name] as const)));
   const today = todayBrazil();
   const visible = (a: Assignment, filter: string) => {
-    if (filter === "today") return a.fixture.dateLabel === today;
-    if (filter === "upcoming") return a.status !== "completed" && (!a.fixture.kickoffAt || Date.parse(a.fixture.kickoffAt) >= Date.now());
+    if (filter === "today") return kickoffLabels(a.fixture).date === today;
+    if (filter === "replay") return !!a.replay && a.status !== "completed";
+    if (filter === "upcoming") return a.status !== "completed" && (!a.fixture.kickoffAt || Date.parse(a.fixture.kickoffAt) >= now);
     if (filter === "pending") return a.status !== "completed";
     if (filter === "in_progress") return a.status === "in_progress" || a.status === "reopened";
     return filter === "all" || filter === a.status;
@@ -133,12 +197,17 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
         </NativeSelect>
         </div>
         {all.length > 0 && <div className="mb-3 space-y-2 text-sm">
+          {next && nextKickoff && <div className="rounded-lg border border-border p-3">
+            <p className="font-semibold">Próximo jogo · em {Math.floor(minutes / 60)}h {minutes % 60}min</p>
+            <p>{next.fixture.homeLabel} × {next.fixture.awayLabel} · {nextKickoff.date?.split("-").reverse().join("/")} às {nextKickoff.time} (Brasília) · {next.replay ? "Reprise planejada" : "Ao vivo"}</p>
+          </div>}
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <KpiCard label="Hoje" value={all.filter(a => visible(a, "today")).length} />
-            <KpiCard label="Próximos" value={all.filter(a => visible(a, "upcoming")).length} />
-            <KpiCard label="Avaliações pendentes" value={all.length - done} />
-            <KpiCard label="Partidas concluídas" value={done + "/" + all.length} hint={Math.round(100 * done / all.length) + "%"} />
+            <button type="button" className="text-left" onClick={() => setMatchFilter("today")}><KpiCard label="Hoje" value={all.filter(a => visible(a, "today")).length} /></button>
+            <button type="button" className="text-left" onClick={() => setMatchFilter("replay")}><KpiCard label="Reprises pendentes" value={all.filter(a => visible(a, "replay")).length} /></button>
+            <button type="button" className="text-left" onClick={() => setMatchFilter("pending")}><KpiCard label="Avaliações pendentes" value={all.length - done} /></button>
+            <button type="button" className="text-left" onClick={() => setMatchFilter("completed")}><KpiCard label="Avaliações concluídas" value={done + "/" + all.length} hint={Math.round(100 * done / all.length) + "%"} /></button>
           </div>
+          <progress className="w-full accent-violet-500" aria-label="Progresso da cobertura" value={done} max={all.length} />
           {[...new Set(all.map(a => a.fixture.round))].map(round => <p key={round ?? 0}>
             {round ? "Rodada " + round : "Sem rodada"} · {[...new Set(all.filter(a => a.fixture.round === round)
               .map(a => a.fixture.group?.name ?? "Sem grupo"))].join(", ")}
@@ -146,26 +215,22 @@ export function AssignedMatches({ inboxTenant, tenantId, competition }: { inboxT
           <details><summary className="cursor-pointer">Atletas com nota ({athletes.size})</summary>{[...athletes.values()].join(", ") || "—"}</details>
           <p>Talentos destacados ({highlights.size}) · {[...highlights.values()].join(", ") || "—"}</p>
         </div>}
-        {all.some(a => visible(a, matchFilter)) ? all.filter(a => visible(a, matchFilter)).map((item) => (
-          <div key={item.id} className="flex flex-col gap-2 rounded border border-border p-3 sm:flex-row sm:items-center">
+        {all.some(a => visible(a, matchFilter)) ? all.filter(a => visible(a, matchFilter))
+          .sort((a,b) => Number(visible(b, "today")) - Number(visible(a, "today"))).map((item) => (
+          <div key={item.id} className="mb-2 flex flex-col gap-2 rounded border border-border p-3 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 text-sm">
-              <p className="font-medium">{item.fixture.competition.name}</p>
-              <p>{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} × {item.fixture.awayLabel ?? item.fixture.awayClub?.name ?? "A definir"}</p>
-              <p>{item.fixture.round && "Rodada " + item.fixture.round + " · "}{item.fixture.city} · {broadcastLabel(item.fixture)}</p>
-              {item.replay && <strong>Assistir à reprise</strong>}
-              {item.evaluated.map(p => <p key={p.id}>{p.name} · {p.status === "completed" ? "Avaliação salva" : "Rascunho com nota"}</p>)}
-              <p className="text-muted-foreground">
-                {item.fixture.group?.name ?? item.fixture.phase ?? "Fase não informada"} · {item.fixture.dateLabel ?? "Data não publicada"} {item.fixture.timeLabel ?? ""} · {item.fixture.venue ?? "Local não publicado"} · {item.fixture.status ?? "agendado"} · {assignmentLabel(item.status)}
+              <p className="font-medium">{item.fixture.matchNumber && "#" + item.fixture.matchNumber + " · "}{visible(item, "today") ? "Hoje · " : ""}{kickoffLabels(item.fixture).date?.split("-").reverse().join("/") ?? "Sem data"} · {kickoffLabels(item.fixture).time ?? "Horário pendente"} (Brasília)</p>
+              <p className="flex flex-wrap items-center gap-1 py-2 font-semibold">
+                <ClubCrest url={item.fixture.homeClub?.crestUrl} />{item.fixture.homeLabel ?? item.fixture.homeClub?.name ?? "A definir"} ×
+                <ClubCrest url={item.fixture.awayClub?.crestUrl} />{item.fixture.awayLabel ?? item.fixture.awayClub?.name ?? "A definir"}
               </p>
-              <p>Avaliados {item.evaluatedCount ?? 0} · Restantes {item.remainingCount ?? 0}{item.deadlineAt ? ` · prazo ${item.deadlineAt.slice(0, 10)}` : ""}</p>
+              <p>{item.fixture.group?.name ?? item.fixture.phase} {item.fixture.round && " · Rodada " + item.fixture.round} · {item.fixture.city} {item.fixture.venue}</p>
+              <p>{item.replay ? "Reprise planejada" : "Cobertura ao vivo"} · {item.fixture.broadcaster || "Emissora a definir"} · {assignmentLabel(item.status)}</p>
+              {item.evaluated.map(p => <p key={p.id}>{p.name} · {p.status === "completed" ? "Avaliação salva" : "Rascunho com nota"}</p>)}
+              <p>Avaliados {item.evaluatedCount ?? 0} · Restantes {item.remainingCount ?? 0}{item.deadlineAt ? ` · prazo ${new Date(item.deadlineAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}</p>
               {item.targetAthlete ? <p>Observar {item.targetAthlete.name}{item.objectives ? ` · ${item.objectives}` : ""}</p> : null}
             </div>
-            <Button type="button" className="min-h-11" asChild>
-              <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?view=assistir&tab=avaliar`}>Assistir e avaliar</Link>
-            </Button>
-            <Button type="button" variant="outline" className="min-h-11" asChild>
-              <Link href={`/dashboard/futebol/captacao/competicoes/jogos/${item.fixture.id}?tab=avaliar`}>{actionLabel(item.status)}</Link>
-            </Button>
+            <MatchActions item={item} refresh={refresh} />
           </div>
         )) : <p className="text-sm text-muted-foreground">Nenhum jogo neste filtro.</p>}
       </PageSection>

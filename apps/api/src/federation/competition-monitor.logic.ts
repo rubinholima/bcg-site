@@ -1,3 +1,5 @@
+import { blocksLive, coverageWindow, type CoverageWindow } from './coverage-window';
+
 export type RosterSlot = {
   id: string;
   athleteKey: string;
@@ -35,18 +37,25 @@ export function planRosterReconciliation(current: RosterSlot[], officialKeys: st
   };
 }
 
-export function scheduleConflict(
-  slots: Array<{ userId: string; fixtureId: string; kickoffMs: number | null }>,
-  next: { userId: string; fixtureId: string; kickoffMs: number | null },
-) {
-  if (next.kickoffMs == null) return null;
-  const windowMs = 3 * 60 * 60 * 1000;
-  return slots.find((slot) =>
-    slot.userId === next.userId
-    && slot.fixtureId !== next.fixtureId
-    && slot.kickoffMs != null
-    && Math.abs(slot.kickoffMs - next.kickoffMs!) < windowMs,
-  ) ?? null;
+export type CoverageSlot = {
+  userId: string;
+  fixtureId: string;
+  kickoffMs: number | null;
+  copinha?: boolean;
+};
+
+export function scheduleIssues(slots: CoverageSlot[], next: CoverageSlot): { slot: CoverageSlot; kind: CoverageWindow }[] {
+  const kickoff = next.kickoffMs;
+  if (kickoff == null) return [];
+  return slots.flatMap(slot => {
+    if (slot.userId !== next.userId || slot.fixtureId === next.fixtureId || slot.kickoffMs == null) return [];
+    const kind = coverageWindow(slot.kickoffMs - kickoff, !!slot.copinha && !!next.copinha);
+    return kind === 'consecutive' ? [] : [{ slot, kind }];
+  });
+}
+
+export function scheduleConflict(slots: CoverageSlot[], next: CoverageSlot) {
+  return scheduleIssues(slots, next).find(issue => blocksLive(issue.kind))?.slot ?? null;
 }
 
 export function normalizeScore(score: number | null): number | null {

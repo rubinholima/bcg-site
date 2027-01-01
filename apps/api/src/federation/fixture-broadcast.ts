@@ -6,6 +6,7 @@ import { validateTransmissionUrl } from './transmission-url';
 
 export type BroadcastEdit = {
   transmissionUrl?: string;
+  recordingUrl?: string;
   broadcaster?: string;
   broadcastVersion?: string;
 };
@@ -31,6 +32,7 @@ export function resolveFixtureBroadcast(provenance: Prisma.JsonValue, sourceKey:
   // Remoção explícita não deve restaurar o mesmo link indisponível da tabela.
   const removed = override.transmissionUrl === null && override.unavailable === true;
   const transmissionUrl = removed ? null : playback(override.transmissionUrl) ?? playback(copinha?.transmissionUrl);
+  const recordingUrl = playback(override.recordingUrl);
   const unavailable = removed || (!transmissionUrl && !!(override.transmissionUrl || copinha?.transmissionUrl));
   const officialChannelUrl = channels.get(broadcaster?.trim().toLowerCase() ?? '') ?? null;
   const broadcastVersion = createHash('sha256').update(JSON.stringify([
@@ -39,6 +41,8 @@ export function resolveFixtureBroadcast(provenance: Prisma.JsonValue, sourceKey:
   return {
     round: copinha?.round, city: copinha?.city, correction: copinha?.correction ?? null,
     broadcaster, transmissionUrl, officialChannelUrl, broadcastVersion,
+    recordingUrl,
+    recordingUnavailable: override.recordingUrl === null || (!!override.recordingUrl && !recordingUrl),
     broadcastStatus: transmissionUrl ? 'linked' : unavailable ? 'unavailable' : 'missing',
   };
 }
@@ -51,6 +55,10 @@ export function mergeBroadcastOverride(
   const current = metadataObject(links[sourceKey]);
   const entry = {
     ...current,
+    ...(input.recordingUrl !== undefined ? {
+      recordingUrl: input.recordingUrl.trim() ? validateTransmissionUrl(input.recordingUrl) : null,
+      recordingUpdatedBy: actorId, recordingUpdatedAt: new Date().toISOString(),
+    } : {}),
     ...(input.transmissionUrl !== undefined ? {
       transmissionUrl: input.transmissionUrl.trim() ? validateTransmissionUrl(input.transmissionUrl) : null,
       unavailable: !input.transmissionUrl.trim(),
