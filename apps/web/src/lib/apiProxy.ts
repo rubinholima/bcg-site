@@ -189,8 +189,8 @@ export async function forwardRequest(
   if (method !== "GET" && method !== "HEAD") {
     const contentType = request.headers.get("content-type");
     if (contentType?.includes("multipart/form-data") || contentType?.includes("application/octet-stream")) {
-      // Para multipart/form-data ou binário, usa arrayBuffer
-      body = await request.arrayBuffer();
+      // Repassa o stream quando possível (menos cópia em memória que arrayBuffer).
+      body = request.body ?? (await request.arrayBuffer());
     } else {
       // Para JSON ou texto, tenta ler como texto
       try {
@@ -206,13 +206,24 @@ export async function forwardRequest(
   // Faz a requisição ao backend
   try {
     /** Sem manual, o fetch segue 302 (ex.: OAuth Meta → facebook.com) e devolve HTML como 200 — URL no browser fica /api/... e quebra login/cookies. */
-    const res = await fetch(backendUrl, {
+    type FetchInitWithDuplex = RequestInit & { duplex?: "half" };
+    const fetchInit: FetchInitWithDuplex = {
       method,
       headers,
       body,
       cache,
       redirect: "manual",
-    });
+    };
+    if (
+      body &&
+      typeof body !== "string" &&
+      !(body instanceof ArrayBuffer) &&
+      !(body instanceof Uint8Array) &&
+      typeof (body as ReadableStream).getReader === "function"
+    ) {
+      fetchInit.duplex = "half";
+    }
+    const res = await fetch(backendUrl, fetchInit);
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("Location");

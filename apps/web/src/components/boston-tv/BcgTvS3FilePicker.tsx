@@ -18,6 +18,11 @@ import {
   mediaFolderFromKey,
   type MediaFileKind,
 } from "@/lib/media-file-kind";
+import {
+  BCG_TV_VIDEO_MAX_BYTES,
+  BCG_TV_VIDEO_MAX_HINT,
+  BCG_TV_VIDEO_MAX_MESSAGE,
+} from "@/lib/bcg-tv-media-upload-limits";
 
 const ALL_FOLDERS = "__all__";
 const NONE_VALUE = "__none__";
@@ -30,7 +35,6 @@ const SKIP_FOLDERS = new Set<MediaPlaceholderSizeKey>([
 ]);
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
-const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
 
 interface BcgTvS3FilePickerProps {
   kind: MediaFileKind;
@@ -154,8 +158,8 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
         return;
       }
     } else {
-      if (file.size > MAX_VIDEO_SIZE) {
-        setUploadError("Vídeo muito grande. Máximo 100 MB.");
+      if (file.size > BCG_TV_VIDEO_MAX_BYTES) {
+        setUploadError(BCG_TV_VIDEO_MAX_MESSAGE);
         return;
       }
       const ok =
@@ -186,7 +190,13 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
         return;
       }
       if (!res.ok) {
-        setUploadError(data.message ?? data.error ?? "Erro ao enviar arquivo.");
+        const raw = data.message ?? data.error ?? "Erro ao enviar arquivo.";
+        const msg =
+          typeof raw === "string" && /unexpected end of form/i.test(raw)
+            ? "Upload interrompido (arquivo grande demais para o limite do servidor). " +
+              BCG_TV_VIDEO_MAX_HINT
+            : raw;
+        setUploadError(msg);
         return;
       }
       if (data.url) {
@@ -224,6 +234,9 @@ export function BcgTvS3FilePicker({ kind, value, onChange, className }: BcgTvS3F
 
       <div className="space-y-2">
         <Label>{kindLabel}</Label>
+        {kind === "video" ? (
+          <p className="text-xs text-muted-foreground">{BCG_TV_VIDEO_MAX_HINT}</p>
+        ) : null}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <ModalNativeSelect
             value={selectValue}

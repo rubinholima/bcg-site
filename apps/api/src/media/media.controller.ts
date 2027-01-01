@@ -27,6 +27,10 @@ import {
   displayNameFromUploadFilename,
   isOpaqueStorageFilename,
 } from '../common/upload-display-name';
+import {
+  BCG_TV_VIDEO_MAX_BYTES,
+  BCG_TV_VIDEO_MAX_MESSAGE,
+} from '../common/bcg-tv-media-upload-limits';
 
 function assertSuperAdmin(req: Request): void {
   const user = (req as Request & { user?: CognitoJwtPayload }).user;
@@ -142,6 +146,16 @@ export class MediaController {
     }
     const size = typeof sizeKey === 'string' && sizeKey.trim() ? sizeKey.trim() : 'custom';
     const sizeLower = size.toLowerCase();
+    const videoMimeEarly = file.mimetype.toLowerCase();
+    const isVideoFileEarly =
+      videoMimeEarly === 'video/mp4' ||
+      videoMimeEarly === 'video/webm' ||
+      videoMimeEarly === 'video/quicktime' ||
+      /\.(mp4|webm|mov)$/i.test(file.originalname || '');
+    const isBcgTvEarly = sizeLower === 'bcg_tv';
+    if (isBcgTvEarly && isVideoFileEarly && file.buffer.length > BCG_TV_VIDEO_MAX_BYTES) {
+      throw new BadRequestException(BCG_TV_VIDEO_MAX_MESSAGE);
+    }
     const isExternalLogos = sizeLower === 'external_logos';
     const isCompetitions = sizeLower === 'competitions' || sizeLower === 'competitions_logos';
     const isRhDocumentos = sizeLower === 'rh_documentos';
