@@ -590,6 +590,8 @@ export class CaptacaoController {
   @Post('competitions/evaluations')
   async saveCompetitionEvaluation(@Body() body: {
     fixtureId: string;
+    viewerId?: string;
+    tenantId?: string;
     athleteId: string;
     clubId: string;
     score?: number | null;
@@ -712,6 +714,31 @@ export class CaptacaoController {
     const { allowed, userId, coordinator } = await this.scope(req);
     if (!userId) throw new BadRequestException('Usuário não identificado.');
     return this.competitions.reconcileFpf(fixtureId, body, userId, allowed, coordinator);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/shirt')
+  async selectShirt(@Param('fixtureId') id: string, @Body() body: Parameters<ExternalCompetitionService['selectShirt']>[1],
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.viewer(req);
+    return this.competitions.selectShirt(id, body, userId, allowed, coordinator);
+  }
+
+  @Get('competitions/:id/identities')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async identities(@Param('id') id: string, @Query('search') search: string | undefined,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.viewer(req);
+    return this.competitions.identities(id, userId, allowed, coordinator, search);
+  }
+
+  @Post('competitions/fixtures/:fixtureId/identify')
+  @UseGuards(ModuleAccessGuard)
+  @RequireModule('futebol_captacao')
+  async identify(@Param('fixtureId') id: string, @Body() body: import('./jersey-identity').Identification,
+    @Req() req: Request & { user: CognitoJwtPayload }) {
+    const { allowed, userId, coordinator } = await this.viewer(req);
+    return this.competitions.identify(id, body, userId, allowed, coordinator);
   }
 
   @Post('competitions/fixtures/:fixtureId/roster')

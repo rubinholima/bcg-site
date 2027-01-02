@@ -119,6 +119,9 @@ function MatchActions({ item, refresh }: { item: Assignment; refresh: () => void
   const started = item.status === "in_progress" || item.status === "reopened";
   return <div className="flex min-w-0 flex-col gap-1 sm:w-56">
     {view.recording && view.externalUrl && <p className="text-sm text-emerald-600">{view.label}</p>}
+    {!completed && game.competition.sourceKey === "fpf:copinha-sil:2027" && <Button className="min-h-11" asChild>
+      <Link href={href + "?tab=avaliar" + (view.externalUrl ? "&view=assistir" : "") + (item.replay ? "&replay=1" : "")}>Avaliar por camisa</Link>
+    </Button>}
     {!completed && view.externalUrl && <>
       {!view.recording && (game.competition.sourceKey !== "fpf:copinha-sil:2027" || isLive(game)) && <Button variant="outline" className="min-h-11" asChild>
         <a target="_blank" rel="noreferrer" href={view.externalUrl}>Assistir ao vivo</a>

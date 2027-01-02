@@ -1,3 +1,4 @@
+import { canonicalId, projectIdentities } from './jersey-identity';
 import { competitionVersion, metadataConflict, metadataJson, metadataObject } from './competition-metadata';
 import { Prisma, type ExternalCompetition } from '@prisma/client';
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
@@ -173,6 +174,7 @@ export class CompetitionPlatformService {
     if (!athlete || !player) throw new BadRequestException('Atleta não encontrado.');
     this.tenants.assertCanAccessTenant(allowed, athlete.tenantId);
     this.tenants.assertCanAccessTenant(allowed, player.tenantId);
+    if (canonicalId(athlete) !== athlete.id || athlete.tenantId !== player.tenantId) throw new BadRequestException('Confira a identidade e o clube do atleta.');
     try {
       linkIdentity({ sameSource: false, nameSimilar: athlete.name.trim().toLowerCase() === player.name.trim().toLowerCase(), confirmed: body.confirmed });
     } catch (error) {
@@ -180,7 +182,7 @@ export class CompetitionPlatformService {
     }
     const history = Array.isArray(athlete.identityHistory) ? athlete.identityHistory : [];
     return this.prisma.externalCompetitionAthlete.update({
-      where: { id: athlete.id },
+      where: { id: athlete.id, tenantId: athlete.tenantId, updatedAt: athlete.updatedAt },
       data: {
         playerId: player.id,
         identityHistory: [...history, { at: new Date().toISOString(), actorId, playerId: player.id, sourceIdentity: athlete.sourceIdentity }] as Prisma.InputJsonValue,
@@ -371,6 +373,7 @@ export class CompetitionPlatformService {
       where: { tenantId: { in: scope } },
       include: { fixtures: { include: { assignments: true, evaluations: true, roster: { include: { athlete: true } } } }, tenant: { select: { id: true, name: true } } },
     });
+    await projectIdentities(this.prisma, competitions);
     const monitors = await this.prisma.talentMonitor.findMany({
       where: { tenantId: { in: scope }, status: 'active' },
       include: { interests: true, tasks: true },

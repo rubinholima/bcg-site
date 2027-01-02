@@ -31,7 +31,9 @@ export function planUpsert(existingKeys: string[], incomingKeys: string[]) {
 export function planRosterReconciliation(current: RosterSlot[], officialKeys: string[]) {
   const official = new Set(officialKeys);
   return {
-    removeProvisionalIds: current.filter((slot) => slot.provisional && !official.has(slot.athleteKey)).map((slot) => slot.id),
+    // Uma camisa sem registro oficial pode ter avaliações e rascunhos de vários autores.
+    removeProvisionalIds: current.filter((slot) => slot.provisional && !slot.athleteKey.startsWith('jersey:') &&
+      !slot.athleteKey.startsWith('src:provisional:') && !official.has(slot.athleteKey)).map((slot) => slot.id),
     keepOfficialIds: current.filter((slot) => official.has(slot.athleteKey)).map((slot) => slot.id),
     preservedEvaluations: true,
   };

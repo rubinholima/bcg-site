@@ -14,6 +14,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ScoutingScoreControl } from "./ScoutingScoreControl";
+import { ShirtSelector } from "./competition-center/ShirtSelector";
 import { MatchEditDialog } from "./competition-center/MatchEditDialog";
 
 export type Player = {
@@ -22,6 +23,7 @@ export type Player = {
   shirtNumber: number | null;
   role: string;
   provisional: boolean;
+  identityConflict?: boolean;
   athlete: { id: string; name: string; position: string | null };
 };
 
@@ -46,6 +48,7 @@ export type Workspace = BroadcastInfo & {
   liveVersion: number;
   manualLive: Live | null;
   canUpdateLive: boolean;
+  canUseShirt?: boolean;
   monitored: string[];
   highlighted: string[];
   history: Array<Evaluation & { fixture: { homeLabel: string; awayLabel: string; dateLabel: string } }>;
@@ -120,6 +123,11 @@ function sameDraft(left: Draft, right: Draft) {
     && left.participation === right.participation;
 }
 
+function playerLabel(player: Player) {
+  return player.shirtNumber == null || player.athlete.name.startsWith("Camisa " + player.shirtNumber + " — ")
+    ? player.athlete.name : "Camisa " + player.shirtNumber + " — " + player.athlete.name;
+}
+
 function PlayerEvalCard({
   player,
   draft,
@@ -144,7 +152,7 @@ function PlayerEvalCard({
   return (
     <article className="space-y-2 rounded border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium">{player.shirtNumber ?? "—"} · {player.athlete.name}</p>
+        <p className="font-medium">{playerLabel(player)}</p>
         <p className="text-xs text-muted-foreground">{player.athlete.position ?? "Posição não informada"} · {player.role === "starter" ? "Titular" : player.role === "substitute" ? "Reserva" : "A confirmar"} · {player.provisional ? "Provisório" : "Oficial"} · {draft.score == null && !draft.participation ? "Não avaliado" : draft.participation === "did_not_play" ? "Não atuou" : draft.participation === "insufficient" ? "Observação insuficiente" : saved?.status === "completed" && !draft.dirty ? "Avaliação salva" : "Rascunho com nota"}</p>
       </div>
       <ScoutingScoreControl score={draft.participation ? null : draft.score} onChange={(score) => onChange({ score, participation: "" })} />
@@ -262,6 +270,12 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     if (!scope.current) {
       scope.current = key;
       try {
+        const last = sessionStorage.getItem(key + ":last");
+        const player = res.data.roster.find(p => p.athlete.id === last && !p.identityConflict);
+        if (player) {
+          setSide(player.clubId === res.data.awayClubId ? "away" : "home");
+          setSelected(player.athlete.id);
+        }
         const raw = sessionStorage.getItem(key);
         if (raw) setRecovery(JSON.parse(raw));
       } catch { setError("Recuperação local indisponível."); }
@@ -307,8 +321,9 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
   }
 
   async function save(athleteId: string, playerClubId: string, snapshot: Draft, status: "draft" | "completed" = "draft") {
+    if (!data) throw new Error("Reabra a partida.");
     await api.post("/captacao/competitions/evaluations", {
-      fixtureId,
+      fixtureId, viewerId: data.viewerId, tenantId: data.competition.tenantId,
       athleteId,
       clubId: playerClubId,
       score: snapshot.participation === "did_not_play" || snapshot.participation === "insufficient" ? null : snapshot.score,
@@ -348,19 +363,22 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
 
   useEffect(() => {
     const dirty = Object.entries(drafts).filter(([, draft]) => draft.dirty);
-    if (!dirty.length || !data || savingBatch || recovery || finishing || saveState === "error" || data.myStatus === "completed") return;
+    if (!dirty.length || !data || sending.current.size || adding || savingBatch || recovery || finishing || saveState === "error" || data.myStatus === "completed") return;
     const timer = window.setTimeout(async () => {
       loadVersion.current++;
       setSavingBatch(true);
       setSaveState("saving");
       try {
+        let disputed = false;
         for (const [athleteId, snapshot] of dirty) {
           const player = data.roster.find((item) => item.athlete.id === athleteId);
           if (!player) throw new Error("Atleta ausente.");
+          if (player.identityConflict) { disputed = true; continue; }
           await save(athleteId, player.clubId, snapshot);
         }
         await load();
-        setSaveState("saved");
+        if (disputed) setError("Rascunho local preservado. Confira as camisas em conflito com a coordenação.");
+        setSaveState(disputed ? "error" : "saved");
       } catch {
         setSaveState("error");
       } finally {
@@ -368,7 +386,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [drafts, data, saveState, savingBatch, recovery, finishing]);
+  }, [drafts, data, saveState, savingBatch, recovery, finishing, adding, notesInFlight]);
 
   useEffect(() => {
     if (!data || recovery || !scope.current) return;
@@ -424,7 +442,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     const { viewerId, competition: { tenantId } } = data;
     const note = notes[athleteId] ?? { minute: "", text: "" };
     const minute = Number(note.minute);
-    const disabled = completed || finishing || !!recovery || !!notesInFlight[athleteId];
+    const disabled = completed || finishing || adding || !!active.identityConflict || !!recovery || !!notesInFlight[athleteId];
     const valid = !!note.text.trim() && !!note.minute && Number.isInteger(minute) && minute >= 0 && minute <= 150;
     const edit = (next: Note) => {
       setNotes(current => ({ ...current, [athleteId]: next }));
@@ -433,7 +451,7 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
     return (
       <form key={athleteId} onSubmit={async event => {
         event.preventDefault();
-        if (!valid || disabled || sending.current.has(athleteId)) return;
+        if (!valid || disabled || savingBatch || sending.current.has(athleteId)) return;
         sending.current.add(athleteId);
         setNotesInFlight(current => ({ ...current, [athleteId]: true }));
         setNoteErrors(current => ({ ...current, [athleteId]: "" }));
@@ -459,13 +477,13 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
           setNotesInFlight(current => ({ ...current, [athleteId]: false }));
         }
       }}>
-        {quick && <p className="mb-2 text-xs">Observação rápida · {active.shirtNumber ?? "—"} · {active.athlete.name}</p>}
+        {quick && <p className="mb-2 text-xs">Observação rápida · {playerLabel(active)}</p>}
         <fieldset disabled={disabled} className="flex min-w-0 flex-wrap gap-2">
           <Input type="number" min={0} max={150} value={note.minute} onChange={e => edit({ ...note, minute: e.target.value })}
             aria-label="Minuto oficial do jogo" placeholder="Minuto" className="h-11 w-24 text-foreground" />
           <Input value={note.text} onChange={e => edit({ ...note, text: e.target.value })}
             placeholder={quick ? "Anotação sem sair do vídeo" : "Anotação ao vivo"} className="h-11 min-w-0 flex-1 text-foreground" />
-          <Button type="submit" variant={quick ? "default" : "outline"} className="min-h-11" disabled={!valid || disabled}>
+          <Button type="submit" variant={quick ? "default" : "outline"} className="min-h-11" disabled={!valid || disabled || savingBatch}>
             {notesInFlight[athleteId] ? "Salvando…" : "Registrar observação por minuto"}</Button>
         </fieldset>
         <p className="text-xs text-muted-foreground" role="status">
@@ -475,8 +493,13 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       </form>
     );
   };
-  const labels = { home: data.homeLabel ?? "Mandante", away: data.awayLabel ?? "Visitante" };
+  const labels = { home: data.homeLabel ?? data.homeClub?.name ?? "Mandante", away: data.awayLabel ?? data.awayClub?.name ?? "Visitante" };
   const pick = (id: string) => {
+    if (data.roster.find(p => p.athlete.id === id)?.identityConflict) {
+      setError("Conflito de identificação. Confira a camisa com a coordenação.");
+      return;
+    }
+    try { sessionStorage.setItem(scope.current + ":last", id); } catch { /* A ficha salva continua disponível na lista. */ }
     setSelected(id);
     setTab("Avaliar");
     if (window.matchMedia("(max-width: 767px)").matches) {
@@ -520,9 +543,8 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
               const draft = drafts[id];
               return <button key={id} type="button" onClick={() => pick(id)} aria-pressed={selected === id}
                 className="flex min-h-11 w-full items-center gap-3 rounded-lg border-b border-border px-2 py-1 text-left text-sm hover:bg-muted aria-pressed:bg-primary/15">
-                <b className="min-w-7 text-center tabular-nums">{p.shirtNumber ?? "—"}</b>
-                <span className="min-w-0 flex-1 break-words">{p.athlete.name}
-                  <small className="block text-muted-foreground">{p.athlete.position} · {p.provisional ? "Provisório" : "Oficial"}</small>
+                <span className="min-w-0 flex-1 break-words">{playerLabel(p)}
+                  <small className="block text-muted-foreground">{p.athlete.position} · {p.identityConflict ? "Conflito de identificação" : p.provisional ? "Identificação pendente" : "Identificado"}</small>
                 </span>
                 {draft?.dirty || pendingNote(notes[id]) ? "Pendente" : draft?.score ?? (draft?.participation ? "✓" : "Avaliar")}
               </button>;
@@ -604,6 +626,10 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
         }}>Recuperar</Button>
         <Button variant="outline" onClick={() => setRecovery(null)}>Descartar rascunhos locais</Button>
       </div>}
+      {data.canUseShirt && tab !== "Avaliar" && tab !== "Escalações" && <Button type="button" className="my-2 min-h-12 w-full sm:w-auto"
+        onClick={() => { setTab("Avaliar"); window.requestAnimationFrame(() => document.getElementById("camisa-rapida")?.focus()); }}>
+        Avaliar por camisa
+      </Button>}
       {tab === "Resumo" && <PageSection title="Cobertura da partida">
         <p className="text-sm">{data.round && "Rodada " + data.round + " · "}{data.venue} {data.city} · {playback.recording ? playback.label : broadcastLabel(data)}</p>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -634,13 +660,16 @@ function EvaluationBoard({ fixtureId }: { fixtureId: string }) {
       </PageSection>}
       {(tab === "Escalações" || tab === "Avaliar") && <PageSection title={tab}>
         {switcher}
-        <div className="grid items-start gap-4 md:grid-cols-[minmax(15rem,2fr)_minmax(0,3fr)]">
-          {list}
+        {data.canUseShirt && clubId && <ShirtSelector key={clubId} fixtureId={fixtureId} clubId={clubId}
+          players={team} selected={selected} pick={pick} setAdding={setAdding} reload={load}
+          disabled={adding || finishing || !!recovery || savingBatch || recording || monitoring} />}
+        <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(13rem,2fr)_minmax(0,3fr)]">
+          <div className={active && tab === "Avaliar" ? "order-last min-w-0 md:order-first" : "min-w-0"}>{list}</div>
           {tab === "Escalações" ? <Pitch players={team} pick={pick} /> : active ? (
-            <fieldset id="avaliacao-ativa" className="min-w-0 scroll-mt-60 space-y-2" disabled={completed || !!recovery || finishing}>
+            <fieldset id="avaliacao-ativa" className="min-w-0 scroll-mt-60 space-y-2" disabled={completed || !!recovery || finishing || !!active.identityConflict}>
               <div className="flex items-center justify-between gap-2">
-                <strong className="text-sm">{labels[side]}</strong>
-                <Button className="min-h-11 md:hidden" variant="outline" onClick={() => document.getElementById("buscar-atleta")?.focus()}>Trocar atleta</Button>
+                <strong className="min-w-0 break-words text-sm">{labels[side]}{active.identityConflict && " · Conflito de identificação"}</strong>
+                <Button className="min-h-11 md:hidden" variant="outline" onClick={() => (document.getElementById("camisa-rapida") ?? document.getElementById("buscar-atleta"))?.focus()}>Trocar atleta</Button>
               </div>
               <PlayerEvalCard key={active.id} player={active} draft={drafts[selected] ?? EMPTY}
                 saved={current}

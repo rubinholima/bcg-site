@@ -53,6 +53,7 @@ type Row = {
 
 type Payload = {
   rows: Row[];
+  preliminary?: Array<{ id: string; name: string; club: string | null; reasons: string[]; fixtureId?: string }>;
   metrics: Record<string, number>;
   clubs: Array<{ id: string; name: string; categories: string[] | null }>;
 };
@@ -160,6 +161,15 @@ export function TalentMonitorBoard() {
       </>
     }>
       {message ? <p className="text-sm text-amber-200">{message}</p> : null}
+      {!!data?.preliminary?.length && <PageSection title="Monitoramento preliminar">
+        {data.preliminary.map(row => <div key={row.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+          <div className="min-w-0 break-words">
+            {row.club} · {row.name} · Identificação pendente
+            {row.reasons.map((reason, i) => <p key={i} className="text-muted-foreground">{reason}</p>)}
+          </div>
+          {row.fixtureId && <Button asChild variant="outline" className="min-h-11"><Link href={`/dashboard/futebol/captacao/competicoes/jogos/${row.fixtureId}?tab=avaliar`}>Abrir partida</Link></Button>}
+        </div>)}
+      </PageSection>}
       <PageSection title="Indicadores">
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <Link href={`/dashboard/futebol/captacao/monitorados?tenantId=${tenantId}`}><KpiCard label="Monitorados" value={data?.metrics.monitored ?? 0} /></Link>

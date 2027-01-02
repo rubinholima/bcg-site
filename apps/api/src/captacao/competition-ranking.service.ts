@@ -1,3 +1,4 @@
+import { projectIdentities } from './jersey-identity';
 import { assessmentKind } from './copinha-access';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -154,6 +155,7 @@ export class CompetitionRankingService {
     });
     if (!competition) throw new NotFoundException('Competição não encontrada.');
     this.tenants.assertCanAccessTenant(allowed, competition.tenantId);
+    await projectIdentities(this.prisma, [competition]);
     const recommendations = await this.highlights(competition.tenantId, competition.fixtures.flatMap(f => f.evaluations.map(e => e.athleteId)));
     const assignmentStatus = new Map<string, string>();
     for (const fixture of competition.fixtures) {
@@ -418,6 +420,7 @@ export class CompetitionRankingService {
     });
     const roster: RosterAthlete[] = [];
     const marks: ScoredMark[] = [];
+    await projectIdentities(this.prisma, competitions);
     const recommendations = await this.highlights(tenantId, competitions.flatMap(c => c.fixtures.flatMap(f => f.evaluations.map(e => e.athleteId))));
     const fixtures: CoverageFixture[] = [];
     const reportIds = competitions.flatMap((competition) => competition.fixtures.map((fixture) => fixture.fmfMatchReportId).filter((id): id is string => Boolean(id)));

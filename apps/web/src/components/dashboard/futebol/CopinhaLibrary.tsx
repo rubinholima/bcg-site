@@ -236,6 +236,9 @@ export function CopinhaLibrary({ id, children }: { id: string; children: ReactNo
                     </p>
                   ))}
                 <div className="flex flex-wrap gap-2">
+                  {game.myStatus !== "completed" && <Button asChild className="min-h-11">
+                    <Link href={watch + (replay && (tab === tabs[3] || !live) ? "&replay=1" : live ? "&live=1" : "")}>Avaliar por camisa</Link>
+                  </Button>}
                   {live && validLink(game.transmissionUrl) && (
                     <Button asChild className="min-h-11">
                       <Link href={watch + "&live=1"}>Assistir ao vivo</Link>

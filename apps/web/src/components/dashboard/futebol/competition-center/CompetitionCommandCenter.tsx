@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Cup360PageShell, PageSection } from "@/components/dashboard/cup360/Cup360PageShell";
 import { cn } from "@/lib/utils";
 import { CompetitionCalendar, CopinhaSync, type CalendarMatch } from "../CompetitionCalendar";
+import { ShirtIdentification } from "./ShirtIdentification";
 import { CoveragePanel } from "./CoveragePanel";
 import { AssignedMatches } from "../CompetitionMonitor";
 import { CompetitionOverviewPanel } from "./CompetitionOverviewPanel";
@@ -58,6 +59,7 @@ const TABS = [
   { id: "overview", label: "Visão geral" },
   { id: "jogos", label: "Jogos" },
   { id: "classificacao", label: "Classificação" },
+  { id: "camisas", label: "Identificação" },
   { id: "clubes", label: "Clubes" },
   { id: "avaliadores", label: "Avaliadores" },
   { id: "cobertura", label: "Cobertura" },
@@ -161,7 +163,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
           </div>
         </div>
         <nav className="mt-4 flex gap-1 overflow-x-auto pb-1">
-          {TABS.map((item) => (
+          {TABS.filter(item => item.id !== "camisas" || detail.capabilities?.canEditMatch).map((item) => (
             <Button
               key={item.id}
               type="button"
@@ -217,6 +219,7 @@ export function CompetitionCommandCenter({ competitionId, tenantId }: Props) {
     >
       {header}
 
+      {tab === "camisas" && detail.capabilities?.canEditMatch && <ShirtIdentification key={detail.id} competitionId={detail.id} />}
       {tab === "overview" ? (
         <PageSection title="Painel executivo">
           {detail.capabilities?.canEditMatch && <div className="mb-4 flex flex-wrap items-center gap-2">

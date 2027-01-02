@@ -1,3 +1,4 @@
+import { canonicalId, identityEvent, linkedParticipants, lockFixture, provisionalKey } from './jersey-identity';
 import { assessmentKind } from './copinha-access';
 import { liveSlots } from './coverage-plan';
 import { scheduleConflict } from '../federation/competition-monitor.logic';
@@ -46,13 +47,21 @@ export class TalentMonitorService {
     if (!query.tenantId) throw new BadRequestException('Informe o clube.');
     this.tenants.assertCanAccessTenant(allowed, query.tenantId);
     const monitors = await this.prisma.talentMonitor.findMany({
-      where: { tenantId: query.tenantId, status: 'active', ...(query.athleteId ? { athleteId: query.athleteId } : {}) },
+      where: { tenantId: query.tenantId, athlete: { tenantId: query.tenantId }, status: 'active', ...(query.athleteId ? { athleteId: query.athleteId } : {}) },
       include: { athlete: true, interests: true, tasks: true },
       orderBy: { updatedAt: 'desc' },
     });
-    const ratings = await this.ratings(monitors.map((row) => row.athleteId));
+    const preliminary = monitors.filter(row => row.stage === 'preliminar').map(row => ({
+      id: row.id, name: row.athlete.name, club: row.athlete.currentClub,
+      reasons: Array.isArray(row.history) ? row.history.flatMap(h => h && typeof h === 'object' && !Array.isArray(h) &&
+        h.action === 'highlight' && typeof h.reason === 'string' ? [h.reason] : []) : [],
+      fixtureId: Array.isArray(row.history) ? row.history.flatMap(h => h && typeof h === 'object' && !Array.isArray(h) &&
+        h.action === 'highlight' && typeof h.fixtureId === 'string' ? [h.fixtureId] : [])[0] : null,
+    }));
+    const identified = monitors.filter(row => row.stage !== 'preliminar');
+    const ratings = await this.ratings(query.tenantId, identified.map((row) => row.athleteId));
     const now = Date.now();
-    const shaped = monitors.map((row) => this.shape(row, ratings.get(row.athleteId), now));
+    const shaped = identified.map((row) => this.shape(row, ratings.get(row.athleteId), now));
     const rows = filterMonitors(shaped, {
       stage: query.stage || null,
       interest: query.interest || null,
@@ -63,7 +72,7 @@ export class TalentMonitorService {
     });
     const interests = countInterests(rows.map((row) => ({ athleteId: row.athleteId, kinds: row.kinds })));
     return {
-      rows,
+      rows, preliminary,
       metrics: {
         monitored: rows.length,
         identified: rows.filter((row) => row.stage === 'identificado').length,
@@ -87,9 +96,35 @@ export class TalentMonitorService {
       throw new BadRequestException('Informe um motivo de até 500 caracteres.');
     }
     const tenantId = match.competition.tenantId;
+    const event = { at: new Date().toISOString(), action: 'highlight', actorId, fixtureId, reason: reason?.trim() || null };
+    const slot = match.roster.find(s => s.athleteId === athleteId)!;
+    if (slot.identityConflict) throw new ConflictException('Confira a camisa com a coordenação.');
+    if (provisionalKey(slot.athlete.sourceIdentity)) {
+      return this.prisma.$transaction(async tx => {
+        await lockFixture(tx, fixtureId);
+        const source = await tx.externalCompetitionAthlete.findFirstOrThrow({
+          where: { id: athleteId, tenantId, roster: { some: { fixtureId } } },
+        });
+        if (identityEvent(source, fixtureId)?.action === 'shirt_conflict') throw new ConflictException('Confira a camisa com a coordenação.');
+        const id = canonicalId(source, fixtureId);
+        const key = { tenantId, athleteId: id ?? source.id };
+        const existing = await tx.talentMonitor.findUnique({ where: { tenantId_athleteId: key } });
+        if (existing && existing.status !== 'active') throw new ConflictException('Confira o monitoramento com a coordenação.');
+        const history = Array.isArray(existing?.history) ? existing.history : [];
+        if (history.some(h => h && typeof h === 'object' && !Array.isArray(h) && h.action === 'highlight' &&
+          h.actorId === actorId && h.fixtureId === fixtureId)) return { active: true };
+        if (existing) {
+          await tx.talentMonitor.update({ where: { id: existing.id, updatedAt: existing.updatedAt },
+            data: { history: [...history, event] as Prisma.InputJsonValue } });
+        } else {
+          await tx.talentMonitor.create({ data: { ...key, stage: id ? 'identificado' : 'preliminar',
+            evaluatorUserId: actorId, coordinatorUserId: coordinator ? actorId : null, history: [event] } });
+        }
+        return { active: true };
+      }).catch(metadataConflict);
+    }
     const where = { tenantId_athleteId: { tenantId, athleteId } };
     const existing = await this.prisma.talentMonitor.findUnique({ where });
-    const event = { at: new Date().toISOString(), action: 'highlight', actorId, fixtureId, reason: reason?.trim() || null };
     if (existing) {
       const archived = existing.status !== 'active';
       if (archived && !coordinator) throw new ForbiddenException('Peça a reativação à coordenação.');
@@ -410,15 +445,16 @@ export class TalentMonitorService {
     };
   }
 
-  private async ratings(athleteIds: string[]) {
+  private async ratings(tenantId: string, athleteIds: string[]) {
     const map = new Map<string, { displayAverage: string | null; matches: number; evaluators: number; stars: number | null }>();
     if (!athleteIds.length) return map;
+    const aliases = await linkedParticipants(this.prisma, tenantId, athleteIds);
     const evaluations = await this.prisma.externalMatchEvaluation.findMany({
-      where: { athleteId: { in: athleteIds } },
+      where: { athleteId: { in: [...athleteIds, ...aliases.map(a => a.id)] }, athlete: { tenantId }, fixture: { competition: { tenantId } } },
       include: { fixture: { include: { assignments: true, homeClub: true, awayClub: true, group: true } }, evaluator: { select: { name: true } }, athlete: true },
     });
-    const marks: RankingMark[] = evaluations.map((evaluation) => ({
-      athleteId: evaluation.athleteId,
+    const marks: RankingMark[] = evaluations.filter(e => canonicalId(e.athlete, e.fixtureId)).map((evaluation) => ({
+      athleteId: canonicalId(evaluation.athlete, evaluation.fixtureId)!,
       athleteName: evaluation.athlete.name,
       clubName: evaluation.athlete.currentClub,
       position: evaluation.athlete.position,
@@ -463,6 +499,7 @@ export class TalentMonitorService {
     const row = await this.prisma.talentMonitor.findUnique({ where: { id }, include: { athlete: true } });
     if (!row) throw new NotFoundException('Monitoramento não encontrado.');
     this.tenants.assertCanAccessTenant(allowed, row.tenantId);
+    if (row.stage === 'preliminar') throw new BadRequestException('Identifique o atleta antes de avançar o monitoramento.');
     return row;
   }
 

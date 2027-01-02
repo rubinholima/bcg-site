@@ -144,7 +144,7 @@ export class CopinhaLibraryService {
         awayClub: { select: { crestUrl: true } },
         assignments: { where: { userId }, select: { status: true, history: true } },
         evaluations: {
-          where: { evaluatorUserId: userId },
+          where: { evaluatorUserId: userId, athlete: { tenantId: competition.tenantId } },
           select: {
             athlete: { select: { name: true } },
             score: true,
@@ -160,7 +160,8 @@ export class CopinhaLibraryService {
       where: {
         tenantId: competition.tenantId,
         status: 'active',
-        athlete: { roster: { some: { fixture: { competitionId: id } } } },
+        athlete: { tenantId: competition.tenantId },
+        history: { array_contains: [{ action: 'highlight' }] },
       },
       select: { athlete: { select: { name: true, id: true } }, history: true },
     });

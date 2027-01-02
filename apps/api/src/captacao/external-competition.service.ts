@@ -1,3 +1,4 @@
+import { canonicalId, identityEvent, identifyShirt, jerseyKey, jerseyLabel, linkedParticipants, lockFixture, provisionalKey, sameName, validShirt, type Identification } from './jersey-identity';
 import { CopinhaLibraryService } from './copinha-library.service';
 import { assertCompetitionReader, originEvent } from './copinha-access';
 import { randomUUID } from 'node:crypto';
@@ -50,7 +51,7 @@ export type FpfReview = {
   resolveConflict?: boolean;
   homeScore?: number;
   awayScore?: number;
-  player?: { athleteId: string; registrationId: string; clubId: string; role: 'starter' | 'substitute'; shirtNumber: number };
+  player?: { athleteId?: string; name?: string; registrationId: string; clubId: string; role: 'starter' | 'substitute'; shirtNumber: number };
 };
 
 const COPINHA_2027 = {
@@ -424,8 +425,8 @@ export class ExternalCompetitionService {
     const visible = rows.filter(row => this.tenants.canAccessTenant(allowed, row.fixture.competition.tenantId));
     const highlights = await this.prisma.talentMonitor.findMany({
       where: { tenantId: { in: [...new Set(visible.map(row => row.fixture.competition.tenantId))] },
-        athleteId: { in: visible.flatMap(row => row.fixture.roster.map(slot => slot.athleteId)) } },
-      select: { athleteId: true, history: true, athlete: { select: { name: true } } },
+        history: { array_contains: [{ actorId: userId }] }, athlete: { tenantId: { in: [...new Set(visible.map(row => row.fixture.competition.tenantId))] } } },
+      select: { tenantId: true, athleteId: true, history: true, athlete: { select: { name: true } } },
     });
     const competitions = new Map(visible.map(row => [row.fixture.competitionId, row.fixture.competition]));
     const broadcasts = new Map(await Promise.all([...competitions.values()].map(async c =>
@@ -444,7 +445,7 @@ export class ExternalCompetitionService {
         const { provenance, ...summary } = competition;
         const mode = assignmentMode(row.history);
         const broadcast = broadcasts.get(competition.id)!(fixture.sourceKey);
-        const highlighted = highlights.filter(h => Array.isArray(h.history) && h.history.some(event =>
+        const highlighted = highlights.filter(h => h.tenantId === competition.tenantId && Array.isArray(h.history) && h.history.some(event =>
           event && typeof event === 'object' && !Array.isArray(event) && event.fixtureId === fixture.id &&
           event.actorId === userId && (event.action === 'highlight' || event.action === 'create')))
           .map(h => ({ id: h.athleteId, name: h.athlete.name }));
@@ -459,6 +460,8 @@ export class ExternalCompetitionService {
 
   async saveEvaluation(body: {
     fixtureId: string;
+    tenantId?: string;
+    viewerId?: string;
     athleteId: string;
     clubId: string;
     score?: number | null;
@@ -481,6 +484,10 @@ export class ExternalCompetitionService {
     this.guard(allowed, fixture.competition.tenantId);
     await assertCompetitionReader(this.prisma, fixture.competition, actorId, coordinator,
       fixture.assignments.some(row => row.userId === actorId));
+    if ((body.viewerId !== undefined && body.viewerId !== actorId) ||
+        (body.tenantId !== undefined && body.tenantId !== fixture.competition.tenantId)) {
+      throw new ConflictException('O avaliador ou a empresa mudou. Reabra a partida.');
+    }
     if (fixture.competition.sourceKey === COPINHA_KEY && body.status !== undefined && body.status !== 'draft' && body.status !== 'completed') {
       throw new BadRequestException('Estado de avaliação inválido.');
     }
@@ -489,9 +496,16 @@ export class ExternalCompetitionService {
       throw new BadRequestException('A avaliação está concluída. Peça a reabertura.');
     }
     const slot = await this.prisma.externalCompetitionRosterEntry.findUnique({
-      where: { fixtureId_athleteId: { fixtureId: body.fixtureId, athleteId: body.athleteId } },
+      where: { fixtureId_athleteId: { fixtureId: body.fixtureId, athleteId: body.athleteId },
+        athlete: { tenantId: fixture.competition.tenantId }, club: { competitionId: fixture.competitionId } },
+      include: { athlete: { select: { id: true, sourceIdentity: true, identityHistory: true } } },
     });
     if (!slot || slot.clubId !== body.clubId) throw new BadRequestException('Atleta fora da equipe neste jogo.');
+    if (identityEvent(slot.athlete, fixture.id)?.action === 'shirt_conflict' ||
+        (slot.shirtNumber != null && await this.prisma.externalCompetitionRosterEntry.findFirst({
+          where: { fixtureId: fixture.id, clubId: slot.clubId, shirtNumber: slot.shirtNumber, id: { not: slot.id } },
+          select: { id: true },
+        }))) throw new ConflictException('Conflito de identificação. Confira a camisa com a coordenação.');
     const participation = body.participation ?? null;
     const score = participation === 'did_not_play' || participation === 'insufficient' ? null : normalizeScore(body.score ?? null);
     if (body.status === 'completed' && score == null && !['did_not_play', 'insufficient'].includes(participation ?? '')) {
@@ -554,7 +568,7 @@ export class ExternalCompetitionService {
   async registerAthlete(tenantId: string, body: { registrationId?: string; sourceAthleteId?: string; name: string; currentClub?: string; position?: string }, allowed: string[] | null) {
     this.guard(allowed, tenantId);
     const sourceIdentity = externalAthleteKey(body);
-    if (!sourceIdentity) throw new BadRequestException('O atleta externo precisa de identificador da fonte.');
+    if (!sourceIdentity || provisionalKey(sourceIdentity)) throw new BadRequestException('O atleta externo precisa de identificador da fonte.');
     return this.prisma.externalCompetitionAthlete.upsert({
       where: { tenantId_federation_sourceIdentity: { tenantId, federation: 'fpf', sourceIdentity } },
       create: { tenantId, federation: 'fpf', sourceIdentity, name: body.name, currentClub: body.currentClub, position: body.position },
@@ -566,6 +580,7 @@ export class ExternalCompetitionService {
     const athlete = await this.prisma.externalCompetitionAthlete.findUnique({ where: { id: athleteId } });
     if (!athlete) throw new NotFoundException('Atleta externo não encontrado.');
     this.guard(allowed, athlete.tenantId);
+    if (canonicalId(athlete) !== athlete.id) throw new BadRequestException('Identifique o atleta no cadastro principal antes de promover.');
     if (athlete.prospectId) return { prospectId: athlete.prospectId, created: false };
     return this.prisma.$transaction(async tx => {
       const prospect = await tx.scoutingProspect.create({
@@ -607,6 +622,9 @@ export class ExternalCompetitionService {
     const { canEdit } = await this.matchEditAccess.resolveAuth(
       actorId, fixture.competition.tenantId, coordinator, fixture.competition.coordinatorUserId,
     );
+    if (fixture.roster.some(s => s.athlete.tenantId !== fixture.competition.tenantId || s.club.competitionId !== fixture.competitionId)) {
+      throw new ConflictException('Confira o clube dos atletas da escalação.');
+    }
     const mine = fixture.evaluations.filter((row) => row.evaluatorUserId === actorId);
     const cover = (clubId: string | null) => teamCoverage(
       fixture.roster.filter((row) => row.clubId === clubId).map((row) => row.athleteId),
@@ -614,10 +632,14 @@ export class ExternalCompetitionService {
     );
     const reports = (fixture.competition.provenance as { reports?: Record<string, { url: string }> } | null)?.reports;
     const reportUrl = reports?.[fixture.sourceKey]?.url ?? null;
-    const ids = fixture.roster.map(p => p.athleteId);
+    const localIds = new Map(fixture.roster.map(p => [canonicalId(p.athlete, fixtureId) ?? p.athleteId, p.athleteId]));
+    const ids = [...localIds.keys()];
+    const aliases = await linkedParticipants(this.prisma, fixture.competition.tenantId, ids);
+    const participantIds = new Map(localIds);
+    for (const alias of aliases) participantIds.set(alias.id, localIds.get(canonicalId(alias)!)!);
     const history = await this.prisma.externalMatchEvaluation.findMany({
       where: {
-        evaluatorUserId: actorId, athleteId: { in: ids }, fixtureId: { not: fixtureId },
+        evaluatorUserId: actorId, athleteId: { in: [...participantIds.keys()] }, fixtureId: { not: fixtureId },
         fixture: { competition: { tenantId: fixture.competition.tenantId } },
         athlete: { tenantId: fixture.competition.tenantId },
       },
@@ -634,7 +656,7 @@ export class ExternalCompetitionService {
     });
     const highlighted = monitors.filter(m => Array.isArray(m.history) && m.history.some(item =>
       item && typeof item === 'object' && !Array.isArray(item) && item.action === 'highlight' &&
-      item.actorId === actorId && item.fixtureId === fixtureId)).map(m => m.athleteId);
+      item.actorId === actorId && item.fixtureId === fixtureId)).map(m => localIds.get(m.athleteId)!);
     const resolve = await this.library.verifiedBroadcasts(fixture.competition.tenantId, fixture.competition.provenance);
     const broadcast = resolve(fixture.sourceKey);
     const previous = fixture.homeClubId || fixture.awayClubId
@@ -642,7 +664,7 @@ export class ExternalCompetitionService {
           where: {
             fixture: { competitionId: fixture.competitionId }, fixtureId: { not: fixtureId },
             clubId: { in: [fixture.homeClubId, fixture.awayClubId].filter((club): club is string => !!club) },
-            athlete: { tenantId: fixture.competition.tenantId },
+            athlete: { tenantId: fixture.competition.tenantId, NOT: { sourceIdentity: { startsWith: 'jersey:' } } },
           },
           select: { clubId: true, athleteId: true, shirtNumber: true, athlete: { select: { name: true } } },
           distinct: ['athleteId'],
@@ -650,13 +672,21 @@ export class ExternalCompetitionService {
       : [];
     return {
       ...fixture,
+      roster: fixture.roster.map(slot => ({
+        ...slot,
+        identityConflict: identityEvent(slot.athlete, fixtureId)?.action === 'shirt_conflict' ||
+          (slot.shirtNumber != null && fixture.roster.some(s => s.id !== slot.id && s.clubId === slot.clubId && s.shirtNumber === slot.shirtNumber)),
+        athlete: { ...slot.athlete, identityHistory: undefined },
+      })),
       competition: { id: fixture.competition.id, name: fixture.competition.name, tenantId: fixture.competition.tenantId,
         sourceKey: fixture.competition.sourceKey, federation: fixture.competition.federation, origin: fixture.competition.origin },
       assignments: fixture.assignments.map(({ userId, status, user }) => ({ userId, status, user })),
-      viewerId: actorId, history, highlighted,
-      monitored: !coordinator && fixture.competition.sourceKey === COPINHA_KEY ? highlighted : monitors.map(p => p.athleteId),
+      viewerId: actorId, history: history.map(e => ({ ...e, athleteId: participantIds.get(e.athleteId)! })), highlighted,
+      monitored: !coordinator && fixture.competition.sourceKey === COPINHA_KEY ? highlighted : monitors.map(p => localIds.get(p.athleteId)!),
       canUpdateLive: acceptsCoverage(fixture) && ((coordinator && canEdit) || fixture.assignments.some(a => a.userId === actorId && a.status !== 'completed')),
-      previous: previous.filter((p) => !fixture.roster.some((slot) => slot.athleteId === p.athleteId)),
+      previous: previous.filter((p) => !fixture.roster.some((slot) => slot.athleteId === p.athleteId || canonicalId(slot.athlete, fixtureId) === p.athleteId)),
+      canUseShirt: !fixture.fmfMatchReportId && fixture.assignments.find(a => a.userId === actorId)?.status !== 'completed' &&
+        (fixture.competition.sourceKey === COPINHA_KEY || fixture.assignments.some(a => a.userId === actorId) || (coordinator && canEdit)),
       reportUrl, officialReportAvailable: !!reportUrl,
       reportIndex: fixture.competition.sourceKey === COPINHA_KEY ? FPF_REPORTS : null,
       ...broadcast,
@@ -769,6 +799,7 @@ export class ExternalCompetitionService {
       const { tenantId, provenance } = fixture.competition;
       this.guard(allowed, tenantId);
       await this.assertMatchEdit(actorId, coordinator, fixture.competition, tx);
+      await lockFixture(tx, fixtureId);
       const base = metadataObject(provenance);
       const reports = metadataObject(base.reports);
       const before = metadataObject(reports[fixture.sourceKey]);
@@ -776,48 +807,27 @@ export class ExternalCompetitionService {
       const home = fixture.homeScore ?? manual?.home;
       const away = fixture.awayScore ?? manual?.away;
       const conflict = result && home != null && (home !== body.homeScore || away !== body.awayScore);
+      const at = new Date().toISOString();
+      if (!player && before.url === url.href && fixture.status === 'finished' &&
+          fixture.homeScore === body.homeScore && fixture.awayScore === body.awayScore) return { confirmed: true };
+      if (player) {
+        if (typeof player.registrationId !== 'string' || !player.registrationId.trim() ||
+            !['starter', 'substitute'].includes(player.role)) throw new BadRequestException('Confira registro e participação.');
+        const identified = await identifyShirt(tx, fixture, {
+          athleteId: player.athleteId, registrationId: player.registrationId, role: player.role,
+          name: player.name, clubId: player.clubId, shirtNumber: player.shirtNumber, resolveConflict: body.resolveConflict,
+        }, actorId, url.href);
+        if (identified.unchanged && before.url === url.href && (!result || (home === body.homeScore && away === body.awayScore))) {
+          return { confirmed: true };
+        }
+        if (identified.conflict) {
+          if (body.reviewedVersion !== fixture.liveVersion) throw new ConflictException('Atualize a súmula.');
+          return { confirmed: false, conflict: true };
+        }
+      }
       if (body.reviewedVersion !== fixture.liveVersion ||
           ((conflict || (before?.url && before.url !== url.href)) && body.resolveConflict !== true)) {
         throw new ConflictException('Confira os dados divergentes e a versão da partida.');
-      }
-      const at = new Date().toISOString();
-      if (player) {
-        const registrationId = player.registrationId?.trim();
-        if (!registrationId || !player.athleteId || !['starter', 'substitute'].includes(player.role) ||
-          !Number.isInteger(player.shirtNumber) || player.shirtNumber < 1 || player.shirtNumber > 999 ||
-          ![fixture.homeClubId, fixture.awayClubId].includes(player.clubId)) {
-          throw new BadRequestException('Confira registro, equipe, camisa e participação.');
-        }
-        const slot = await tx.externalCompetitionRosterEntry.findUnique({
-          where: { fixtureId_athleteId: { fixtureId, athleteId: player.athleteId } }, include: { athlete: true },
-        });
-        if (!slot || slot.clubId !== player.clubId || slot.athlete.tenantId !== tenantId || slot.athlete.federation !== 'fpf') {
-          throw new BadRequestException('Atleta fora da equipe.');
-        }
-        if ((slot.shirtNumber !== player.shirtNumber || slot.role !== player.role) && !body.resolveConflict) {
-          throw new ConflictException('A escalação diverge da súmula.');
-        }
-        if (await tx.externalCompetitionRosterEntry.findFirst({
-          where: { fixtureId, clubId: player.clubId, shirtNumber: player.shirtNumber, id: { not: slot.id } },
-        })) throw new ConflictException('Camisa já vinculada a outro atleta.');
-        const sourceIdentity = 'reg:' + registrationId;
-        if (slot.athlete.sourceIdentity !== sourceIdentity) {
-          const existing = await tx.externalCompetitionAthlete.findUnique({
-            where: { tenantId_federation_sourceIdentity: { tenantId, federation: 'fpf', sourceIdentity } },
-          });
-          if (existing || !slot.provisional || !slot.athlete.sourceIdentity.startsWith('src:')) {
-            throw new BadRequestException('Conflito de identidade. Nenhum histórico foi mesclado.');
-          }
-          const history = Array.isArray(slot.athlete.identityHistory) ? slot.athlete.identityHistory : [];
-          await tx.externalCompetitionAthlete.update({
-            where: { id: slot.athleteId }, data: { sourceIdentity, identityHistory: [
-              ...history, { at, actorId, fixtureId, sourceIdentity: slot.athlete.sourceIdentity, report: url.href },
-            ] as Prisma.InputJsonValue },
-          });
-        }
-        await tx.externalCompetitionRosterEntry.update({
-          where: { id: slot.id }, data: { provisional: false, role: player.role, shirtNumber: player.shirtNumber },
-        });
       }
       await tx.externalCompetitionFixture.update({
         where: { id: fixtureId, liveVersion: fixture.liveVersion },
@@ -833,7 +843,7 @@ export class ExternalCompetitionService {
       if (last.actorId !== actorId || last.url !== entry.url || last.homeScore !== entry.homeScore ||
         last.awayScore !== entry.awayScore || lastPlayer.athleteId !== player?.athleteId ||
         lastPlayer.role !== player?.role || lastPlayer.shirtNumber !== player?.shirtNumber ||
-        lastPlayer.registrationId !== player?.registrationId) {
+        lastPlayer.registrationId !== player?.registrationId || lastPlayer.name !== player?.name || lastPlayer.clubId !== player?.clubId) {
         await tx.externalCompetition.update({
           where: competitionVersion(fixture.competition),
           data: { provenance: metadataJson({ ...base, reports: { ...reports, [fixture.sourceKey]: {
@@ -842,6 +852,120 @@ export class ExternalCompetitionService {
         });
       }
       return { confirmed: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(metadataConflict);
+  }
+
+  async selectShirt(fixtureId: string, input: {
+    clubId: string; shirtNumber: number; name?: string; position?: string;
+  }, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    const { clubId, shirtNumber } = input;
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    const position = typeof input.position === 'string' ? input.position.trim() : '';
+    if (!clubId || !validShirt(shirtNumber) || name.length > 180 || position.length > 80) {
+      throw new BadRequestException('Confira a equipe e a camisa de 1 a 999.');
+    }
+    // A segunda solicitação lê a escalação já gravada pela primeira, inclusive no modo complementar.
+    const result = await this.prisma.$transaction(async tx => {
+      await lockFixture(tx, fixtureId);
+      const fixture = await tx.externalCompetitionFixture.findUnique({
+        where: { id: fixtureId }, include: { competition: true, homeClub: true, awayClub: true,
+          assignments: { where: { userId: actorId } } },
+      });
+      if (!fixture) throw new NotFoundException('Jogo não encontrado.');
+      const { competition, assignments: [own] } = fixture;
+      const { tenantId, federation } = competition;
+      this.guard(allowed, tenantId);
+      await assertCompetitionReader(tx, competition, actorId, coordinator, !!own);
+      if (!own && competition.sourceKey !== COPINHA_KEY) await this.assertMatchEdit(actorId, coordinator, competition, tx);
+      if (own?.status === 'completed' || fixture.fmfMatchReportId) throw new ForbiddenException('Escalação bloqueada.');
+      const club = [fixture.homeClub, fixture.awayClub].find(team => team?.id === clubId && team.competitionId === competition.id);
+      if (!club) throw new BadRequestException('Equipe fora da partida.');
+      const slots = await tx.externalCompetitionRosterEntry.findMany({
+        where: { fixtureId, clubId, shirtNumber }, include: { athlete: true },
+      });
+      const sourceIdentity = jerseyKey(fixtureId, clubId, shirtNumber);
+      if (slots.length) {
+        const { athlete } = slots[0];
+        if (slots.length !== 1 || athlete.tenantId !== tenantId || athlete.federation !== federation ||
+            identityEvent(athlete, fixtureId)?.action === 'shirt_conflict') {
+          throw new ConflictException('Conflito de identificação. Confira a camisa com a coordenação.');
+        }
+        const unnamed = athlete.name === jerseyLabel(shirtNumber);
+        if (name && !unnamed && !sameName(name, athlete.name)) {
+          if (slots[0].provisional && athlete.sourceIdentity === sourceIdentity) {
+            const history = Array.isArray(athlete.identityHistory) ? athlete.identityHistory : [];
+            await tx.externalCompetitionAthlete.update({ where: { id: athlete.id, tenantId },
+              data: { identityHistory: [...history, { action: 'shirt_conflict', actorId, fixtureId, clubId,
+                shirtNumber, name, at: new Date().toISOString() }] as Prisma.InputJsonValue } });
+          }
+          return null;
+        }
+        if (slots[0].provisional && athlete.sourceIdentity === sourceIdentity && ((name && unnamed) || (position && !athlete.position))) {
+          const history = Array.isArray(athlete.identityHistory) ? athlete.identityHistory : [];
+          await tx.externalCompetitionAthlete.update({ where: { id: athlete.id, tenantId },
+            data: { ...(unnamed && name ? { name } : {}), ...(!athlete.position && position ? { position } : {}),
+              identityHistory: [...history, { action: 'shirt_hint', actorId, fixtureId, name, position, at: new Date().toISOString() }] as Prisma.InputJsonValue } });
+        }
+        return { athleteId: athlete.id };
+      }
+      const athlete = await tx.externalCompetitionAthlete.create({
+        data: { tenantId, federation, sourceIdentity, currentClub: club.name, name: name || jerseyLabel(shirtNumber),
+          position: position || null, identityHistory: [{ action: 'shirt_created', at: new Date().toISOString(),
+            actorId, fixtureId, clubId, shirtNumber, name, position }] },
+      });
+      return tx.externalCompetitionRosterEntry.create({
+        data: { fixtureId, clubId, athleteId: athlete.id, shirtNumber, role: 'unknown', provisional: true },
+        select: { athleteId: true },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }).catch(metadataConflict);
+    if (!result) throw new ConflictException('Camisa em uso por outro nome. Confira a escalação com a coordenação.');
+    return result;
+  }
+
+  async identities(competitionId: string, actorId: string, allowed: string[] | null, coordinator: boolean, search?: string) {
+    const competition = await this.prisma.externalCompetition.findUnique({ where: { id: competitionId } });
+    if (!competition || !coordinator) throw new ForbiddenException('Acesso restrito à coordenação.');
+    const { tenantId, federation } = competition;
+    this.guard(allowed, tenantId);
+    await this.assertMatchEdit(actorId, coordinator, competition);
+    if (search !== undefined) {
+      if (typeof search !== 'string' || search.trim().length < 2) return [];
+      const term = search.trim().slice(0, 180);
+      return this.prisma.externalCompetitionAthlete.findMany({
+        where: { tenantId, federation, NOT: [{ sourceIdentity: { startsWith: 'jersey:' } }, { sourceIdentity: { startsWith: 'src:provisional:' } }],
+          OR: [{ name: { contains: term, mode: 'insensitive' } }, { sourceIdentity: { contains: term, mode: 'insensitive' } }] },
+        select: { id: true, sourceIdentity: true, name: true, currentClub: true }, orderBy: { name: 'asc' }, take: 40,
+      });
+    }
+    const games = await this.prisma.externalCompetitionFixture.findMany({
+      where: { competitionId, roster: { some: { shirtNumber: { not: null } } } }, orderBy: { kickoffAt: 'desc' },
+      include: {
+        roster: { where: { athlete: { tenantId, federation }, club: { competitionId } }, include: { club: true, athlete: true } },
+        evaluations: { where: { athlete: { tenantId } }, select: { athleteId: true, evaluator: { select: { name: true } } } },
+      },
+    });
+    return games.flatMap(game => game.roster.filter(s => s.shirtNumber != null).map(slot => {
+      const event = identityEvent(slot.athlete, game.id);
+      const duplicate = game.roster.some(s => s.id !== slot.id && s.shirtNumber === slot.shirtNumber && s.clubId === slot.clubId);
+      const evaluators = game.evaluations.filter(e => e.athleteId === slot.athleteId).map(e => e.evaluator.name ?? 'Avaliador');
+      return {
+        fixtureId: game.id, match: [game.dateLabel, game.homeLabel, '×', game.awayLabel, game.matchNumber && '#' + game.matchNumber].filter(Boolean).join(' '),
+        clubId: slot.clubId, team: slot.club.name, athleteId: slot.athleteId, name: slot.athlete.name, shirtNumber: slot.shirtNumber,
+        evaluators, status: duplicate || event?.action === 'shirt_conflict' ? 'conflict' : slot.provisional ? 'pending' : 'identified',
+        duplicate, proposed: event?.action === 'shirt_conflict' ? [event.requestedName || event.name, event.target].filter(Boolean).join(' · ') : null,
+      };
+    }));
+  }
+
+  async identify(fixtureId: string, input: Identification, actorId: string, allowed: string[] | null, coordinator: boolean) {
+    if (!coordinator || input.confirm !== true || !input.athleteId) throw new ForbiddenException('Confirmação da coordenação obrigatória.');
+    return this.prisma.$transaction(async tx => {
+      await lockFixture(tx, fixtureId);
+      const fixture = await tx.externalCompetitionFixture.findUnique({ where: { id: fixtureId }, include: { competition: true } });
+      if (!fixture || fixture.fmfMatchReportId) throw new BadRequestException('Jogo indisponível para identificação.');
+      this.guard(allowed, fixture.competition.tenantId);
+      await this.assertMatchEdit(actorId, coordinator, fixture.competition, tx);
+      return identifyShirt(tx, fixture, input, actorId);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(metadataConflict);
   }
 
@@ -857,12 +981,13 @@ export class ExternalCompetitionService {
     const manager = coordinator && fixture.canEditMatch;
     if ((!manager && !fixture.myStatus) || fixture.myStatus === 'completed' || fixture.fmfMatchReportId ||
         (fixture.status === 'finished' && !manager)) throw new ForbiddenException('Escalação bloqueada.');
-    const club = [fixture.homeClub, fixture.awayClub].find((item) => item?.id === body.clubId);
+    const club = [fixture.homeClub, fixture.awayClub].find((item) => item?.id === body.clubId && item.competitionId === fixture.competition.id);
     if (!club || !body.name?.trim() || !['starter', 'substitute'].includes(body.role) ||
       (body.shirtNumber != null && (!Number.isInteger(body.shirtNumber) || body.shirtNumber < 1 || body.shirtNumber > 999))) {
       throw new BadRequestException('Confira a equipe, nome e camisa.');
     }
     return this.prisma.$transaction(async tx => {
+      await lockFixture(tx, fixtureId);
       let athleteId = body.athleteId;
       const normalized = body.name.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
       if (athleteId && !fixture.previous.some((p) => p.athleteId === athleteId && p.clubId === club.id)) {
@@ -872,9 +997,9 @@ export class ExternalCompetitionService {
         throw new BadRequestException('Selecione o atleta já registrado para a equipe.');
       }
       const current = await tx.externalCompetitionRosterEntry.findMany({
-        where: { fixtureId }, include: { athlete: { select: { name: true } } },
+        where: { fixtureId }, include: { athlete: true },
       });
-      if (current.some(p => p.athleteId === athleteId || (p.clubId === club.id &&
+      if (current.some(p => p.athleteId === athleteId || canonicalId(p.athlete, fixtureId) === athleteId || (p.clubId === club.id &&
           (p.athlete.name.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR') === normalized ||
           (body.shirtNumber != null && p.shirtNumber === body.shirtNumber))))) {
         throw new ConflictException('Atleta ou camisa já consta na lista. Confira o cadastro.');
@@ -895,7 +1020,7 @@ export class ExternalCompetitionService {
       return tx.externalCompetitionRosterEntry.create({
         data: { fixtureId, athleteId, clubId: club.id, shirtNumber: body.shirtNumber ?? null, role: body.role, provisional: true },
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }).catch(metadataConflict);
   }
 
   async addObservation(fixtureId: string, athleteId: string, body: { minute: number; text: string; tenantId: string; viewerId: string }, actorId: string, allowed: string[] | null, coordinator: boolean) {
@@ -904,10 +1029,12 @@ export class ExternalCompetitionService {
       throw new ConflictException('O avaliador ou a empresa mudou. Reabra a partida.');
     }
     if (workspace.myStatus === 'completed') throw new BadRequestException('Avaliação já concluída.');
+    if (workspace.roster.find(s => s.athleteId === athleteId)?.identityConflict) throw new ConflictException('Confira a camisa com a coordenação.');
     const current = await this.prisma.externalMatchEvaluation.findUnique({
       where: { fixtureId_athleteId_evaluatorUserId: { fixtureId, athleteId, evaluatorUserId: actorId } },
     });
-    const roster = await this.prisma.externalCompetitionRosterEntry.findFirst({ where: { fixtureId, athleteId } });
+    const roster = await this.prisma.externalCompetitionRosterEntry.findFirst({ where: { fixtureId, athleteId,
+      athlete: { tenantId: workspace.competition.tenantId }, club: { competitionId: workspace.competition.id } } });
     if (!roster) throw new BadRequestException('Atleta fora da lista deste jogo.');
     if (!body.text?.trim() || !Number.isInteger(body.minute) || body.minute < 0 || body.minute > 150) {
       throw new BadRequestException('Informe o minuto e a anotação.');
